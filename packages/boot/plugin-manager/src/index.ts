@@ -1,7 +1,8 @@
 /** Current-profile plugin and bundle management over shared dsh plugin operations. */
 import { randomUUID } from 'node:crypto'
+import { once } from 'node:events'
 import { constants, existsSync, readFileSync } from 'node:fs'
-import { lstat, open, readFile, rm } from 'node:fs/promises'
+import { lstat, open, readFile, rm, type FileHandle } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
@@ -102,7 +103,7 @@ const REGISTRY_URL = /^https?:\/\/\S+$/
 const RESTORED_FILES = ['package.json', 'pnpm-lock.yaml'] as const
 
 /** Maximum local archive size inspected only to identify a profile-required bundle before pnpm runs. */
-const PACKAGE_TARBALL_BYTES = 10 * 1024 * 1024
+const PACKAGE_TARBALL_BYTES = 200 * 1024 * 1024
 
 /** A manifest in an npm archive needs no more than this many bytes to identify its package. */
 const PACKAGE_MANIFEST_BYTES = 1024 * 1024
@@ -271,84 +272,88 @@ function specPackageName(spec: string, dependencies: Readonly<Record<string, str
   return Object.entries(dependencies).find(([dependency, saved]) => specs.includes(dependencySpec(dependency, saved, profileDir)))?.[0]
 }
 
-/** Read a bounded regular file without following links. */
-async function readRegularFile(file: string, limit: number): Promise<Buffer | undefined> {
+/** Open a bounded regular file without following links; the caller closes the handle. */
+async function openRegularFile(file: string, limit: number): Promise<{ handle: FileHandle; size: number } | undefined> {
+  let handle: FileHandle | undefined
   try {
     const listed = await lstat(file)
     if (!listed.isFile() || listed.size > limit) return undefined
-    const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW)
-    try {
-      const current = await handle.stat()
-      if (!current.isFile() || current.size > limit) return undefined
-      const bytes = Buffer.alloc(current.size)
-      let offset = 0
-      while (offset < bytes.length) {
-        const read = await handle.read(bytes, offset, bytes.length - offset, null)
-        if (read.bytesRead === 0) return undefined
-        offset += read.bytesRead
-      }
-      return bytes
-    } finally { await handle.close() }
+    handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW)
+    const current = await handle.stat()
+    if (current.isFile() && current.size <= limit) return { handle, size: current.size }
   } catch (_error) {
-    return undefined
+    // A missing, unreadable, or changed archive has no safe package name.
   }
+  await handle?.close()
+  return undefined
 }
 
 /** Read an npm package archive's canonical package name without extracting or executing it. */
 async function tarballPackageName(file: string): Promise<string | undefined> {
-  const archive = await readRegularFile(file, PACKAGE_TARBALL_BYTES)
-  if (archive === undefined) return undefined
-  return await new Promise((resolve) => {
-    let settled = false
-    let invalid = false
-    let seenManifest = false
-    let packageName: string | undefined
-    const settle = (value: string | undefined): void => {
-      if (settled) return
-      settled = true
-      resolve(value)
-    }
-    const parser = new Parser({ strict: true, maxDecompressionRatio: 20 })
-    parser.once('error', () => { settle(undefined) })
-    parser.once('end', () => { settle(invalid || !seenManifest ? undefined : packageName) })
-    parser.on('entry', (entry: ReadEntry) => {
-      if (entry.path !== 'package/package.json') {
-        entry.resume()
-        return
+  const opened = await openRegularFile(file, PACKAGE_TARBALL_BYTES)
+  if (opened === undefined) return undefined
+  try {
+    return await new Promise((resolve) => {
+      const state = { settled: false }
+      let invalid = false
+      let seenManifest = false
+      let packageName: string | undefined
+      const isSettled = (): boolean => state.settled
+      const settle = (value: string | undefined): void => {
+        if (isSettled()) return
+        state.settled = true
+        resolve(value)
       }
-      if (seenManifest || entry.type !== 'File' || entry.size > PACKAGE_MANIFEST_BYTES) {
-        invalid = true
+      const parser = new Parser({ strict: true, maxDecompressionRatio: 20 })
+      parser.once('error', () => { settle(undefined) })
+      parser.once('end', () => { settle(invalid || !seenManifest ? undefined : packageName) })
+      parser.on('entry', (entry: ReadEntry) => {
+        if (entry.path !== 'package/package.json') {
+          entry.resume()
+          return
+        }
+        if (seenManifest || entry.type !== 'File' || entry.size > PACKAGE_MANIFEST_BYTES) {
+          invalid = true
+          entry.resume()
+          return
+        }
+        seenManifest = true
+        const chunks: Buffer[] = []
+        let size = 0
+        entry.on('data', (chunk: Buffer) => {
+          size += chunk.length
+          if (size > PACKAGE_MANIFEST_BYTES) invalid = true
+          else chunks.push(chunk)
+        })
+        entry.once('end', () => {
+          if (invalid) return
+          try {
+            const manifest: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+            packageName = typeof manifest === 'object' && manifest !== null && typeof (manifest as { name?: unknown }).name === 'string'
+              ? (manifest as { name: string }).name
+              : undefined
+            if (packageName === undefined) invalid = true
+          } catch (_error) { invalid = true }
+        })
         entry.resume()
-        return
-      }
-      seenManifest = true
-      const chunks: Buffer[] = []
-      let size = 0
-      entry.on('data', (chunk: Buffer) => {
-        size += chunk.length
-        if (size > PACKAGE_MANIFEST_BYTES) invalid = true
-        else chunks.push(chunk)
       })
-      entry.once('end', () => {
-        if (invalid) return
-        try {
-          const manifest: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'))
-          packageName = typeof manifest === 'object' && manifest !== null && typeof (manifest as { name?: unknown }).name === 'string'
-            ? (manifest as { name: string }).name
-            : undefined
-          if (packageName === undefined) invalid = true
-        } catch (_error) { invalid = true }
-      })
-      entry.resume()
+      void (async () => {
+        for (let offset = 0; offset < opened.size && !isSettled();) {
+          const chunk = Buffer.allocUnsafe(Math.min(65536, opened.size - offset))
+          const { bytesRead } = await opened.handle.read(chunk, 0, chunk.length, offset)
+          if (isSettled()) return
+          if (bytesRead === 0) {
+            settle(undefined)
+            return
+          }
+          offset += bytesRead
+          const ready = parser.write(chunk.subarray(0, bytesRead))
+          if (!ready && !isSettled()) await once(parser, 'drain')
+        }
+        if (!isSettled()) parser.end()
+      })().catch(() => { settle(undefined) })
     })
-    void (async () => {
-      for (let offset = 0; offset < archive.length; offset += 65536) {
-        parser.write(archive.subarray(offset, offset + 65536))
-        await new Promise<void>(resolve => setImmediate(resolve))
-      }
-      parser.end()
-    })().catch(() => { settle(undefined) })
-  })
+  } finally { await opened.handle.close() }
 }
 
 /** The package name an existing profile dependency resolves to, or undefined when its local package is unreadable. */

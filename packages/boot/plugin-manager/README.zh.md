@@ -88,7 +88,7 @@ CLI 提供 `dsh plugin --profile <profile> version-exemptions`、`allow-version 
 
 | 字段 | 默认值 | 含义 |
 |---|---|---|
-| `requiredBundles` | `[]` | 产品 profile 需要的包名。这些名称不能被停用、移除、更新或替换；此列表非空时，无法安全识别规范包名的安装（包括 git、tarball 或不可读取的本地路径）不可用。 |
+| `requiredBundles` | `[]` | 产品 profile 需要的包名。这些名称不能被停用、移除、更新或替换；此列表非空时，无法安全识别规范包名的安装（包括 git、tarball 或不可读取的本地路径）不可用。本地 tarball 最多读取 200 MiB，且其中的 `package/package.json` 最多为 1 MiB；此列表非空时，更大或无法读取的压缩包会在 pnpm 运行前被拒绝。 |
 | `pnpmCommand` | `pnpm` | pnpm 可执行文件名或路径，与 `dsh plugin` 命令一样通过 `PATH` 解析。 |
 | `inspectTimeoutMs` | `20000` | 单次检查所做注册表查询的上限，单位毫秒。 |
 | `githubConnectionTimeoutMs` | `5000` | 安装前 GitHub 仓库连接检查的时限，单位毫秒。 |

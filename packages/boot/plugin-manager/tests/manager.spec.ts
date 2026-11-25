@@ -1,5 +1,6 @@
 /** Persistent manager behavior through a real profile Include and Loader. */
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
+import { randomBytes } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
@@ -1104,6 +1105,29 @@ it('allows a valid local archive whose manifest does not name a required bundle 
     Buffer.alloc(1024),
   ])))
   expect(await manager.installBundle(tarball)).toMatchObject({ application: 'failed', packageResult: { exitCode: 1 } })
+  expect(pnpm).toHaveBeenCalledOnce()
+})
+
+it('allows a local archive above 10 MiB and refuses one above 200 MiB before pnpm', async () => {
+  const { manager, dir } = await fixture('live', false, undefined, { requiredBundles: ['extra'] })
+  const pnpm = vi.spyOn(operations, 'runProfilePnpm').mockResolvedValue({
+    exitCode: 1, output: 'expected test stop', truncated: false, logPath: join(dir, 'pnpm.log'), kind: 'unknown',
+  })
+  onTestFinished(() => { pnpm.mockRestore() })
+  const allowed = join(dir, 'allowed.tgz')
+  writeFileSync(allowed, gzipSync(Buffer.concat([
+    tarEntry('package/package.json', Buffer.from(JSON.stringify({ name: 'harmless' }))),
+    tarEntry('package/payload.bin', randomBytes(11 * 1024 * 1024)),
+    Buffer.alloc(1024),
+  ])))
+  expect(statSync(allowed).size).toBeGreaterThan(10 * 1024 * 1024)
+  expect(await manager.installBundle(allowed)).toMatchObject({ application: 'failed', packageResult: { exitCode: 1 } })
+  expect(pnpm).toHaveBeenCalledOnce()
+
+  const oversized = join(dir, 'oversized.tgz')
+  writeFileSync(oversized, '')
+  truncateSync(oversized, 200 * 1024 * 1024 + 1)
+  expect(await manager.installBundle(oversized)).toMatchObject({ error: { code: 'profile-required' } })
   expect(pnpm).toHaveBeenCalledOnce()
 })
 

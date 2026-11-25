@@ -88,7 +88,7 @@ The CLI exposes `dsh plugin --profile <profile> version-exemptions`, `allow-vers
 
 | Field | Default | Meaning |
 |---|---|---|
-| `requiredBundles` | `[]` | Package names a product profile requires. Names are protected from disabling, removal, updates and replacements; an install with no safely identifiable canonical package, including a git source, tarball, or unreadable local path, is unavailable while this list is nonempty. |
+| `requiredBundles` | `[]` | Package names a product profile requires. Names are protected from disabling, removal, updates and replacements; an install with no safely identifiable canonical package, including a git source, tarball, or unreadable local path, is unavailable while this list is nonempty. Local tarballs up to 200 MiB are inspected for a `package/package.json` of at most 1 MiB; larger or unreadable archives are refused before pnpm when this list is nonempty. |
 | `pnpmCommand` | `pnpm` | The pnpm executable name or path, resolved through `PATH` like the `dsh plugin` command. |
 | `inspectTimeoutMs` | `20000` | Bound on one registry lookup an inspection runs, in milliseconds. |
 | `githubConnectionTimeoutMs` | `5000` | Deadline for the GitHub repository check before installation, in milliseconds. |
