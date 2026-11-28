@@ -1,4 +1,6 @@
-/** Fixed Insight Gateway model route backed by the Desktop Main-owned account token. */
+/** Managed Insight Gateway models backed by the Desktop Main-owned account token. */
+import { randomUUID } from 'node:crypto'
+import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
 import type { Context } from '@deepseek-ai/cordis'
 import { HarnessError, LlmAdapter, LlmError, resolveImageAttachmentAccess } from '@deepseek-ai/dsh-llm'
 import type {
@@ -31,8 +33,15 @@ export const INSIGHT_MODEL_PROVIDER = 'yinsai-gateway'
 /** The default model for every new Insight Desktop conversation. */
 export const INSIGHT_MODEL_ID = 'deepseek-flash'
 
-/** Historical Gateway IDs accepted when replay opens an existing saved selection. */
-const COMPATIBLE_MODEL_IDS = [INSIGHT_MODEL_ID, 'deepseek-v4-flash', 'deepseek-v4-flash-vision-exp'] as const
+/** Public model ID used by the Gateway to route requests to the Qwen deployment. */
+export const QWEN_MODEL_ID = 'qwen38-flash-next'
+const QWEN_MAX_TOKENS = 32_768
+const QWEN_MAX_IMAGES = 20
+
+/** Includes the two hidden IDs retained for existing DeepSeek sessions. */
+const DEEPSEEK_MODEL_IDS = [INSIGHT_MODEL_ID, 'deepseek-v4-flash', 'deepseek-v4-flash-vision-exp'] as const
+
+type GatewayTraceId = Branded<'InsightGatewayTraceId'>
 
 /** Fixed diagnostic fields which do not include provider response text or request contents. */
 interface GatewayFailureDiagnostic {
@@ -84,11 +93,12 @@ function diagnosticCause(error: unknown): Pick<GatewayFailureDiagnostic, 'causeC
 }
 
 /** Append only structured, bounded facts to the Session-visible LLM failure text. */
-function diagnosticMessage(message: string, source: GatewayFailureDiagnostic['source'], error?: unknown): string {
+function diagnosticMessage(message: string, source: GatewayFailureDiagnostic['source'], error?: unknown, traceId?: GatewayTraceId): string {
   try {
     const { status, ...cause } = diagnosticCause(error)
     const fields = [
       `source=${source}`,
+      ...traceId === undefined ? [] : [`traceId=${traceId}`],
       ...cause.causeCode === undefined ? [] : [`causeCode=${cause.causeCode}`],
       ...cause.causeErrno === undefined ? [] : [`errno=${cause.causeErrno}`],
       ...cause.causeSyscall === undefined ? [] : [`syscall=${cause.causeSyscall}`],
@@ -97,7 +107,7 @@ function diagnosticMessage(message: string, source: GatewayFailureDiagnostic['so
     return `${message} [Insight Gateway ${fields.join(' ')}]`
   } catch (_error) {
     // Diagnostics must not replace the provider outcome.
-    return message
+    return traceId === undefined ? message : `${message} [Insight Gateway source=${source} traceId=${traceId}]`
   }
 }
 
@@ -162,7 +172,7 @@ export class InsightGatewayAdapter extends LlmAdapter {
     this.assertOpen()
     const signal = this.requestSignal()
     const models = this.delegate(signal).listModels(provider)
-      .then(models => models.filter(model => model.id === INSIGHT_MODEL_ID))
+      .then(models => models.filter(model => model.id === INSIGHT_MODEL_ID || model.id === QWEN_MODEL_ID))
     return await this.track(models)
   }
 
@@ -211,11 +221,13 @@ export class InsightGatewayAdapter extends LlmAdapter {
   private async * streamWithLifetime(options: GenerateOptions): AsyncIterable<StreamChunk> {
     this.assertOpen()
     const signal = this.requestSignal(options.signal)
+    const traceId = brandString<GatewayTraceId>(randomUUID())
     let upstream: AsyncIterator<StreamChunk>
     try {
-      upstream = this.delegate(signal).stream({ ...options, signal })[Symbol.asyncIterator]()
+      const request = options.model === QWEN_MODEL_ID ? qwenRequestOptions(options) : options
+      upstream = this.delegate(signal, traceId).stream({ ...request, signal })[Symbol.asyncIterator]()
     } catch (error) {
-      throw this.modelFailure('model-request', error, signal)
+      throw this.modelFailure('model-request', error, signal, traceId)
     }
     let close: Promise<void> | undefined
     const active: ActiveGatewayStream = {
@@ -232,12 +244,12 @@ export class InsightGatewayAdapter extends LlmAdapter {
           next = await upstream.next()
         } catch (error) {
           if (!(error instanceof Error && this.accountFailures.has(error))) {
-            throw this.modelFailure('model-stream', error, signal)
+            throw this.modelFailure('model-stream', error, signal, traceId)
           }
           throw error
         }
         if (next.done) return
-        yield this.withFinishDiagnostic(next.value, signal)
+        yield this.withFinishDiagnostic(next.value, signal, traceId)
       }
     } finally {
       try {
@@ -279,10 +291,14 @@ export class InsightGatewayAdapter extends LlmAdapter {
   }
 
   /** Construct an adapter with one request's cancellation and no retained token state. */
-  private delegate(signal: AbortSignal): PiAiAdapter {
+  private delegate(signal: AbortSignal, traceId?: GatewayTraceId): PiAiAdapter {
     return new PiAiAdapter({
       ...this.options,
       profiles: () => this.profiles,
+      ...traceId === undefined ? {} : { prepareHeaders: (_request, headers) => {
+        headers.set('traceid', traceId)
+        return headers
+      } } satisfies Pick<PiAiAdapterOptions, 'prepareHeaders'>,
       resolveApiKey: async () => {
         try {
           return await this.account.getAccessToken(signal)
@@ -312,15 +328,15 @@ export class InsightGatewayAdapter extends LlmAdapter {
   }
 
   /** Preserve an adapter failure's routing fields while adding Session-visible diagnostics. */
-  private modelFailure(source: 'model-request' | 'model-stream', error: unknown, signal: AbortSignal): unknown {
+  private modelFailure(source: 'model-request' | 'model-stream', error: unknown, signal: AbortSignal, traceId: GatewayTraceId): unknown {
     if (signal.aborted || error instanceof LlmError && error.code === 'ABORTED') return error
     try {
       if (error instanceof LlmError) {
         const failure = error.failure
-        return new LlmError(diagnosticMessage(error.message, source, error), error.code, { cause: error, ...failure })
+        return new LlmError(diagnosticMessage(error.message, source, error, traceId), error.code, { cause: error, ...failure })
       }
       const code = error instanceof HarnessError ? error.code : 'UNKNOWN'
-      return new LlmError(diagnosticMessage(error instanceof Error ? error.message : '模型请求失败', source, error), code, {
+      return new LlmError(diagnosticMessage(error instanceof Error ? error.message : '模型请求失败', source, error, traceId), code, {
         cause: error instanceof Error ? error : undefined,
       })
     } catch (_diagnosticError) {
@@ -329,12 +345,12 @@ export class InsightGatewayAdapter extends LlmAdapter {
   }
 
   /** Add a diagnostic to PiAi's in-band terminal error without changing its retry fields. */
-  private withFinishDiagnostic(chunk: StreamChunk, signal: AbortSignal): StreamChunk {
+  private withFinishDiagnostic(chunk: StreamChunk, signal: AbortSignal, traceId: GatewayTraceId): StreamChunk {
     if (signal.aborted || chunk.type !== 'finish' || chunk.reason.kind !== 'error') return chunk
     try {
       const { failure } = chunk.reason
       return { ...chunk, reason: { kind: 'error', failure: {
-        ...failure, message: diagnosticMessage(failure.message, 'model-stream'),
+        ...failure, message: diagnosticMessage(failure.message, 'model-stream', undefined, traceId),
       } } }
     } catch (_diagnosticError) {
       return chunk
@@ -342,26 +358,59 @@ export class InsightGatewayAdapter extends LlmAdapter {
   }
 }
 
+/** Enforce the vLLM limits on the whole projected request, including images in tool results and history. */
+function qwenRequestOptions(options: GenerateOptions): GenerateOptions {
+  const images = options.messages.reduce((count, message) =>
+    count + message.content.filter(block => block.type === 'image' && !block.offloaded).length, 0)
+  if (images > QWEN_MAX_IMAGES) {
+    throw new LlmError(`Qwen 单次请求最多 ${QWEN_MAX_IMAGES} 张图片，本次包含 ${images} 张（含历史消息和工具结果）。`, 'UNSUPPORTED_CONTENT')
+  }
+  return { ...options, maxTokens: Math.min(options.maxTokens ?? QWEN_MAX_TOKENS, QWEN_MAX_TOKENS) }
+}
+
+/** Add the Gateway sampling flag without converting the Canvas parameter schema. */
+function strictCanvasToolPayload(payload: unknown): unknown {
+  if (typeof payload !== 'object' || payload === null || !('tools' in payload) || !Array.isArray(payload.tools)) return payload
+  const tools = payload.tools.map((tool: unknown) => {
+    if (typeof tool !== 'object' || tool === null || !('type' in tool) || tool.type !== 'function' || !('function' in tool)) return tool
+    const definition = tool.function
+    if (typeof definition !== 'object' || definition === null || !('name' in definition) || definition.name !== 'canvas_node_edit') return tool
+    return { ...tool, function: { ...definition, strict: true } }
+  })
+  return { ...payload, tools }
+}
+
 /** Resolve the fixed Gateway profile from the paired product service environment. */
 function gatewayProfiles(environment: AuthEnvironment): ReadonlyMap<string, ResolvedPiAiProviderProfile> {
   const official = resolveAdapterOptions({})
   const flash = official.models.find(model => model.id === INSIGHT_MODEL_ID)
   if (flash === undefined) throw new Error('Insight Gateway requires the DeepSeek Flash capability catalog.')
-  return resolveProfiles({
+  const profiles = resolveProfiles({
     [INSIGHT_MODEL_PROVIDER]: {
       api: 'openai-completions',
       baseURL: desktopServiceEnvironment(environment).modelBaseUrl,
       compat: {
         thinkingFormat: 'deepseek', maxTokensField: 'max_tokens', supportsDeveloperRole: false, supportsStore: false,
       },
-      models: COMPATIBLE_MODEL_IDS.map(id => ({
-        id,
-        name: flash.name ?? 'DeepSeek-V4.1-Flash',
-        contextWindow: flash.contextWindow ?? official.defaultContextWindow,
-        maxTokens: flash.maxTokens ?? official.maxTokens,
-        input: [...flash.inputModalities ?? ['text']],
-        reasoningEfforts: { off: null, low: 'low', high: 'high', max: 'max' },
-      })),
+      models: [
+        ...DEEPSEEK_MODEL_IDS.map(id => ({
+          id,
+          name: flash.name ?? 'DeepSeek-V4.1-Flash',
+          contextWindow: flash.contextWindow ?? official.defaultContextWindow,
+          maxTokens: flash.maxTokens ?? official.maxTokens,
+          input: [...flash.inputModalities ?? ['text']],
+          reasoningEfforts: { off: null, low: 'low', high: 'high', max: 'max' },
+        })),
+        {
+          id: QWEN_MODEL_ID,
+          name: 'Qwen3.8-Flash-Next',
+          contextWindow: 262_144,
+          maxTokens: QWEN_MAX_TOKENS,
+          input: ['text', 'image'],
+          compat: { thinkingFormat: 'openai', supportsReasoningEffort: true },
+          reasoningEfforts: { low: 'low', high: 'high', max: 'max' },
+        },
+      ],
       streamIdleTimeoutMs: official.streamIdleTimeoutMs,
       maxRequestImageBytes: official.maxInlineRequestImageBytes,
       requestImageMaxBytes: flash.imageMaxBytes ?? official.maxInlineRequestImageBytes,
@@ -378,6 +427,24 @@ function gatewayProfiles(environment: AuthEnvironment): ReadonlyMap<string, Reso
       },
     },
   })
+  const profile = profiles.get(INSIGHT_MODEL_PROVIDER)
+  if (profile?.piProvider === undefined) throw new Error('Insight Gateway requires a configured model provider.')
+  const provider = profile.piProvider
+  return new Map([[INSIGHT_MODEL_PROVIDER, {
+    ...profile,
+    piProvider: {
+      ...provider,
+      streamSimple(model, context, options) {
+        return provider.streamSimple(model, context, {
+          ...options,
+          onPayload: async (payload, requestModel) => {
+            const prepared = await options?.onPayload?.(payload, requestModel)
+            return strictCanvasToolPayload(prepared === undefined ? payload : prepared)
+          },
+        })
+      },
+    },
+  }]])
 }
 
 /**

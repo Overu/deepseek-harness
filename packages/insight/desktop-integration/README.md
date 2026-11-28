@@ -61,6 +61,8 @@ Main selects the service environment and passes it to the Host at startup. Deskt
 
 The Host service validates request and response fields, limits concurrent token requests, applies a deadline, and cancels pending requests when the caller aborts or the IPC channel closes. Desktop Main accepts requests only from the current Host child and discards late responses after shutdown or replacement. Sign-out revokes new account access, hides the workspace, stops account-owned resources, clears authentication, and relaunches into the login gate only after shutdown completes.
 
+Each model attempt sends a fresh random `traceid` request header. Non-cancelled model failures retain the same `traceId` in their Session-visible failure message so gateway logs can correlate failed attempts and retries. Successful trace IDs are available to gateway logs through the request header.
+
 Non-cancelled Gateway failures retain a redacted diagnostic in their existing Session-visible LLM failure message. It distinguishes Main account-token retrieval from model request or stream failures and includes only structured source, code, errno, syscall, or HTTP-status facts when available. It excludes credentials, headers, prompts, request and response bodies, URLs, and Session identifiers. PiAi may discard an upstream cause, so a generic transport failure cannot always be narrowed further.
 
 Update discovery verifies an Ed25519-signed rollout, release or target manifest, updater metadata, target identity, version, size, and SHA-512 before the Desktop adapter creates an electron-updater custom provider. Desktop Main owns the only updater instance across login and workspace startup. The renderer receives status and fixed actions, but no feed URL, local path, signing key, or trusted artifact identity.
@@ -85,6 +87,19 @@ Update discovery verifies an Ed25519-signed rollout, release or target manifest,
 ## Business services
 
 The Host account service exposes a noncredential hash of the Main-selected account Home. Image-layering tasks bind this scope to their Session record and refuse recovery after an account switch; it does not expose a token or raw account ID.
+
+Use the model picker in the composer or the `/model` command to choose the model for a Session. With no saved preference, the Host selects DeepSeek-V4.1-Flash (`yinsai-gateway/deepseek-flash`). Qwen3.8-Flash-Next is available as `yinsai-gateway/qwen38-flash-next`. Both use the signed-in account. The Host sends the model ID after the slash in the Gateway request. Older Sessions using `deepseek-v4-flash` or `deepseek-v4-flash-vision-exp` still resolve to DeepSeek. The picker lists only the two current models. [Model picker](../../client/ui-model-selection/README.md)
+
+| Qwen reasoning menu | Desktop request to the Gateway | Gateway request to Qwen vLLM |
+| --- | --- | --- |
+| Default | Omit `reasoning_effort` | Omit the field and use the deployment default |
+| Low | `low` | `low` |
+| High | `high` | `medium` |
+| Max | `max` | `xhigh` |
+
+DeepSeek also offers Off, which sends `thinking.type` set to `disabled`. Switching that Session to Qwen Default lets the vLLM deployment choose the effort.
+
+Qwen accepts text and images. The Host rejects a request that would send more than 20 images, counting images from conversation history and tool results. Video input is disabled. The 262,144-token context window includes input and output. The Host caps each response at 32,768 output tokens.
 
 The Host mounts an Insight enterprise search provider through DSH's public Web registry. Each search sends the current Insight account token as `Authorization: Bearer` and `x-api-key` to the enterprise Gateway's `/messages` endpoint. Each search creates an isolated upstream provider whose token request receives that search's cancellation signal. Shutdown unregisters the provider, aborts admitted work, and waits for it before the account service is released.
 
@@ -135,7 +150,7 @@ Nothing directly. The `insightAccount` service supplies an access token only to 
 
 #### Token effect
 
-The fixed `yinsai-gateway/deepseek-flash` provider uses normal Agent request tokens; the account service adds no prompt text. Users do not configure model credentials, and the product composition disables the Models settings page.
+The selected Gateway model uses normal Agent request tokens. The account service adds no prompt text. The product manages model credentials and disables the Models settings page.
 
 #### KV Cache effect
 
@@ -145,7 +160,7 @@ No direct effect. Account presentation and authentication state stay outside mod
 
 #### What the model sees
 
-When the Gateway returns completed tool arguments that fail JSON parsing, the Host retries the model request once in the same Agent step. The Session records the retry context with the tool name and parser diagnostic when available. A second parse failure ends the step before any tool from either failed attempt runs. Trajectory names the rejected tool and shows that it did not run.
+When the Gateway returns completed tool arguments that fail JSON parsing, the Host retries the model request once in the same Agent step. The Session records the retry context with the tool name and parser diagnostic when available. A second parse failure ends the step before any tool from either failed attempt runs. Trajectory names the rejected tool and shows that it did not run. The outgoing Gateway request marks `canvas_node_edit` with `strict: true` after SDK serialization and preserves its parameter schema and other tool declarations. The Gateway and upstream determine whether that schema is accepted; the Host does not convert it to a strict-compatible schema.
 
 ##### Retry prompt
 

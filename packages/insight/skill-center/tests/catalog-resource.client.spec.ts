@@ -19,10 +19,11 @@ async function collect<T>(source: AsyncIterable<T>): Promise<T[]> {
 describe('skill catalog API', () => {
   it('uses the list skillId as the installation technical name and maps published fields', () => {
     const skill = { ...first, skillId: 'runtime-name', skill_id: 'catalog-id', release: { runtimeSkillId: 'other-name' }, summary: 'Published summary', packageVersion: '3.0.0',
-      packageUrl: 'https://example.com/current.zip', skill_desc: 'Old summary', version: '1.0.0', download_url: 'old.zip' }
+      packageUrl: 'https://example.com/current.zip', description: '  Published description  ', skill_desc: 'Version capability description', description_markdown: 'Old usage instructions', version: '1.0.0', download_url: 'old.zip' }
     expect(normalizeCatalog({ records: [skill] })).toEqual([{
       id: 'runtime-name', name: first.name, summary: 'Published summary', version: '3.0.0',
-      downloadUrl: 'https://example.com/current.zip', descriptionMarkdown: first.description_markdown,
+      downloadUrl: 'https://example.com/current.zip', descriptionMarkdown: 'Published description',
+      sceneCodes: ['INFLUENCER', 'STRATEGY'], source: 'OFFICIAL',
     }])
   })
 
@@ -33,8 +34,22 @@ describe('skill catalog API', () => {
     expect(normalizeCatalog({ records: [{ ...first, packageVersion: null }, { ...second, packageUrl: null }] })).toEqual([])
   })
 
+  it.each([undefined, null, 1, '   '])('shows an empty description for unavailable description %j', (description) => {
+    expect(normalizeCatalog({ records: [{ ...first, description, skill_desc: 'Version capability description', description_markdown: 'Old instructions' }] }))
+      .toMatchObject([{ descriptionMarkdown: '' }])
+  })
+
+  it.each([{ sceneCodes: 'STRATEGY' }, { sceneCodes: ['STRATEGY', 1] }])('rejects malformed scene codes %j', ({ sceneCodes }) => {
+    expect(() => normalizeCatalog({ records: [{ ...first, sceneCodes }] })).toThrow('Invalid skill scene codes.')
+  })
+
+  it.each([undefined, null])('keeps skills with unavailable scene codes in the unfiltered catalogue %j', (sceneCodes) => {
+    expect(normalizeCatalog({ records: [{ ...first, sceneCodes }] })).toMatchObject([{ id: first.skillId, sceneCodes: [] }])
+  })
+
   it.each([null, [], {}, { records: 'broken' }, { records: [{ ...first, skillId: undefined }] },
     { records: [{ ...first, skillId: '../invalid' }] }, { records: [first, first] },
+    { records: [{ ...first, sceneCodes: ['INSIGHT', 1] }] },
   ])('rejects malformed lists and duplicate technical names %j', (payload) => {
     expect(() => normalizeCatalog(payload)).toThrow()
   })

@@ -20,6 +20,8 @@ export interface SkillCatalogItem extends SkillIdentity {
   readonly version: string
   readonly descriptionMarkdown: string
   readonly downloadUrl: string
+  readonly sceneCodes?: readonly string[]
+  readonly source?: string
 }
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
@@ -31,12 +33,13 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 
 
 /**
- * Build one stable resource address. Changing the attempt explicitly requests a new read.
+ * Build a resource address scoped to the page or one-time preset initialization.
  * @param attempt - The user-requested read attempt number.
+ * @param reader - The consumer whose subscription owns the read lifetime.
  * @returns the address consumed by the catalogue resource provider.
  */
-export function skillCatalogAddress(attempt: number): string {
-  return `dsh-resource://insight-skill-catalog/catalog?attempt=${attempt}`
+export function skillCatalogAddress(attempt: number, reader: 'page' | 'presets'): string {
+  return `dsh-resource://insight-skill-catalog/catalog?reader=${reader}&attempt=${attempt}`
 }
 
 /** A known-invalid catalogue document. */
@@ -85,13 +88,20 @@ export function normalizeCatalog(payload: unknown): readonly SkillCatalogItem[] 
     const version = stringField(entry, 'packageVersion').trim()
     const downloadUrl = stringField(entry, 'packageUrl').trim()
     if (!version || !downloadUrl) continue
+    const sceneCodes: unknown = entry.sceneCodes
+    if (sceneCodes !== undefined && sceneCodes !== null
+      && (!Array.isArray(sceneCodes) || !sceneCodes.every((scene): scene is string => typeof scene === 'string'))) {
+      throw new InvalidCatalogError('Invalid skill scene codes.')
+    }
     skills.push({
       id,
       name,
       summary: stringField(entry, 'summary').trim(),
       version,
-      descriptionMarkdown: stringField(entry, 'description_markdown').trim(),
+      descriptionMarkdown: stringField(entry, 'description').trim(),
       downloadUrl,
+      sceneCodes: sceneCodes ?? [],
+      source: stringField(entry, 'source'),
       sort: sortValue(entry),
     })
   }
