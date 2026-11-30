@@ -7,6 +7,7 @@
   },
   "include": [
     "src/index.ts",
+    "src/default-model.ts",
     "src/desktop.ts",
     "src/host.ts",
     "src/protocol.ts",

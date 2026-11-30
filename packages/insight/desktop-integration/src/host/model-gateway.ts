@@ -1,5 +1,6 @@
 /** Managed Insight Gateway models backed by the Desktop Main-owned account token. */
 import { randomUUID } from 'node:crypto'
+import z from 'zod'
 import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
 import type { Context } from '@deepseek-ai/cordis'
 import { HarnessError, LlmAdapter, LlmError, resolveImageAttachmentAccess } from '@deepseek-ai/dsh-llm'
@@ -9,6 +10,7 @@ import type {
   LlmProviderInfo,
   LlmResolvedModelInfo,
   PreparedAdapterCall,
+  ReasoningEffortId,
   ResolvedRetryPolicy,
   StreamChunk,
 } from '@deepseek-ai/dsh-llm'
@@ -16,11 +18,12 @@ import type { ImageAttachmentRef, ImageRequestTarget } from '@deepseek-ai/dsh-at
 import { resolveAdapterOptions } from '@deepseek-ai/dsh-llm-deepseek'
 import {
   PiAiAdapter,
+  Config as PiAiConfig,
   authContextFrom,
   credentialStoreFrom,
   resolveProfiles,
 } from '@deepseek-ai/dsh-llm-pi-ai'
-import type { PiAiAdapterOptions, ResolvedPiAiProviderProfile } from '@deepseek-ai/dsh-llm-pi-ai'
+import type { PiAiAdapterOptions, PiAiProviderProfile, ResolvedPiAiProviderProfile } from '@deepseek-ai/dsh-llm-pi-ai'
 import type {} from '@deepseek-ai/dsh-fs'
 import type {} from '../host.ts'
 import type { AuthEnvironment } from '../shared/auth-contracts.ts'
@@ -30,16 +33,32 @@ import { InsightAccountAccessError } from './account-service.ts'
 /** The fixed provider route exposed by Insight Desktop. */
 export const INSIGHT_MODEL_PROVIDER = 'yinsai-gateway'
 
-/** The default model for every new Insight Desktop conversation. */
-export const INSIGHT_MODEL_ID = 'deepseek-flash'
+/** Gateway-owned deployment metadata; unknown fields are ignored, known fields are validated. */
+const gatewayModelSchema = z.object({
+  id: z.string().trim().min(1),
+  name: z.string().min(1),
+  aliases: z.array(z.string().trim().min(1)).default([]),
+  context_window: z.number().int().positive(),
+  max_output_tokens: z.number().int().positive(),
+  input_modalities: z.array(z.enum(['text', 'image'])).min(1),
+  output_modalities: z.array(z.literal('text')).min(1),
+  capabilities: z.object({ tools: z.boolean(), streaming: z.boolean() }),
+  reasoning_efforts: z.array(z.enum(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'])),
+  api: z.enum(['openai-completions', 'openai-responses', 'anthropic-messages']),
+  compat: z.record(z.string(), z.unknown()).optional(),
+  max_images: z.number().int().nonnegative().optional(),
+  mock: z.boolean(),
+})
+const gatewayCatalogSchema = z.object({ object: z.literal('list'), data: z.array(gatewayModelSchema) })
+type GatewayModel = z.infer<typeof gatewayModelSchema>
 
-/** Public model ID used by the Gateway to route requests to the Qwen deployment. */
-export const QWEN_MODEL_ID = 'qwen38-flash-next'
-const QWEN_MAX_TOKENS = 32_768
-const QWEN_MAX_IMAGES = 20
-
-/** Includes the two hidden IDs retained for existing DeepSeek sessions. */
-const DEEPSEEK_MODEL_IDS = [INSIGHT_MODEL_ID, 'deepseek-v4-flash', 'deepseek-v4-flash-vision-exp'] as const
+/** One validated immutable catalog generation, shared by selectors and prepared calls. */
+interface GatewayCatalog {
+  readonly generation: number
+  readonly models: readonly GatewayModel[]
+  readonly byId: ReadonlyMap<string, GatewayModel>
+  readonly profiles: ReadonlyMap<string, ReadonlyMap<string, ResolvedPiAiProviderProfile>>
+}
 
 type GatewayTraceId = Branded<'InsightGatewayTraceId'>
 
@@ -112,9 +131,7 @@ function diagnosticMessage(message: string, source: GatewayFailureDiagnostic['so
 }
 
 /**
- * Own the static product profile and create an isolated PiAiAdapter for each request.
- * The token resolver closes over that request's signal, so concurrent streams never
- * share a token request or mutable request state.
+ * An upstream iterator retained until its consumer or the adapter closes it.
  */
 interface ActiveGatewayStream {
   /** Stop the upstream iterator and wait until its own cleanup settles. */
@@ -129,7 +146,9 @@ interface ActiveGatewayStream {
  * does not stop a prepared or already-dispatched stream that captured this adapter.
  */
 export class InsightGatewayAdapter extends LlmAdapter {
-  private readonly profiles: ReadonlyMap<string, ResolvedPiAiProviderProfile>
+  private readonly defaults = resolveAdapterOptions({})
+  private catalog: GatewayCatalog | undefined
+  private refreshGeneration = 0
   private readonly options: Omit<PiAiAdapterOptions, 'profiles' | 'resolveApiKey'>
   private readonly accountFailures = new WeakSet<Error>()
   private readonly lifetime = new AbortController()
@@ -140,11 +159,10 @@ export class InsightGatewayAdapter extends LlmAdapter {
 
   constructor(
     ctx: Context,
-    environment: AuthEnvironment,
+    private readonly environment: AuthEnvironment,
     private readonly account: { getAccessToken(signal?: AbortSignal): Promise<string> },
   ) {
     super()
-    this.profiles = gatewayProfiles(environment)
     this.options = {
       auth: { credentials: credentialStoreFrom(ctx), authContext: authContextFrom(ctx) },
       resolveAttachments: () => ctx.get('attachments'),
@@ -156,30 +174,70 @@ export class InsightGatewayAdapter extends LlmAdapter {
     }
   }
 
+  /**
+   * Read a default from the last published directory without starting network work.
+   * @param preferred - saved model or alias to retain while available; omission selects the first model.
+   * @returns the preferred ID when it supports tools and streaming, otherwise the first such model's canonical ID.
+   * @throws LlmError when no directory has loaded or no model supports tools and streaming.
+   */
+  defaultModelId(preferred?: string): string {
+    this.assertOpen()
+    const catalog = this.catalog
+    if (catalog === undefined) throw new LlmError('请先加载模型列表后重试', 'UNKNOWN_MODEL')
+    if (preferred !== undefined) {
+      const saved = catalog.byId.get(preferred)
+      if (saved?.capabilities.tools && saved.capabilities.streaming) return preferred
+    }
+    const first = catalog.models.find(model => model.capabilities.tools && model.capabilities.streaming)
+    if (first === undefined) throw new LlmError('模型网关没有支持工具和流式响应的模型，请联系管理员后重试', 'UNKNOWN_MODEL')
+    return first.id
+  }
+
+  /**
+   * Check a saved reasoning preference against the last published directory.
+   * @param model - model ID or alias in the current directory.
+   * @param effort - saved reasoning level to retain only while advertised.
+   * @returns whether the model currently offers that effort.
+   */
+  supportsReasoningEffort(model: string, effort: ReasoningEffortId): boolean {
+    return this.catalog?.byId.get(model)?.reasoning_efforts.some(level => level === effort) ?? false
+  }
+
   override providerInfo(provider: string): LlmProviderInfo {
-    return this.delegate(this.lifetime.signal).providerInfo(provider)
+    return { id: provider, name: provider }
   }
 
   override providerRetryPolicy(provider: string): ResolvedRetryPolicy | undefined {
-    return this.delegate(this.lifetime.signal).providerRetryPolicy(provider)
+    this.assertProvider(provider)
+    return this.defaults.retryPolicy
   }
 
   override imageRequestTarget(provider: string, model: string, image: ImageAttachmentRef): ImageRequestTarget {
-    return this.delegate(this.lifetime.signal).imageRequestTarget(provider, model, image)
+    const catalog = this.catalog
+    if (catalog === undefined) throw new LlmError('请先加载模型列表后重试图片输入', 'UNKNOWN_MODEL')
+    const entry = this.modelOf(catalog, provider, model)
+    return this.delegate(this.lifetime.signal, undefined, catalog.profiles.get(entry.id)).imageRequestTarget(provider, entry.id, image)
   }
 
-  override async listModels(provider: string): Promise<readonly LlmModelInfo[]> {
+  override async listModels(provider: string, signal?: AbortSignal): Promise<readonly LlmModelInfo[]> {
     this.assertOpen()
-    const signal = this.requestSignal()
-    const models = this.delegate(signal).listModels(provider)
-      .then(models => models.filter(model => model.id === INSIGHT_MODEL_ID || model.id === QWEN_MODEL_ID))
-    return await this.track(models)
+    this.assertProvider(provider)
+    const catalog = await this.track(this.loadCatalog(this.requestSignal(signal)))
+    return catalog.models.map(model => ({
+      provider, id: model.id, name: model.name + (model.mock ? ' [Mock]' : ''), inputModalities: model.input_modalities,
+    }))
   }
 
-  override resolveModel(provider: string, model: string, signal?: AbortSignal): Promise<LlmResolvedModelInfo> {
+  override async resolveModel(provider: string, model: string, signal?: AbortSignal): Promise<LlmResolvedModelInfo> {
     this.assertOpen()
     const requestSignal = this.requestSignal(signal)
-    return this.track(this.delegate(requestSignal).resolveModel(provider, model, requestSignal))
+    return await this.track((async () => {
+      const catalog = await this.catalogFor(requestSignal)
+      const entry = this.modelOf(catalog, provider, model)
+      const delegate = this.delegate(requestSignal, undefined, catalog.profiles.get(entry.id))
+      const resolved = await delegate.resolveModel(provider, entry.id, requestSignal)
+      return { ...resolved, id: model }
+    })())
   }
 
   override async prepareCall(provider: string, model: string, signal?: AbortSignal): Promise<PreparedAdapterCall> {
@@ -192,6 +250,12 @@ export class InsightGatewayAdapter extends LlmAdapter {
     return this.streamWithLifetime(options)
   }
 
+  /** Stop new requests and cancel admitted work before Cordis waits for dependent initialization. */
+  beginShutdown(): void {
+    this.closed = true
+    this.lifetime.abort()
+  }
+
   /**
    * Stop admission, cancel every Gateway-owned request and await stream iterator cleanup.
    *
@@ -202,31 +266,39 @@ export class InsightGatewayAdapter extends LlmAdapter {
       await this.closing
       return
     }
-    this.closed = true
+    this.beginShutdown()
     this.closing = this.close()
     await this.closing
   }
 
   /** Prepare a call while retaining the product profile but binding dispatch to its own signal. */
   private async prepare(provider: string, model: string, signal: AbortSignal): Promise<PreparedAdapterCall> {
-    const prepared = await this.delegate(signal).prepareCall(provider, model, signal)
+    const catalog = await this.catalogFor(signal)
+    const entry = this.modelOf(catalog, provider, model)
+    const prepared = await this.delegate(signal, undefined, catalog.profiles.get(entry.id)).prepareCall(provider, entry.id, signal)
     this.assertOpen()
     return {
       ...prepared,
-      stream: options => this.stream(options),
+      model: { ...prepared.model, id: model },
+      stream: options => this.streamWithLifetime(options, catalog),
     }
   }
 
   /** Wrap the upstream iterator so teardown can close it even when its consumer is paused at a yield. */
-  private async * streamWithLifetime(options: GenerateOptions): AsyncIterable<StreamChunk> {
+  private async * streamWithLifetime(options: GenerateOptions, preparedCatalog?: GatewayCatalog): AsyncIterable<StreamChunk> {
     this.assertOpen()
     const signal = this.requestSignal(options.signal)
     const traceId = brandString<GatewayTraceId>(randomUUID())
     let upstream: AsyncIterator<StreamChunk>
     try {
-      const request = options.model === QWEN_MODEL_ID ? qwenRequestOptions(options) : options
-      upstream = this.delegate(signal, traceId).stream({ ...request, signal })[Symbol.asyncIterator]()
+      const catalog = preparedCatalog ?? await this.track(this.catalogFor(signal))
+      this.assertOpen()
+      signal.throwIfAborted()
+      const entry = this.modelOf(catalog, options.provider, options.model)
+      const request = gatewayRequestOptions(options, entry)
+      upstream = this.delegate(signal, traceId, catalog.profiles.get(entry.id)).stream({ ...request, signal })[Symbol.asyncIterator]()
     } catch (error) {
+      if (error instanceof Error && this.accountFailures.has(error)) throw error
       throw this.modelFailure('model-request', error, signal, traceId)
     }
     let close: Promise<void> | undefined
@@ -280,7 +352,6 @@ export class InsightGatewayAdapter extends LlmAdapter {
 
   /** Close the resources captured before new work admission was stopped. */
   private async close(): Promise<void> {
-    this.lifetime.abort()
     const streams = [...this.activeStreams].map(stream => stream.close())
     const settled = await Promise.allSettled([...streams, ...this.operations])
     const failures: unknown[] = []
@@ -291,22 +362,84 @@ export class InsightGatewayAdapter extends LlmAdapter {
   }
 
   /** Construct an adapter with one request's cancellation and no retained token state. */
-  private delegate(signal: AbortSignal, traceId?: GatewayTraceId): PiAiAdapter {
+  private delegate(
+    signal: AbortSignal,
+    traceId: GatewayTraceId | undefined,
+    profiles: ReadonlyMap<string, ResolvedPiAiProviderProfile> | undefined,
+  ): PiAiAdapter {
     return new PiAiAdapter({
       ...this.options,
-      profiles: () => this.profiles,
+      profiles: () => {
+        if (profiles === undefined) throw new LlmError('模型目录缺少请求配置，请刷新后重试', 'UNKNOWN_MODEL')
+        return profiles
+      },
       ...traceId === undefined ? {} : { prepareHeaders: (_request, headers) => {
         headers.set('traceid', traceId)
         return headers
       } } satisfies Pick<PiAiAdapterOptions, 'prepareHeaders'>,
-      resolveApiKey: async () => {
-        try {
-          return await this.account.getAccessToken(signal)
-        } catch (error) {
-          return this.credentialFailure(error, signal)
-        }
-      },
+      resolveApiKey: () => this.accessToken(signal),
     })
+  }
+
+  /** Resolve credentials without retaining them in a catalog or prepared call. */
+  private async accessToken(signal: AbortSignal): Promise<string> {
+    try { return await this.account.getAccessToken(signal) }
+    catch (error) { return this.credentialFailure(error, signal) }
+  }
+
+  /** Reuse the last successful generation until the next explicit menu refresh. */
+  private catalogFor(signal: AbortSignal): Promise<GatewayCatalog> {
+    signal.throwIfAborted()
+    return this.catalog === undefined ? this.loadCatalog(signal) : Promise.resolve(this.catalog)
+  }
+
+  private assertProvider(provider: string): void {
+    if (provider !== INSIGHT_MODEL_PROVIDER) throw new LlmError('未知模型服务', 'UNKNOWN_MODEL')
+  }
+
+  private modelOf(catalog: GatewayCatalog, provider: string, id: string): GatewayModel {
+    this.assertProvider(provider)
+    const model = catalog.byId.get(id)
+    if (model === undefined) throw new LlmError('模型已不可用，请刷新模型列表并重新选择', 'UNKNOWN_MODEL')
+    return model
+  }
+
+  /** Publish only a complete validated catalog; failed refreshes reject without replacing it. */
+  private async loadCatalog(signal: AbortSignal): Promise<GatewayCatalog> {
+    const generation = ++this.refreshGeneration
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(this.defaults.streamIdleTimeoutMs)])
+    const token = await this.accessToken(deadline)
+    try {
+      let response: Response
+      try {
+        response = await fetch(`${desktopServiceEnvironment(this.environment).modelBaseUrl}/models`, {
+          headers: { Authorization: `Bearer ${token}` }, signal: deadline, redirect: 'error',
+        })
+      } catch (_error) {
+        throw new LlmError('无法连接模型服务，请检查网络后重试', deadline.aborted ? 'TIMEOUT' : 'TRANSPORT')
+      }
+      if (!response.ok) throw new LlmError('无法获取模型列表，请检查登录状态和网络后重试', 'TRANSPORT', { status: response.status })
+      const parsed = gatewayCatalogSchema.safeParse(await response.json())
+      if (!parsed.success) throw new LlmError('模型列表格式无效，请联系服务管理员后重试', 'MALFORMED_RESPONSE')
+      const byId = new Map<string, GatewayModel>()
+      const profiles = new Map<string, ReadonlyMap<string, ResolvedPiAiProviderProfile>>()
+      for (const model of parsed.data.data) {
+        for (const id of [model.id, ...model.aliases]) {
+          if (byId.has(id)) throw new LlmError('模型列表包含重复标识，请联系服务管理员', 'MALFORMED_RESPONSE')
+          byId.set(id, model)
+        }
+        profiles.set(model.id, gatewayProfiles(this.environment, [model]))
+      }
+      deadline.throwIfAborted()
+      this.assertOpen()
+      const catalog = { generation, models: parsed.data.data, byId, profiles }
+      if (this.catalog === undefined || this.catalog.generation < generation) this.catalog = catalog
+      return this.catalog
+    } catch (error) {
+      if (signal.aborted) throw new LlmError('模型列表请求已取消', 'ABORTED')
+      if (error instanceof LlmError) throw error
+      throw new LlmError('无法加载模型列表，请检查网络或联系服务管理员后重试', deadline.aborted ? 'TIMEOUT' : 'MALFORMED_RESPONSE')
+    }
   }
 
   /** Identify account-token failures without copying private IPC details into the Session. */
@@ -358,14 +491,16 @@ export class InsightGatewayAdapter extends LlmAdapter {
   }
 }
 
-/** Enforce the vLLM limits on the whole projected request, including images in tool results and history. */
-function qwenRequestOptions(options: GenerateOptions): GenerateOptions {
+/** Enforce the server-declared limits on the complete request, including history and tool results. */
+function gatewayRequestOptions(options: GenerateOptions, model: GatewayModel): GenerateOptions {
+  if (!model.capabilities.streaming) throw new LlmError('此模型不支持流式响应，请选择其他模型', 'UNSUPPORTED_OPTION')
+  if (!model.capabilities.tools && options.tools?.length) throw new LlmError('此模型不支持工具调用，请选择其他模型', 'UNSUPPORTED_OPTION')
   const images = options.messages.reduce((count, message) =>
     count + message.content.filter(block => block.type === 'image' && !block.offloaded).length, 0)
-  if (images > QWEN_MAX_IMAGES) {
-    throw new LlmError(`Qwen 单次请求最多 ${QWEN_MAX_IMAGES} 张图片，本次包含 ${images} 张（含历史消息和工具结果）。`, 'UNSUPPORTED_CONTENT')
+  if (model.max_images !== undefined && images > model.max_images) {
+    throw new LlmError(`此模型单次请求最多 ${model.max_images} 张图片，本次包含 ${images} 张（含历史消息和工具结果）。`, 'UNSUPPORTED_CONTENT')
   }
-  return { ...options, maxTokens: Math.min(options.maxTokens ?? QWEN_MAX_TOKENS, QWEN_MAX_TOKENS) }
+  return { ...options, model: model.id, maxTokens: Math.min(options.maxTokens ?? model.max_output_tokens, model.max_output_tokens) }
 }
 
 /** Add the Gateway sampling flag without converting the Canvas parameter schema. */
@@ -380,40 +515,27 @@ function strictCanvasToolPayload(payload: unknown): unknown {
   return { ...payload, tools }
 }
 
-/** Resolve the fixed Gateway profile from the paired product service environment. */
-function gatewayProfiles(environment: AuthEnvironment): ReadonlyMap<string, ResolvedPiAiProviderProfile> {
+/** Validate each server-declared protocol and compatibility profile before publishing the catalog. */
+function gatewayProfiles(environment: AuthEnvironment, models: GatewayModel[]): ReadonlyMap<string, ResolvedPiAiProviderProfile> {
   const official = resolveAdapterOptions({})
-  const flash = official.models.find(model => model.id === INSIGHT_MODEL_ID)
-  if (flash === undefined) throw new Error('Insight Gateway requires the DeepSeek Flash capability catalog.')
-  const profiles = resolveProfiles({
+  const config = PiAiConfig({ providers: {
     [INSIGHT_MODEL_PROVIDER]: {
-      api: 'openai-completions',
+      api: models[0]?.api ?? 'openai-completions',
       baseURL: desktopServiceEnvironment(environment).modelBaseUrl,
-      compat: {
-        thinkingFormat: 'deepseek', maxTokensField: 'max_tokens', supportsDeveloperRole: false, supportsStore: false,
-      },
-      models: [
-        ...DEEPSEEK_MODEL_IDS.map(id => ({
-          id,
-          name: flash.name ?? 'DeepSeek-V4.1-Flash',
-          contextWindow: flash.contextWindow ?? official.defaultContextWindow,
-          maxTokens: flash.maxTokens ?? official.maxTokens,
-          input: [...flash.inputModalities ?? ['text']],
-          reasoningEfforts: { off: null, low: 'low', high: 'high', max: 'max' },
-        })),
-        {
-          id: QWEN_MODEL_ID,
-          name: 'Qwen3.8-Flash-Next',
-          contextWindow: 262_144,
-          maxTokens: QWEN_MAX_TOKENS,
-          input: ['text', 'image'],
-          compat: { thinkingFormat: 'openai', supportsReasoningEffort: true },
-          reasoningEfforts: { low: 'low', high: 'high', max: 'max' },
-        },
-      ],
+      models: models.map(model => ({
+        id: model.id,
+        name: model.name + (model.mock ? ' [Mock]' : ''),
+        contextWindow: model.context_window,
+        maxTokens: model.max_output_tokens,
+        input: model.input_modalities,
+        ...model.compat === undefined ? {} : { compat: model.compat },
+        reasoningEfforts: model.reasoning_efforts.length === 0 ? false : Object.fromEntries(
+          model.reasoning_efforts.map(effort => [effort, effort === 'off' ? null : effort]),
+        ),
+      })),
       streamIdleTimeoutMs: official.streamIdleTimeoutMs,
       maxRequestImageBytes: official.maxInlineRequestImageBytes,
-      requestImageMaxBytes: flash.imageMaxBytes ?? official.maxInlineRequestImageBytes,
+      requestImageMaxBytes: official.maxInlineRequestImageBytes,
       retryPolicy: {
         mode: official.retryPolicy.mode,
         ...official.retryPolicy.mode === 'normal'
@@ -426,7 +548,8 @@ function gatewayProfiles(environment: AuthEnvironment): ReadonlyMap<string, Reso
         },
       },
     },
-  })
+  } })
+  const profiles = resolveProfiles(config.providers.get() as Record<string, PiAiProviderProfile>)
   const profile = profiles.get(INSIGHT_MODEL_PROVIDER)
   if (profile?.piProvider === undefined) throw new Error('Insight Gateway requires a configured model provider.')
   const provider = profile.piProvider

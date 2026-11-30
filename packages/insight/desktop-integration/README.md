@@ -88,18 +88,11 @@ Update discovery verifies an Ed25519-signed rollout, release or target manifest,
 
 The Host account service exposes a noncredential hash of the Main-selected account Home. Image-layering tasks bind this scope to their Session record and refuse recovery after an account switch; it does not expose a token or raw account ID.
 
-Use the model picker in the composer or the `/model` command to choose the model for a Session. With no saved preference, the Host selects DeepSeek-V4.1-Flash (`yinsai-gateway/deepseek-flash`). Qwen3.8-Flash-Next is available as `yinsai-gateway/qwen38-flash-next`. Both use the signed-in account. The Host sends the model ID after the slash in the Gateway request. Older Sessions using `deepseek-v4-flash` or `deepseek-v4-flash-vision-exp` still resolve to DeepSeek. The picker lists only the two current models. [Model picker](../../client/ui-model-selection/README.md)
+Use the model picker in the composer or the `/model` command to choose a Session model. At workspace startup, the Host fetches `/v1/models` with the signed-in account and keeps a saved preference that supports tools and streaming, or selects the first model with both capabilities. A failed directory request or a directory without such a model prevents the workspace from starting; check the account and network, then retry. [Model picker](../../client/ui-model-selection/README.md)
 
-| Qwen reasoning menu | Desktop request to the Gateway | Gateway request to Qwen vLLM |
-| --- | --- | --- |
-| Default | Omit `reasoning_effort` | Omit the field and use the deployment default |
-| Low | `low` | `low` |
-| High | `high` | `medium` |
-| Max | `max` | `xhigh` |
+The Gateway supplies each model's ID, name, aliases, context window, output-token limit, input and output modalities, reasoning efforts, API, compatibility settings, tool and streaming support, image limit, and mock status. The picker hides aliases and marks mock models with `[Mock]`; requests using an alias send its current model ID. The Host caps output tokens and counts images across the full request, including history and tool results. It rejects requests requiring unsupported streaming or tools.
 
-DeepSeek also offers Off, which sends `thinking.type` set to `disabled`. Switching that Session to Qwen Default lets the vLLM deployment choose the effort.
-
-Qwen accepts text and images. The Host rejects a request that would send more than 20 images, counting images from conversation history and tool results. Video input is disabled. The 262,144-token context window includes input and output. The Host caps each response at 32,768 output tokens.
+Refreshing the model list fetches a new directory. Model resolution and preparation use the latest successful directory, and each prepared request retains its directory even if a refresh completes before dispatch. Failed refreshes do not replace the last successful directory. The startup default remains selected until the user chooses another model; if the Gateway withdraws that model, choose an available model from the picker.
 
 The Host mounts an Insight enterprise search provider through DSH's public Web registry. Each search sends the current Insight account token as `Authorization: Bearer` and `x-api-key` to the enterprise Gateway's `/messages` endpoint. Each search creates an isolated upstream provider whose token request receives that search's cancellation signal. Shutdown unregisters the provider, aborts admitted work, and waits for it before the account service is released.
 

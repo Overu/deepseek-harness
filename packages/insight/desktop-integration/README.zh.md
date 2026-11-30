@@ -86,18 +86,11 @@ Host 服务校验请求与响应字段、限制并发令牌请求、应用截止
 
 Host 账号服务提供 Desktop Main 选定账号 Home 的非凭据哈希。图像分层任务将该范围绑定到 Session 记录，账号切换后拒绝恢复；哈希不暴露令牌或原始账号 ID。
 
-使用输入框的模型选择器或 `/model` 命令切换当前会话的模型。没有已保存的偏好时，Host 选择 DeepSeek-V4.1-Flash（`yinsai-gateway/deepseek-flash`）。Qwen3.8-Flash-Next 的模型路由是 `yinsai-gateway/qwen38-flash-next`。两者均使用已登录账号，Host 在发给 Gateway 的请求中填写斜杠后的模型 ID。使用 `deepseek-v4-flash` 或 `deepseek-v4-flash-vision-exp` 的旧会话仍会调用 DeepSeek。选择器只列出当前两个模型。[模型选择器](../../client/ui-model-selection/README.zh.md)
+使用输入框的模型选择器或 `/model` 命令切换当前会话的模型。工作区启动时，Host 使用已登录账号获取 `/v1/models`；保留同时支持工具和流式响应的已保存偏好，否则选择列表中第一个同时支持这两项能力的模型。获取失败或目录中没有符合条件的模型时工作区无法启动；请检查账号和网络后重试。[模型选择器](../../client/ui-model-selection/README.zh.md)
 
-| Qwen 推理强度菜单 | 桌面发给 Gateway 的值 | Gateway 发给 Qwen vLLM 的值 |
-| --- | --- | --- |
-| Default | 省略 `reasoning_effort` | 省略该字段，采用部署的默认强度 |
-| Low | `low` | `low` |
-| High | `high` | `medium` |
-| Max | `max` | `xhigh` |
+Gateway 提供每个模型的 ID、名称、别名、上下文窗口、输出 token 上限、输入和输出类型、推理强度、API、兼容设置、工具和流式支持、图片上限及模拟状态。选择器隐藏别名，并为模拟模型名称添加 `[Mock]`；使用别名的请求发送对应的当前模型 ID。Host 限制输出 token，并统计整个请求中的图片，包括历史消息和工具结果。不支持流式或工具的模型会拒绝需要相应能力的请求。
 
-DeepSeek 还提供 Off 档，选择后会将 `thinking.type` 设为 `disabled`。在同一会话中切换到 Qwen 的 Default 档后，推理强度由 vLLM 部署决定。
-
-Qwen 支持文本和图片。若一次请求实际要发送的图片超过 20 张，Host 会拒绝该请求，历史消息和工具结果中的图片都计入上限。视频输入已禁用。上下文窗口为 262,144 个 token，包含输入与输出。Host 将单次响应的输出限制为最多 32,768 个 token。
+刷新模型列表会重新获取目录。模型解析和请求准备使用最近一次成功获取的目录；已准备的请求在发送前即使发生刷新，也继续使用准备时的目录。刷新失败不会替换最近一次成功获取的目录。启动时选定的默认模型会保留，直到用户选择其他模型；若网关下线该模型，请在选择器中改选可用模型。
 
 Host 通过 DSH 的公开 Web 注册表挂载 Insight 企业搜索提供方。每次搜索均将当前 Insight 账号令牌通过 `Authorization: Bearer` 和 `x-api-key` 发送至企业 Gateway 的 `/messages` 端点。每次搜索均创建独立的上游提供方，并将该次搜索的取消信号传给令牌请求。停机时先注销提供方，再中止并等待已接收工作结束，最后才释放账号服务。
 

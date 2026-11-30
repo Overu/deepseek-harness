@@ -2,6 +2,8 @@
     - id: insight-desktop-integration
       name: ./lib/index.js
       config:
+        gatewayDefaultModel: true
+        modelSelection: {}
         requestTimeoutMs: 10000
         skillProxyMaxActiveRequests: 8
         skillProxyMaxBufferedRequestBytes: 16777216
@@ -9,9 +11,7 @@
         serviceEnvironment: !!js process.env.DSH_INSIGHT_SERVICE_ENVIRONMENT
 
 - id: agent-default-model
-  config:
-    provider: yinsai-gateway
-    model: deepseek-flash
+  disabled: true
 
 - id: ui-settings-models
   disabled: true
