@@ -1,7 +1,7 @@
 /** Observe the built Insight composition after the real profile Loader activates it. */
 import { readFile } from 'node:fs/promises'
 export const inject = ['insightAccount', 'llm', 'pluginManager', 'web', 'clientModules', 'agents', 'tools',
-  'systemPrompt', 'sessionController', 'sessions']
+  'systemPrompt', 'sessionController', 'sessions', 'agentDefaultModel']
 
 const requiredBundleNames = [
   '@insight-ai/desktop-integration',
@@ -88,13 +88,17 @@ function changeObservation(change) {
 async function observeModelSelection(ctx) {
   const provider = 'yinsai-gateway'
   const sessionId = crypto.randomUUID()
-  const catalog = (await ctx.llm.listModels(provider)).map(model => model.id).sort()
+  const initialDefault = ctx.agentDefaultModel.currentSelection()
+  const group = (await ctx.sessionController.modelCatalog()).groups.find(group => group.id === provider)
+  if (group === undefined) throw new Error('Insight Gateway is missing from the browser model catalog')
+  const catalog = group.models.map(model => model.id).sort()
+  const reasoningDefaults = Object.fromEntries(group.models.map(model => [model.id, model.reasoning?.defaultEffort]))
   const initialRoute = { provider, model: 'deepseek-flash' }
   const initial = await ctx.agents.create({ sessionId, meta: { cwd: process.cwd() }, agentOptions: initialRoute })
   let selected
   try {
     selected = (await ctx.sessionController.selectModel({
-      sessionId, provider, model: 'qwen38-flash-next', reasoningEffort: 'high',
+      sessionId, provider, model: 'qwen38-flash-next',
     })).selected
     await ctx.sessions.flush(initial.agent.session)
   } finally {
@@ -155,7 +159,7 @@ async function observeModelSelection(ctx) {
     await agent.whenIdle()
     const events = agent.session.snapshotEvents()
     const final = events.findLast(event => event.type === 'assistant/message')?.data.message
-    return { catalog, selected, restored, requests, executions,
+    return { catalog, reasoningDefaults, initialDefault, selected, restored, requests, executions,
       finalText: final?.content.filter(block => block.type === 'text').map(block => block.text).join(''),
       turnEnd: events.findLast(event => event.type === 'turn/end')?.data.reason }
   } finally {
@@ -167,6 +171,7 @@ async function observeModelSelection(ctx) {
 
 /** Replay malformed Gateway replies through the loaded Agent and capture its request history and tool effects. */
 async function observeToolArgumentRetry(ctx) {
+  await ctx.llm.listModels('yinsai-gateway')
   const name = 'insight_retry_probe'
   const good = '{"ops":[{"params":{"gen_count":1}}]}'
   const malformed = good.replace('}}]', '}]')
@@ -253,6 +258,7 @@ async function observeToolArgumentRetry(ctx) {
 
 /** Replay the recorded Canvas argument failure without making a remote Canvas write. */
 async function observeRecordedCanvasFailure(ctx) {
+  await ctx.llm.listModels('yinsai-gateway')
   const bad = JSON.parse(await readFile(new URL('./canvas-malformed-arguments.json', import.meta.url), 'utf8'))
   if (bad.length !== 395) throw new Error('Recorded Canvas arguments changed')
   const corrected = `${bad.slice(0, -2)}}${bad.slice(-2)}`

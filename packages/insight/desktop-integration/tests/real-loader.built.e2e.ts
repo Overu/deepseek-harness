@@ -10,6 +10,7 @@ import { afterEach, expect, it } from 'vitest'
 
 const repoRoot = fileURLToPath(new URL('../../../../', import.meta.url))
 const cliSource = join(repoRoot, 'apps/cli/src/bin.ts')
+const catalogPreload = pathToFileURL(fileURLToPath(new URL('./fixtures/model-catalog-preload.mjs', import.meta.url))).href
 const observer = pathToFileURL(fileURLToPath(new URL('./fixtures/real-loader-observer.mjs', import.meta.url))).href
 const requiredBundles = [
   ['@insight-ai/desktop-integration', 'packages/insight/desktop-integration'],
@@ -102,6 +103,7 @@ async function launch(): Promise<{
       '--profile', 'insight-loader', '--no-open', '--host', '127.0.0.1', '--port', '0',
     ],
     env: childEnvironment({
+      NODE_OPTIONS: `--import=${catalogPreload}`,
       DSH_HOME: join(root, 'home'),
       DSH_AGENTS_HOME: join(root, 'agents'),
       DSH_TELEMETRY_DISABLED: '1',
@@ -332,15 +334,17 @@ it.skipIf(process.env.DSH_EXAMPLE_MODE !== 'lib' || !builtArtifactsAvailable)(
 )
 
 it.skipIf(process.env.DSH_EXAMPLE_MODE !== 'lib' || !builtArtifactsAvailable)(
-  'selects Qwen in the Host, restores its effort and completes a streamed tool conversation',
+  'selects Qwen in the Host, applies the gateway reasoning default and completes a streamed tool conversation',
   async () => {
     const loader = await launch()
     await loader.active
     loader.child.send('observe-model-selection')
-    const selected = { provider: 'yinsai-gateway', model: 'qwen38-flash-next', reasoningEffort: 'high' }
+    const selected = { provider: 'yinsai-gateway', model: 'qwen38-flash-next' }
     const resultText: unknown = expect.stringContaining('item-7')
     await expect(loader.modelSelection).resolves.toEqual({
       catalog: ['deepseek-flash', 'qwen38-flash-next'],
+      reasoningDefaults: { 'deepseek-flash': 'high', 'qwen38-flash-next': 'high' },
+      initialDefault: { provider: 'yinsai-gateway', model: 'qwen38-flash-next' },
       selected,
       restored: selected,
       requests: [

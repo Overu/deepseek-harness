@@ -4,8 +4,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { GlobalStandardProps } from '@deepseek-ai/dsh-client-ui-slots'
 import { InsightAccountFooter } from '../src/client/AccountFooter.tsx'
+import { learningCenter } from '../src/client/locales.ts'
 
-afterEach(cleanup)
+afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
 const snapshot = {
   summary: { displayName: '测试账号', maskedPhone: '188****0000' }, info: undefined, failed: false,
@@ -13,9 +14,24 @@ const snapshot = {
 
 // The footer renders no global client state, but its slot contract inherits the
 // standard props that the renderer supplies to every root-scoped component.
-const standardProps = {} as GlobalStandardProps
+const standardProps = { learningCenterLabel: learningCenter.zh } as GlobalStandardProps & { learningCenterLabel: string }
 
 describe('InsightAccountFooter', () => {
+  it.each([true, false])('opens learning center above the handbook and dismisses the menu (wide: %s)', (wide) => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    render(<InsightAccountFooter {...standardProps} wide={wide} signOut={vi.fn(async () => {})} openSettings={() => {}}
+      useAccount={selector => selector(snapshot)} />)
+    fireEvent.click(screen.getByRole('button', { name: '测试账号' }))
+    expect(screen.getAllByRole('menuitem').slice(0, 2).map(item => item.textContent)).toEqual(['学习中心', '使用手册'])
+    fireEvent.click(screen.getByRole('menuitem', { name: '学习中心' }))
+    expect(open).toHaveBeenCalledWith('https://desktop.insight-aigc.com/insight-ai-learning-center.html', '_blank', 'noopener,noreferrer')
+    expect(screen.queryByRole('menu')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '测试账号' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '使用手册' }))
+    expect(open).toHaveBeenLastCalledWith('https://desktop.insight-aigc.com/insight-ai-product-bluebook.html', '_blank', 'noopener,noreferrer')
+    expect(screen.queryByRole('menu')).toBeNull()
+  })
+
   it('uses the display-name initial or Insight fallback when no avatar is available', () => {
     const view = render(<InsightAccountFooter {...standardProps} wide signOut={vi.fn(async () => {})} openSettings={() => {}}
       useAccount={selector => selector(snapshot)} />)

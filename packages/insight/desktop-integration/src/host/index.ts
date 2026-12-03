@@ -1,13 +1,14 @@
 /** Cordis plugin mounting the Host-only Insight account-token capability. */
-import type { Context } from '@deepseek-ai/cordis'
+import { FiberState, type Context, type Volatile } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent'
 import type { Session } from '@deepseek-ai/dsh-session'
 import Schema from '@deepseek-ai/schemastery'
 import { InsightAccount } from '../host.ts'
+import { installInsightDefaultModel, type SavedModelSelection } from '../default-model.ts'
 import type { AuthEnvironment } from '../shared/auth-contracts.ts'
 import { toolArgumentFailure } from '../shared/tool-argument-failure.ts'
 import { startInsightBusinessServices } from './business-services.ts'
-import { createInsightModelGatewayAdapter, INSIGHT_MODEL_PROVIDER } from './model-gateway.ts'
+import { createInsightModelGatewayAdapter, INSIGHT_MODEL_PROVIDER, type InsightGatewayAdapter } from './model-gateway.ts'
 
 /** Stable Cordis plugin identity used by the Insight desktop profile. */
 export const name = 'insight-desktop-integration'
@@ -17,6 +18,10 @@ export const inject: readonly string[] = ['llm', 'web', 'shellEnv']
 
 /** Required deadline for private Main-to-Host credential requests. */
 export interface Config {
+  /** Enable the Gateway-owned default model selection. */
+  readonly gatewayDefaultModel?: boolean
+  /** Saved selection in the Insight profile. */
+  readonly modelSelection: Volatile<SavedModelSelection>
   /** Maximum wait for Desktop Main to return an access token. */
   readonly requestTimeoutMs: number
   /** Fixed paired account and model service environment selected by the product build. */
@@ -31,6 +36,10 @@ export interface Config {
 
 /** Reject invalid deployment deadlines while loading the desktop profile. */
 export const Config = Schema.object({
+  gatewayDefaultModel: Schema.boolean(),
+  modelSelection: Schema.object({
+    provider: Schema.string(), model: Schema.string(), reasoningEffort: Schema.string(),
+  }).volatile(),
   requestTimeoutMs: Schema.number().min(1).max(2_147_483_647).required(),
   serviceEnvironment: Schema.union(['test', 'production'] as const).required(),
   skillProxyMaxActiveRequests: Schema.number().min(1).max(64).step(1).required(),
@@ -48,19 +57,35 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   let accountFiber!: ReturnType<Context['plugin']>
   let gatewayFiber!: ReturnType<Context['inject']>
   let businessFiber!: ReturnType<Context['inject']>
+  let gateway: InsightGatewayAdapter | undefined
+  ctx.on('internal/plugin', (fiber) => {
+    if (fiber === ctx.fiber && fiber.uid === null) gateway?.beginShutdown()
+  })
+  ctx.on('internal/status', (fiber) => {
+    if (fiber === ctx.fiber && fiber.state === FiberState.UNLOADING) gateway?.beginShutdown()
+  })
   const dispose = ctx.effect(function* () {
     accountFiber = ctx.plugin((accountCtx) => {
       new InsightAccount(accountCtx, { requestTimeoutMs: config.requestTimeoutMs })
     })
     yield accountFiber.dispose
 
-    gatewayFiber = ctx.inject(['insightAccount', 'llm'], (gatewayCtx) => {
+    gatewayFiber = ctx.inject(['insightAccount', 'llm'], async (gatewayCtx) => {
       const adapter = createInsightModelGatewayAdapter(gatewayCtx, config.serviceEnvironment)
+      gateway = adapter
       const unregister = gatewayCtx.llm.registerAdapter([INSIGHT_MODEL_PROVIDER], adapter)
       gatewayCtx.effect(() => async () => {
         unregister()
         await adapter.dispose()
       }, 'insight-desktop: model gateway')
+      gatewayCtx.on('internal/status', (fiber) => {
+        if (fiber === gatewayCtx.fiber && fiber.state === FiberState.UNLOADING) adapter.beginShutdown()
+      })
+      gatewayCtx.on('internal/plugin', (fiber) => {
+        if (fiber === gatewayCtx.fiber && fiber.uid === null) adapter.beginShutdown()
+      })
+      if (config.gatewayDefaultModel) await installInsightDefaultModel(gatewayCtx, ctx, adapter, config.modelSelection)
+      if (ctx.fiber.uid === null) throw new Error('Insight integration stopped during model discovery')
       gatewayCtx.inject(['systemPrompt'], function toolArgumentRecovery(retryCtx) {
         const retrying = new WeakMap<Session, string>()
         const diagnostics = new WeakMap<Session, ReturnType<typeof toolArgumentFailure>>()

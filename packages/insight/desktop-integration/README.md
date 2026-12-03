@@ -37,9 +37,11 @@ Packaged Insight selects its service environment from validated application meta
 
 Before a Host exists, the native login window retains the Insight brand panel, interactive dot field, and SMS/password forms, with consent links, credential restoration, and account-scoped Home selection. The window stays hidden while saved credentials are restored; successful authentication and Home preparation enter the workspace directly, while unavailable credentials or Home admission failures show the existing login or recovery surface. Desktop Main keeps the credential in encrypted Electron storage for packaged builds and exposes only renderer-safe login state. Bundled service and privacy documents open inside the login window with fixed header and footer controls, a scrolling reading area, Escape dismissal, and focus restoration. Reading or closing a document does not accept it or submit authentication.
 
-After the workspace opens, the bundle fills the sidebar and conversation hero brand occupants with Insight artwork, adds the avatar and account menu with handbook, settings, and sign-out actions to the sidebar footer, and mounts `ctx.insightAccount` in the Host. Trusted Host plugins can request the current access token through bounded, cancellable child-process IPC. The browser receives the display name, masked phone, avatar URL, product/runtime information, and sign-out operation; it never receives the access token.
+After the workspace opens, the bundle fills the sidebar and conversation hero brand occupants with Insight artwork, adds the avatar and account menu with learning center, handbook, settings, and sign-out actions to the sidebar footer, and mounts `ctx.insightAccount` in the Host. Learning center appears above the handbook; both open their pages in a new window and close the menu. Trusted Host plugins can request the current access token through bounded, cancellable child-process IPC. The browser receives the display name, masked phone, avatar URL, product/runtime information, and sign-out operation; it never receives the access token.
 
 The sidebar, conversation hero, login, and update windows share `src/client/assets/brand-mark.svg`: a white Insight mark on a rounded blue tile with fixed color and spacing in both themes. Desktop application icons in `resources/branding/` use the same artwork. The expert-skill control uses the Shell four-point outline mark. Account entries keep a provided avatar image; otherwise they show the first trimmed display-name character on a blue badge, falling back to “因”. The collapsed sidebar keeps the same account menu.
+
+The sidebar More menu offers plugin creation; the Plugins entry opens plugin management. The conversation View menu retains folded Views and plugin actions. The right-sidebar Start page has no plugin-management menu.
 
 Settings opens only from the account menu. The `settings.launcher` occupant forwards requests to the existing settings shell without rendering a separate sidebar button.
 
@@ -88,18 +90,13 @@ Update discovery verifies an Ed25519-signed rollout, release or target manifest,
 
 The Host account service exposes a noncredential hash of the Main-selected account Home. Image-layering tasks bind this scope to their Session record and refuse recovery after an account switch; it does not expose a token or raw account ID.
 
-Use the model picker in the composer or the `/model` command to choose the model for a Session. With no saved preference, the Host selects DeepSeek-V4.1-Flash (`yinsai-gateway/deepseek-flash`). Qwen3.8-Flash-Next is available as `yinsai-gateway/qwen38-flash-next`. Both use the signed-in account. The Host sends the model ID after the slash in the Gateway request. Older Sessions using `deepseek-v4-flash` or `deepseek-v4-flash-vision-exp` still resolve to DeepSeek. The picker lists only the two current models. [Model picker](../../client/ui-model-selection/README.md)
+Use the model picker in the composer or the `/model` command to choose a Session model. At workspace startup, the Host fetches `/v1/models` with the signed-in account and keeps a saved preference that supports tools and streaming, or selects the first model with both capabilities. A failed directory request or a directory without such a model prevents the workspace from starting; check the account and network, then retry. [Model picker](../../client/ui-model-selection/README.md)
 
-| Qwen reasoning menu | Desktop request to the Gateway | Gateway request to Qwen vLLM |
-| --- | --- | --- |
-| Default | Omit `reasoning_effort` | Omit the field and use the deployment default |
-| Low | `low` | `low` |
-| High | `high` | `medium` |
-| Max | `max` | `xhigh` |
+The Gateway supplies each model's ID, name, aliases, context window, output-token limit, input and output modalities, reasoning efforts, API, compatibility settings, tool and streaming support, image limit, and mock status. The picker hides aliases and marks mock models with `[Mock]`; requests using an alias send its current model ID. The Host caps output tokens and counts images across the full request, including history and tool results. It rejects requests requiring unsupported streaming or tools.
 
-DeepSeek also offers Off, which sends `thinking.type` set to `disabled`. Switching that Session to Qwen Default lets the vLLM deployment choose the effort.
+Each model may declare `default_reasoning_effort`, which must belong to its `reasoning_efforts`. The picker displays that level instead of `Default`, and requests without an explicit effort use it. Omission preserves provider-default behavior and the `Default` choice for models with reasoning levels. An invalid default rejects the directory without replacing the last successful directory.
 
-Qwen accepts text and images. The Host rejects a request that would send more than 20 images, counting images from conversation history and tool results. Video input is disabled. The 262,144-token context window includes input and output. The Host caps each response at 32,768 output tokens.
+Refreshing the model list fetches a new directory. Model resolution and preparation use the latest successful directory, and each prepared request retains its directory even if a refresh completes before dispatch. Failed refreshes do not replace the last successful directory. The startup default remains selected until the user chooses another model; if the Gateway withdraws that model, choose an available model from the picker.
 
 The Host mounts an Insight enterprise search provider through DSH's public Web registry. Each search sends the current Insight account token as `Authorization: Bearer` and `x-api-key` to the enterprise Gateway's `/messages` endpoint. Each search creates an isolated upstream provider whose token request receives that search's cancellation signal. Shutdown unregisters the provider, aborts admitted work, and waits for it before the account service is released.
 

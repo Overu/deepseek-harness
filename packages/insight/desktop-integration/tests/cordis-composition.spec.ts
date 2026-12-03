@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as Integration from '../src/index.ts'
 
 const suppressed = [
+  'entry-customization',
   'ui-brand-official',
   'ui-settings-account',
   'account-controller',
@@ -77,7 +78,7 @@ describe('Insight Desktop profile composition', () => {
         requestTimeoutMs: 10_000, serviceEnvironment: 'test' as const, skillProxyMaxActiveRequests: 8,
         skillProxyMaxBufferedRequestBytes: 16_777_216, skillProxyRequestTimeoutMs: 1_250_000,
       }
-      expect(Integration.Config(config)).toEqual(config)
+      expect(Integration.Config(config)).toMatchObject(config)
       expect(() => Integration.Config({ ...config, [field]: 1.5 })).toThrow()
     },
   )
@@ -101,6 +102,8 @@ describe('Insight Desktop profile composition', () => {
     expect(integration).toMatchObject({
       name: insightEntry,
       config: {
+        gatewayDefaultModel: true,
+        modelSelection: {},
         requestTimeoutMs: 10_000,
         skillProxyMaxActiveRequests: 8,
         skillProxyMaxBufferedRequestBytes: 16_777_216,
@@ -108,9 +111,7 @@ describe('Insight Desktop profile composition', () => {
       },
     })
     expect(integration?.disabled).not.toBe(true)
-    expect(entries.find(entry => entry.id === 'agent-default-model')?.config).toEqual({
-      provider: 'yinsai-gateway', model: 'deepseek-flash',
-    })
+    expect(entries.find(entry => entry.id === 'agent-default-model')).toMatchObject({ disabled: true })
     expect(entries.find(entry => entry.id === 'web')?.config).toMatchObject({
       searchProvider: 'insight-enterprise-search', fetchProvider: 'http',
     })
