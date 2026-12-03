@@ -31,6 +31,7 @@ interface CatalogFixtureModel {
   output_modalities: string[]
   capabilities: { tools: boolean; streaming: boolean }
   reasoning_efforts: string[]
+  default_reasoning_effort?: string
   api: string
   compat: Record<string, string | boolean>
   mock: boolean
@@ -366,6 +367,54 @@ describe('Insight Gateway model adapter', () => {
     expect(qwen).toMatchObject({ context: { contextWindow: 262_144 }, defaultMaxTokens: 32_768, inputModalities: ['text', 'image'] })
     expect(qwen.reasoning?.efforts.map(level => level.id)).toEqual(['low', 'high', 'max'])
     expect(qwen.reasoning).not.toHaveProperty('defaultEffort')
+  })
+
+  it('advertises per-model reasoning defaults and applies them to requests without overriding explicit effort', async () => {
+    const { adapter, context } = await fixture(false, false)
+    vi.spyOn(context.insightAccount, 'getAccessToken').mockResolvedValue('account-token')
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json({
+      ...catalog,
+      data: [
+        { ...catalog.data[0], default_reasoning_effort: 'max' },
+        { ...catalog.data[1], default_reasoning_effort: 'high' },
+      ],
+    })))
+    onTestFinished(() => { vi.unstubAllGlobals() })
+    await adapter.listModels(INSIGHT_MODEL_PROVIDER)
+    for (const model of [INSIGHT_MODEL_ID, 'deepseek-v4-flash']) {
+      await expect(adapter.resolveModel(INSIGHT_MODEL_PROVIDER, model)).resolves.toMatchObject({
+        reasoning: { defaultEffort: 'max' },
+      })
+    }
+    await expect(adapter.resolveModel(INSIGHT_MODEL_PROVIDER, QWEN_MODEL_ID)).resolves.toMatchObject({
+      reasoning: { defaultEffort: 'high' },
+    })
+    const prepared = await adapter.prepareCall(INSIGHT_MODEL_PROVIDER, QWEN_MODEL_ID)
+    expect(prepared.model.reasoning?.defaultEffort).toBe('high')
+    const requests = captureChatRequests()
+    const options = { provider: INSIGHT_MODEL_PROVIDER, model: QWEN_MODEL_ID, messages: [] }
+    await expect(finishOf(context.llm.stream(options))).resolves.toEqual({ kind: 'stop' })
+    await expect(finishOf(prepared.stream(options))).resolves.toEqual({ kind: 'stop' })
+    await expect(finishOf(adapter.stream({ ...options, reasoningEffort: ReasoningEffortId('low') }))).resolves.toEqual({ kind: 'stop' })
+    expect(requests.map(request => request.body)).toMatchObject([
+      { reasoning_effort: 'high' }, { reasoning_effort: 'high' }, { reasoning_effort: 'low' },
+    ])
+  })
+
+  it.each([
+    { default_reasoning_effort: 'medium' },
+    { default_reasoning_effort: 'ultra' },
+    { default_reasoning_effort: null },
+    { default_reasoning_effort: 'high', reasoning_efforts: [] },
+  ])('rejects a malformed reasoning default $default_reasoning_effort without replacing the catalog', async (fields) => {
+    const { adapter, context } = await fixture()
+    vi.spyOn(context.insightAccount, 'getAccessToken').mockResolvedValue('account-token')
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json({
+      ...catalog, data: [{ ...catalog.data[1], ...fields }],
+    })))
+    onTestFinished(() => { vi.unstubAllGlobals() })
+    await expect(adapter.listModels(INSIGHT_MODEL_PROVIDER)).rejects.toMatchObject({ code: 'MALFORMED_RESPONSE' })
+    await expect(adapter.resolveModel(INSIGHT_MODEL_PROVIDER, INSIGHT_MODEL_ID)).resolves.toMatchObject({ id: INSIGHT_MODEL_ID })
   })
 
   it('uses the published catalog for default and saved reasoning preferences', async () => {

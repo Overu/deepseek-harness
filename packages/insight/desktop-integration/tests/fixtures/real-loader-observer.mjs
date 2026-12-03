@@ -89,13 +89,16 @@ async function observeModelSelection(ctx) {
   const provider = 'yinsai-gateway'
   const sessionId = crypto.randomUUID()
   const initialDefault = ctx.agentDefaultModel.currentSelection()
-  const catalog = (await ctx.llm.listModels(provider)).map(model => model.id).sort()
+  const group = (await ctx.sessionController.modelCatalog()).groups.find(group => group.id === provider)
+  if (group === undefined) throw new Error('Insight Gateway is missing from the browser model catalog')
+  const catalog = group.models.map(model => model.id).sort()
+  const reasoningDefaults = Object.fromEntries(group.models.map(model => [model.id, model.reasoning?.defaultEffort]))
   const initialRoute = { provider, model: 'deepseek-flash' }
   const initial = await ctx.agents.create({ sessionId, meta: { cwd: process.cwd() }, agentOptions: initialRoute })
   let selected
   try {
     selected = (await ctx.sessionController.selectModel({
-      sessionId, provider, model: 'qwen38-flash-next', reasoningEffort: 'high',
+      sessionId, provider, model: 'qwen38-flash-next',
     })).selected
     await ctx.sessions.flush(initial.agent.session)
   } finally {
@@ -156,7 +159,7 @@ async function observeModelSelection(ctx) {
     await agent.whenIdle()
     const events = agent.session.snapshotEvents()
     const final = events.findLast(event => event.type === 'assistant/message')?.data.message
-    return { catalog, initialDefault, selected, restored, requests, executions,
+    return { catalog, reasoningDefaults, initialDefault, selected, restored, requests, executions,
       finalText: final?.content.filter(block => block.type === 'text').map(block => block.text).join(''),
       turnEnd: events.findLast(event => event.type === 'turn/end')?.data.reason }
   } finally {

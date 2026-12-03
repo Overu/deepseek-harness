@@ -1,7 +1,8 @@
 /** Supply the authenticated model catalog before the built profile starts. */
 import { readFileSync } from 'node:fs'
 
-const catalog = JSON.parse(readFileSync(new URL('./model-catalog.json', import.meta.url), 'utf8'))
+const fixture = JSON.parse(readFileSync(new URL('./model-catalog.json', import.meta.url), 'utf8'))
+const catalog = { ...fixture, data: fixture.data.map(model => ({ ...model, default_reasoning_effort: 'high' })) }
 let requests = 0
 const originalFetch = globalThis.fetch
 globalThis.fetch = (input, init) => {

@@ -334,15 +334,16 @@ it.skipIf(process.env.DSH_EXAMPLE_MODE !== 'lib' || !builtArtifactsAvailable)(
 )
 
 it.skipIf(process.env.DSH_EXAMPLE_MODE !== 'lib' || !builtArtifactsAvailable)(
-  'selects Qwen in the Host, restores its effort and completes a streamed tool conversation',
+  'selects Qwen in the Host, applies the gateway reasoning default and completes a streamed tool conversation',
   async () => {
     const loader = await launch()
     await loader.active
     loader.child.send('observe-model-selection')
-    const selected = { provider: 'yinsai-gateway', model: 'qwen38-flash-next', reasoningEffort: 'high' }
+    const selected = { provider: 'yinsai-gateway', model: 'qwen38-flash-next' }
     const resultText: unknown = expect.stringContaining('item-7')
     await expect(loader.modelSelection).resolves.toEqual({
       catalog: ['deepseek-flash', 'qwen38-flash-next'],
+      reasoningDefaults: { 'deepseek-flash': 'high', 'qwen38-flash-next': 'high' },
       initialDefault: { provider: 'yinsai-gateway', model: 'qwen38-flash-next' },
       selected,
       restored: selected,

@@ -33,6 +33,8 @@ import { InsightAccountAccessError } from './account-service.ts'
 /** The fixed provider route exposed by Insight Desktop. */
 export const INSIGHT_MODEL_PROVIDER = 'yinsai-gateway'
 
+const reasoningEffortSchema = z.enum(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
+
 /** Gateway-owned deployment metadata; unknown fields are ignored, known fields are validated. */
 const gatewayModelSchema = z.object({
   id: z.string().trim().min(1),
@@ -43,11 +45,15 @@ const gatewayModelSchema = z.object({
   input_modalities: z.array(z.enum(['text', 'image'])).min(1),
   output_modalities: z.array(z.literal('text')).min(1),
   capabilities: z.object({ tools: z.boolean(), streaming: z.boolean() }),
-  reasoning_efforts: z.array(z.enum(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'])),
+  reasoning_efforts: z.array(reasoningEffortSchema),
+  default_reasoning_effort: reasoningEffortSchema.optional(),
   api: z.enum(['openai-completions', 'openai-responses', 'anthropic-messages']),
   compat: z.record(z.string(), z.unknown()).optional(),
   max_images: z.number().int().nonnegative().optional(),
   mock: z.boolean(),
+}).refine(model => model.default_reasoning_effort === undefined || model.reasoning_efforts.includes(model.default_reasoning_effort), {
+  path: ['default_reasoning_effort'],
+  message: 'Default reasoning effort must be one of the model reasoning efforts.',
 })
 const gatewayCatalogSchema = z.object({ object: z.literal('list'), data: z.array(gatewayModelSchema) })
 type GatewayModel = z.infer<typeof gatewayModelSchema>
@@ -521,6 +527,7 @@ function gatewayProfiles(environment: AuthEnvironment, models: GatewayModel[]): 
   const config = PiAiConfig({ providers: {
     [INSIGHT_MODEL_PROVIDER]: {
       api: models[0]?.api ?? 'openai-completions',
+      ...models[0]?.default_reasoning_effort === undefined ? {} : { reasoning: models[0].default_reasoning_effort },
       baseURL: desktopServiceEnvironment(environment).modelBaseUrl,
       models: models.map(model => ({
         id: model.id,
