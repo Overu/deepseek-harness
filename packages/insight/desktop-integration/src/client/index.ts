@@ -12,6 +12,7 @@ import { InsightAccountSettings, type InsightAccountSettingsInjected } from './A
 import { InsightAccountSource } from './account-source.ts'
 import { InsightBrandMark, InsightBrandName } from './Brand.tsx'
 import { InsightSettingsLauncher, type InsightSettingsLauncherInjected } from './SettingsLauncher.tsx'
+import { learningCenter } from './locales.ts'
 
 /** Required service: the generic browser slot registry. */
 export const inject = ['slots']
@@ -70,14 +71,18 @@ function registerProductUi(ctx: Context): void {
   ctx.slots.inject('conversation.hero.brand.mark', () => ctx.slots.register({
     name: 'conversation.hero.brand.mark',
   }, InsightBrandMark))
-  ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
-    name: 'sidebar.footer.action', id: 'insight-account', order: -100,
-    inject: (): InsightAccountFooterInjected => ({
-      signOut: () => account.signOut(),
-      openSettings: () => { account.openSettings() },
-      hooks: { account: account.store },
-    }),
-  }, InsightAccountFooter))
+  ctx.inject(['locale'], (scope) => {
+    const locale = scope.get('locale') as { resolveText(text: typeof learningCenter): string }
+    scope.slots.inject('sidebar.footer.action', () => scope.slots.register({
+      name: 'sidebar.footer.action', id: 'insight-account', order: -100,
+      inject: (): InsightAccountFooterInjected => ({
+        signOut: () => account.signOut(),
+        openSettings: () => { account.openSettings() },
+        learningCenterLabel: locale.resolveText(learningCenter),
+        hooks: { account: account.store },
+      }),
+    }, InsightAccountFooter))
+  })
   ctx.slots.inject('settings.launcher', () => ctx.slots.register({
     name: 'settings.launcher',
     inject: (): InsightSettingsLauncherInjected => ({ hooks: { requests: account.settingsRequests } }),

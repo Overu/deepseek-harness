@@ -9,6 +9,7 @@ import css from './AccountFooter.module.css'
 export interface InsightAccountFooterInjected {
   signOut: () => Promise<void>
   openSettings: () => void
+  learningCenterLabel: string
   hooks: { account: { getSnapshot(): InsightAccountSnapshot; subscribe(listener: () => void): () => void } }
 }
 
@@ -18,8 +19,9 @@ export type InsightAccountFooterProps = PropsRuntime<'sidebar.footer.action'>
 
 /** Render summary data only; sensitive account credentials never reach this component. */
 const HANDBOOK_URL = 'https://desktop.insight-aigc.com/insight-ai-product-bluebook.html'
+const LEARNING_CENTER_URL = 'https://desktop.insight-aigc.com/insight-ai-learning-center.html'
 
-export function InsightAccountFooter({ wide, signOut, openSettings, useAccount }: InsightAccountFooterProps) {
+export function InsightAccountFooter({ wide, signOut, openSettings, learningCenterLabel, useAccount }: InsightAccountFooterProps) {
   const { summary, failed } = useAccount(snapshot => snapshot)
   const [signingOut, setSigningOut] = useState(false)
   const [signOutFailed, setSignOutFailed] = useState(false)
@@ -44,12 +46,14 @@ export function InsightAccountFooter({ wide, signOut, openSettings, useAccount }
   const menu = <Menu open={open} anchor={wide ? control : <Tooltip label={label} delayMs={500}>{control}</Tooltip>}
     onClose={() => { setOpen(false) }} side="top" align="start" portal autoFocus selection="fill"
     items={[
+      { id: 'learning-center', label: learningCenterLabel },
       { id: 'handbook', label: '使用手册' },
       { id: 'settings', label: '设置' },
       { id: 'sign-out', label: signingOut ? '正在退出…' : '退出', disabled: signingOut, danger: true },
     ]}
     onSelect={(id) => {
       setOpen(false)
+      if (id === 'learning-center') window.open(LEARNING_CENTER_URL, '_blank', 'noopener,noreferrer')
       if (id === 'handbook') window.open(HANDBOOK_URL, '_blank', 'noopener,noreferrer')
       if (id === 'settings') openSettings()
       if (id === 'sign-out') void requestSignOut()
