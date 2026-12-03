@@ -13,6 +13,9 @@
 - id: agent-default-model
   disabled: true
 
+- id: entry-customization
+  disabled: true
+
 - id: ui-settings-models
   disabled: true
 

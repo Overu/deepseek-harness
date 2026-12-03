@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as Integration from '../src/index.ts'
 
 const suppressed = [
+  'entry-customization',
   'ui-brand-official',
   'ui-settings-account',
   'account-controller',

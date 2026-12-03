@@ -1,4 +1,5 @@
 /** Insight-specific DSH workspace branding and account footer registrations. */
+import { registerEntryMenus } from './entry-menus.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
@@ -22,6 +23,7 @@ export const inject = ['slots']
  */
 export function apply(ctx: Context): void {
   registerProductUi(ctx)
+  registerEntryMenus(ctx)
   ctx.inject(['uiConversation', 'locale'], (client) => {
     const locale = client.get('locale') as { resolveText(text: { en: string; zh: string }): string }
     client.uiConversation.events.register({

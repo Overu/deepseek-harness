@@ -1,0 +1,12 @@
+- id: insight-desktop-integration
+  config:
+    gatewayDefaultModel: false
+    modelSelection: {}
+    requestTimeoutMs: 10000
+    skillProxyMaxActiveRequests: 8
+    skillProxyMaxBufferedRequestBytes: 16777216
+    skillProxyRequestTimeoutMs: 1250000
+    serviceEnvironment: test
+
+- id: agent-default-model
+  disabled: false
