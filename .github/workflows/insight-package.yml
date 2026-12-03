@@ -79,7 +79,7 @@ jobs:
   arm64:
     needs: validate-input
     if: inputs.target == 'all' || inputs.target == 'arm64'
-    runs-on: macos-15
+    runs-on: macos-26
     environment: desktop-release
     timeout-minutes: 180
     defaults:
