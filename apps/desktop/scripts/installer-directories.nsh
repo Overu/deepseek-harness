@@ -11,6 +11,51 @@ Var dshDirectoryDestination
 Var dshRestoreError
 Var dshDirectoryLogDirectory
 Var dshRecoveryStopped
+Var dshCleanupLogFile
+
+; Cleanup keeps the caller's error flag; failure does not undo a committed installation.
+!macro dshRemoveTemporaryDirectory DIRECTORY
+  Push $0
+  Push $1
+  Push $2
+  StrCpy $2 0
+  ${If} ${Errors}
+    StrCpy $2 1
+  ${EndIf}
+  StrCpy $0 0
+  ${Do}
+    IntOp $0 $0 + 1
+    ClearErrors
+    RMDir /r "\\?\${DIRECTORY}"
+    ${IfNot} ${Errors}
+    ${OrIf} $0 >= 10
+      ${ExitDo}
+    ${EndIf}
+    IntOp $1 $0 * 250
+    Sleep $1
+  ${Loop}
+  ${If} ${Errors}
+    DetailPrint "Cleanup failed after $0 attempts: ${DIRECTORY}"
+    CreateDirectory $dshDirectoryLogDirectory
+    ClearErrors
+    FileOpen $1 "$dshCleanupLogFile" w
+    ${IfNot} ${Errors}
+      FileWriteUTF16LE /BOM $1 "Cleanup failed after $0 attempts: ${DIRECTORY}. Close processes using it and remove it manually.$\r$\n"
+      FileClose $1
+    ${EndIf}
+    ${If} ${Errors}
+      DetailPrint "Cannot write cleanup log: $dshCleanupLogFile"
+    ${EndIf}
+  ${EndIf}
+  ${If} $2 == 1
+    SetErrors
+  ${Else}
+    ClearErrors
+  ${EndIf}
+  Pop $2
+  Pop $1
+  Pop $0
+!macroend
 
 ; MoveFileEx preserves the destination and exposes the Windows error before rollback changes it.
 ; Open files inside a directory can make its rename return access denied (5).
@@ -105,6 +150,7 @@ Var dshRecoveryStopped
   ${EndIf}
   StrCpy $dshNewDirectory "$INSTDIR.new-$0"
   StrCpy $dshOldDirectory "$INSTDIR.old-$0"
+  StrCpy $dshCleanupLogFile "$dshDirectoryLogDirectory\cleanup-$0.log"
   StrCpy $dshOldMoved ""
   StrCpy $dshNewMoved ""
   StrCpy $dshDirectoryError 0
@@ -156,13 +202,13 @@ Function dshRollbackDirectories
     ${If} $dshRestoreError != 0
       ; Leave the complete backup in place if another process prevents restoration.
       DetailPrint $dshOldDirectory
-      RMDir /r "\\?\$dshNewDirectory"
+      !insertmacro dshRemoveTemporaryDirectory "$dshNewDirectory"
       Return
     ${EndIf}
     StrCpy $dshOldMoved ""
   ${EndIf}
   ${If} $dshNewDirectory != ""
-    RMDir /r "\\?\$dshNewDirectory"
+    !insertmacro dshRemoveTemporaryDirectory "$dshNewDirectory"
   ${EndIf}
   StrCpy $INSTDIR $dshFinalDirectory
 FunctionEnd
@@ -218,7 +264,7 @@ FunctionEnd
 !macro dshFinishDirectories
   StrCpy $dshNewMoved ""
   ${If} $dshOldMoved == "1"
-    RMDir /r "\\?\$dshOldDirectory"
+    !insertmacro dshRemoveTemporaryDirectory "$dshOldDirectory"
     StrCpy $dshOldMoved ""
   ${EndIf}
 !macroend

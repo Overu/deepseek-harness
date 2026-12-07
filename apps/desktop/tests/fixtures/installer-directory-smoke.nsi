@@ -10,10 +10,10 @@ LangString decompressionFailed ${LANG_ENGLISH} "Payload extraction failed"
 !macro installApplicationFiles
   !insertmacro dshExtractPayload "${PAYLOAD_FILE}"
 !macroend
+!define DSH_INSTALLER_LOG_DIR "${REPORT_DIR}"
 !ifdef SOURCE_DLL
   LoadLanguageFile "${NSISDIR}\Contrib\Language files\SimpChinese.nlf"
   !include "..\..\installer\strings.nsh"
-  !define DSH_INSTALLER_LOG_DIR "${REPORT_DIR}"
   !include "..\..\scripts\installer.nsh"
 !else
   !include "..\..\scripts\installer-directories.nsh"
@@ -30,6 +30,22 @@ Section
   !endif
   StrCpy $INSTDIR "${TARGET_DIR}"
   !insertmacro dshStageApplication
+  !ifdef STAGING_CLEANUP_LOCK
+    System::Call 'kernel32::CreateFileW(w "$dshNewDirectory\asset.txt", i 0x80000000, i 1, p 0, i 3, i 0, p 0) p.r9'
+    ${If} $9 == -1
+      SetErrorLevel 3
+      Quit
+    ${EndIf}
+    SetErrors
+    Call dshCleanupDirectories
+    ${IfNot} ${Errors}
+      SetErrorLevel 3
+      Quit
+    ${EndIf}
+    System::Call 'kernel32::CloseHandle(p r9)'
+    SetErrorLevel 2
+    Quit
+  !endif
   !ifdef RESTORE_CONFLICT
     Rename $dshFinalDirectory $dshOldDirectory
     StrCpy $dshOldMoved "1"
@@ -61,7 +77,23 @@ Section
   !endif
   Call dshPromoteDirectories
   IfErrors failed
+  !ifdef CLEANUP_LOCK
+    System::Call 'kernel32::CreateFileW(w "$dshOldDirectory\asset.txt", i 0x80000000, i 1, p 0, i 3, i 0, p 0) p.r9'
+    ${If} $9 == -1
+      SetErrorLevel 3
+      Quit
+    ${EndIf}
+    SetErrors
+  !endif
   !insertmacro dshFinishDirectories
+  !ifdef CLEANUP_LOCK
+    ${IfNot} ${Errors}
+      SetErrorLevel 3
+      Quit
+    ${EndIf}
+    System::Call 'kernel32::CloseHandle(p r9)'
+    Call dshCleanupDirectories
+  !endif
   SetErrorLevel 0
   Quit
   failed:

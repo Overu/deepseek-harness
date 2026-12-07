@@ -29,9 +29,11 @@ try {
   $brokenArchive = Join-Path $scratch 'broken.7z'
   [System.IO.File]::WriteAllText($brokenArchive, 'invalid archive')
 
-  foreach ($mode in @('first', 'upgrade', 'transient-lock', 'locked', 'locked-stage', 'missing-stage', 'restore-conflict', 'broken', 'cancelled')) {
+  foreach ($mode in @('first', 'upgrade', 'transient-lock', 'locked', 'locked-stage', 'missing-stage', 'restore-conflict', 'broken', 'cancelled',
+      'cleanup-locked', 'staging-cleanup-locked')) {
     $caseRoot = Join-Path $scratch $mode
-    $target = Join-Path $caseRoot 'Application'
+    $applicationName = if ($mode -match 'cleanup') { 'Application-清理' } else { 'Application' }
+    $target = Join-Path $caseRoot $applicationName
     New-Item -ItemType Directory -Path $caseRoot | Out-Null
     if ($mode -ne 'first') {
       New-Item -ItemType Directory -Path $target | Out-Null
@@ -44,12 +46,14 @@ try {
     $probe = Join-Path $caseRoot 'probe.exe'
     $caseArchive = if ($mode -eq 'broken') { $brokenArchive } else { $archive }
     $reportDir = Join-Path $caseRoot 'installer-logs'
-    $compileArgs = @('/V2', "/DOUTPUT_FILE=$probe", "/DPAYLOAD_FILE=$caseArchive", "/DTARGET_DIR=$target", "/DDSH_SEVENZIP_PATH=$SevenZip")
-    if ($FrameLibrary) { $compileArgs += @("/DSOURCE_DLL=$FrameLibrary", "/DREPORT_DIR=$reportDir") }
+    $compileArgs = @('/V2', "/DOUTPUT_FILE=$probe", "/DPAYLOAD_FILE=$caseArchive", "/DTARGET_DIR=$target", "/DDSH_SEVENZIP_PATH=$SevenZip", "/DREPORT_DIR=$reportDir")
+    if ($FrameLibrary) { $compileArgs += "/DSOURCE_DLL=$FrameLibrary" }
     if ($mode -eq 'missing-stage') { $compileArgs += '/DMISSING_STAGE' }
     if ($mode -eq 'locked-stage') { $compileArgs += '/DLOCKED_STAGE' }
     if ($mode -eq 'restore-conflict') { $compileArgs += '/DRESTORE_CONFLICT' }
     if ($mode -eq 'cancelled') { $compileArgs += '/DCANCELLED' }
+    if ($mode -match 'cleanup') { $compileArgs += '/DCLEANUP_LOCK' }
+    if ($mode -eq 'staging-cleanup-locked') { $compileArgs += '/DSTAGING_CLEANUP_LOCK' }
     Invoke-Checked $Makensis ($compileArgs + $fixture)
     if ($null -ne $SignExecutable) { & $SignExecutable $probe }
     $handle = $null
@@ -87,7 +91,7 @@ try {
         $process.WaitForExit()
         throw "Directory smoke $mode did not exit within 60 seconds"
       }
-      $expectedExit = if ($mode -in @('first', 'upgrade', 'transient-lock')) { 0 } else { 2 }
+      $expectedExit = if ($mode -in @('first', 'upgrade', 'transient-lock', 'cleanup-locked')) { 0 } else { 2 }
       if ($process.ExitCode -ne $expectedExit) {
         throw "Directory smoke $mode exited with $($process.ExitCode), expected $expectedExit"
       }
@@ -119,19 +123,33 @@ try {
       Write-Output "Directory replacement smoke passed: $mode"
       continue
     }
-    $expectedAsset = if ($mode -in @('first', 'upgrade', 'transient-lock')) { 'new asset' } else { 'old asset' }
+    $expectedAsset = if ($mode -in @('first', 'upgrade', 'transient-lock', 'cleanup-locked')) { 'new asset' } else { 'old asset' }
     if ([System.IO.File]::ReadAllText((Join-Path $target 'asset.txt')) -ne $expectedAsset) {
       throw "Directory smoke $mode changed the wrong version"
     }
-    $expectObsolete = $mode -notin @('first', 'upgrade', 'transient-lock')
+    $expectObsolete = $mode -notin @('first', 'upgrade', 'transient-lock', 'cleanup-locked')
     if ((Test-Path -LiteralPath (Join-Path $target 'obsolete.txt')) -ne $expectObsolete) {
       throw "Directory smoke $mode did not preserve the expected old-only file state"
     }
-    if (@(Get-ChildItem -LiteralPath $caseRoot -Directory | Where-Object Name -notin @('Application', 'installer-logs')).Count -ne 0) {
+    $temporaryDirectories = @(Get-ChildItem -LiteralPath $caseRoot -Directory | Where-Object Name -notin @($applicationName, 'installer-logs'))
+    $expectedResidue = if ($mode -in @('cleanup-locked', 'staging-cleanup-locked')) { 1 } else { 0 }
+    if ($temporaryDirectories.Count -ne $expectedResidue) {
       throw "Directory smoke $mode left transaction directories behind"
     }
+    if ($mode -match 'cleanup') {
+      $cleanupTarget = $temporaryDirectories[0].FullName
+      $cleanupLogs = @(Get-ChildItem -LiteralPath $reportDir -Filter 'cleanup-*.log')
+      if ($cleanupLogs.Count -ne 1) { throw "Cleanup smoke $mode did not save one log" }
+      $cleanupReport = [IO.File]::ReadAllLines($cleanupLogs[0].FullName)
+      if ($cleanupReport.Count -ne 1 -or -not $cleanupReport[0].Contains("Cleanup failed after 10 attempts: $cleanupTarget")) {
+        throw "Cleanup smoke $mode did not record exactly one final failure"
+      }
+      if (-not (Test-Path -LiteralPath (Join-Path $cleanupTarget 'asset.txt'))) { throw 'Cleanup removed the locked asset' }
+    } elseif ($mode -in @('first', 'upgrade', 'transient-lock')) {
+      if (Get-ChildItem -LiteralPath $reportDir -Filter 'cleanup-*.log' -ErrorAction SilentlyContinue) { throw 'Successful cleanup wrote a failure log' }
+    }
     if ($FrameLibrary) {
-      $reports = @(if (Test-Path -LiteralPath $reportDir) { Get-ChildItem -LiteralPath $reportDir -File })
+      $reports = @(if (Test-Path -LiteralPath $reportDir) { Get-ChildItem -LiteralPath $reportDir -File | Where-Object Name -notlike 'cleanup-*' })
       if ($mode -eq 'broken') {
         if ($reports.Count -ne 1 -or $reports[0].Name -notmatch '^extract-failure-20\d{6}-\d{6}\.log$') {
           throw "Directory smoke $mode did not save exactly one extraction report"
