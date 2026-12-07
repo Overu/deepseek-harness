@@ -63,7 +63,7 @@ describe('Insight auth API client', () => {
     expect(firstRequest.credentials).toBe('include')
   })
 
-  it('projects a user summary without returning a token or stable account id in it', async () => {
+  it('projects the stable user identifier without returning a token', async () => {
     const client = new AuthApiClient(vi.fn().mockResolvedValue(jsonResponse({
       code: 'SUCCESS',
       data: {
@@ -79,12 +79,12 @@ describe('Insight auth API client', () => {
     expect(account).toEqual({
       userId: '42',
       summary: {
+        userId: '42',
         displayName: 'Alice',
         avatarUrl: 'https://assets.example/a.png',
         maskedPhone: '138****8000',
       },
     })
-    expect(JSON.stringify(account.summary)).not.toContain('42')
     expect(JSON.stringify(account.summary)).not.toContain('must-not-leak')
   })
 
@@ -97,7 +97,7 @@ describe('Insight auth API client', () => {
       '{"code":"SUCCESS","data":{"id":9223372036854775807,"userName":"Alice","phoneNo":"13800138000"}}',
     )), environment, () => 'stored-token')
 
-    await expect(stringId.currentUser()).resolves.toMatchObject({ userId: exact })
+    await expect(stringId.currentUser()).resolves.toMatchObject({ userId: exact, summary: { userId: exact } })
     await expect(unsafeNumber.currentUser()).rejects.toMatchObject({
       kind: 'service-error',
     } satisfies Partial<AuthApiError>)

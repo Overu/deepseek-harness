@@ -3,6 +3,8 @@ export type AuthEnvironment = 'test' | 'production'
 
 /** Account fields that may be sent to an untrusted renderer. */
 export interface AccountSummary {
+  /** Stable authenticated account identifier, when available. */
+  userId?: string
   displayName: string
   avatarUrl?: string
   maskedPhone: string

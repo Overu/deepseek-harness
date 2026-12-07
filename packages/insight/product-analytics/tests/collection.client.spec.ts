@@ -6,6 +6,8 @@ import { ModelCatalogDirectory } from '@deepseek-ai/dsh-client-ui-model-selectio
 import type { ModelSelectionProjection } from '@deepseek-ai/dsh-agent/types'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { RemoteStreamOptions } from '@deepseek-ai/dsh-api-gateway/client'
+import type { AccountSummary } from '@insight-ai/desktop-integration/client'
+import type { InsightAnalyticsEvent } from '../src/types.ts'
 import { afterEach, expect, it, vi } from 'vitest'
 import * as Analytics from '../src/client/index.ts'
 
@@ -18,7 +20,7 @@ afterEach(async () => {
 async function fixture(initial = true, unmount = vi.fn<() => Promise<void>>().mockResolvedValue(undefined), failStart = false) {
   const ctx = new Context()
   cleanups.push(() => ctx.fiber.dispose())
-  const report = vi.fn().mockResolvedValue({ ok: true, value: undefined })
+  const report = vi.fn<(event: InsightAnalyticsEvent) => Promise<void>>().mockResolvedValue(undefined)
   const values = [initial]
   let wake: (() => void) | undefined
   let stopped = false
@@ -55,6 +57,57 @@ async function fixture(initial = true, unmount = vi.fn<() => Promise<void>>().mo
       await vi.waitFor(() => { expect(ctx.insightAnalytics.enabled).toBe(value) })
     } }
 }
+
+it('uses the existing account summary to add user_id to every Client event', async () => {
+  vi.stubGlobal('dshDesktop', {})
+  const current = vi.fn(async () => ({ userId: 'account-1', displayName: 'Fixture', maskedPhone: '***' }))
+  vi.stubGlobal('insightAccount', { current })
+  const { ctx, report } = await fixture()
+  ctx.insightAnalytics.track('model_switch', { switch_from: 'a', switch_to: 'b' }, 123)
+  ctx.productAnalytics.track('model_switch', { switch_from: 'b', switch_to: 'c' }, 456)
+  await vi.waitFor(() => { expect(report).toHaveBeenCalledTimes(2) })
+  expect(current).toHaveBeenCalledOnce()
+  expect(report.mock.calls.map(([event]) => event)).toMatchObject([
+    { timestamp: 123, attributes: { user_id: 'account-1' } },
+    { timestamp: 456, attributes: { user_id: 'account-1' } },
+  ])
+})
+
+it.each([null, { displayName: 'Fixture', maskedPhone: '***' }])('omits user_id when the account summary has none: %j', async (summary) => {
+  vi.stubGlobal('dshDesktop', {})
+  vi.stubGlobal('insightAccount', { current: async () => summary })
+  const { ctx, report } = await fixture()
+  ctx.insightAnalytics.track('model_switch', { switch_from: 'a', switch_to: 'b' })
+  await vi.waitFor(() => { expect(report).toHaveBeenCalledOnce() })
+  expect(report.mock.calls[0]![0].attributes).not.toHaveProperty('user_id')
+})
+
+it('still submits an event if reading account information fails', async () => {
+  vi.stubGlobal('dshDesktop', {})
+  const pending = Promise.withResolvers<AccountSummary | null>()
+  vi.stubGlobal('insightAccount', { current: () => pending.promise })
+  const { ctx, report } = await fixture()
+  const warn = vi.spyOn(ctx.logger, 'warn')
+  cleanups.push(async () => { warn.mockRestore() })
+  ctx.insightAnalytics.track('model_switch', { switch_from: 'a', switch_to: 'b' })
+  pending.reject(new Error('private-account-diagnostic'))
+  await vi.waitFor(() => { expect(report).toHaveBeenCalledOnce() })
+  expect(report.mock.calls[0]![0].attributes).not.toHaveProperty('user_id')
+  expect(warn).toHaveBeenCalledExactlyOnceWith('Insight analytics could not read account information; user_id is unavailable')
+})
+
+it('does not submit a pending event after the Client plugin unloads', async () => {
+  vi.stubGlobal('dshDesktop', {})
+  const pending = Promise.withResolvers<AccountSummary | null>()
+  vi.stubGlobal('insightAccount', { current: () => pending.promise })
+  const { ctx, report } = await fixture()
+  ctx.insightAnalytics.track('model_switch', { switch_from: 'a', switch_to: 'b' })
+  await ctx.fiber.dispose()
+  const consumed = Promise.withResolvers<undefined>()
+  pending.resolve({ get userId() { consumed.resolve(undefined); return 'account-1' }, displayName: 'Fixture', maskedPhone: '***' })
+  await consumed.promise
+  expect(report).not.toHaveBeenCalled()
+})
 
 it('forwards one successful model switch from the existing model directory', async () => {
   vi.stubGlobal('dshDesktop', {})

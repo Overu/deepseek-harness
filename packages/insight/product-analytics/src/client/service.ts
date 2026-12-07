@@ -6,6 +6,7 @@ import type { ProductEvent, ProductEventMap } from '@deepseek-ai/dsh-client-prod
 import type {} from '@deepseek-ai/dsh-api-gateway/client'
 import type {} from '@insight-ai/product-analytics/remote'
 import type { InsightAnalyticsEvent, InsightAnalyticsEventId, InsightEventMap } from '../types.ts'
+import type { InsightAccountApi } from '@insight-ai/desktop-integration/client'
 
 declare module '@deepseek-ai/cordis' {
   interface Context { insightAnalytics: InsightAnalytics }
@@ -20,8 +21,16 @@ export class InsightAnalytics extends Service {
   /** @param ctx - authenticated browser context that owns this sender. */
   constructor(ctx: Context) {
     super(ctx, 'insightAnalytics')
+    const bridge = (globalThis as typeof globalThis & { insightAccount?: InsightAccountApi }).insightAccount
+    const account = bridge === undefined ? undefined : Promise.resolve().then(() => bridge.current()).catch((_error: unknown) => {
+      ctx.logger.warn('Insight analytics could not read account information; user_id is unavailable')
+      return null
+    })
     this.submit = async (event) => {
-      try { await ctx.remote.insightAnalytics.report(event) } catch (_error) {
+      const userId = account === undefined ? undefined : (await account)?.userId
+      if (ctx.fiber.uid === null) return
+      const enriched = userId === undefined ? event : { ...event, attributes: { ...event.attributes, user_id: userId } }
+      try { await ctx.remote.insightAnalytics.report(enriched) } catch (_error) {
         // Telemetry loss must not interrupt the interaction or retain data for reconnect.
       }
     }
@@ -50,7 +59,9 @@ export class InsightAnalytics extends Service {
    * @param attributes - fields declared for the event.
    * @param timestamp - occurrence time in Unix milliseconds; omitted uses the current time.
    */
-  track<K extends keyof InsightEventMap>(eventName: K, attributes: InsightEventMap[K], timestamp: number = Date.now()): void {
+  track<K extends keyof InsightEventMap>(
+    eventName: K, attributes: InsightEventMap[K] & { user_id?: string }, timestamp: number = Date.now(),
+  ): void {
     if (!this.enabled) return
     const event = { eventName, attributes, timestamp,
       id: brandString<InsightAnalyticsEventId>(randomUUID()) } as InsightAnalyticsEvent

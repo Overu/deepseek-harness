@@ -7,7 +7,7 @@ import {
 
 const account: AuthenticatedAccount = {
   userId: '42',
-  summary: { displayName: 'Alice', avatarUrl: 'https://assets.example/a.png', maskedPhone: '138****8000' },
+  summary: { userId: '42', displayName: 'Alice', avatarUrl: 'https://assets.example/a.png', maskedPhone: '138****8000' },
 }
 
 function defaultApi() {
@@ -53,7 +53,7 @@ describe('Insight auth session manager', () => {
     expect(manager.current()).toEqual({ kind: 'authenticated', account: account.summary })
     expect(manager.getAccount()).toEqual(account)
     expect(JSON.stringify(manager.current())).not.toContain('fresh-token')
-    expect(JSON.stringify(manager.current())).not.toContain(account.userId)
+    expect(manager.current()).toMatchObject({ account: { userId: '42' } })
   })
 
   it('preserves credentials when validation is offline', async () => {

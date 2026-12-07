@@ -11,6 +11,9 @@
   ],
   "references": [
     {
+      "path": "../desktop-integration/tsconfig.client.json"
+    },
+    {
       "path": "../../../vendor/cordis"
     },
     {

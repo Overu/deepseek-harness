@@ -48,12 +48,14 @@
     "zod": "4.4.3"
   },
   "peerDependencies": {
+    "@insight-ai/desktop-integration": "workspace:~",
     "@deepseek-ai/cordis": "workspace:~",
     "@deepseek-ai/dsh-otel": "workspace:*",
     "@deepseek-ai/dsh-typert-protocol": "workspace:*",
     "@deepseek-ai/dsh-client-product-analytics": "workspace:*"
   },
   "devDependencies": {
+    "@insight-ai/desktop-integration": "workspace:~",
     "@deepseek-ai/cordis": "workspace:~",
     "@deepseek-ai/dsh-otel": "workspace:*",
     "@deepseek-ai/dsh-typert-protocol": "workspace:*",

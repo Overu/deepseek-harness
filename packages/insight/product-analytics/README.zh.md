@@ -41,7 +41,7 @@ ctx.insightAnalytics.track('model_switch', { switch_from: 'provider/model-a', sw
 
 事件类型从 `@insight-ai/product-analytics/types` 导出。`InsightEventMap` 支持声明合并；变更 Remote 事件集合时还必须重新生成校验器和描述符。Client 兼容服务接收已有 `productAnalytics` 调用，只转发 `model_switch`。Insight Profile 保持上游账号与埋点服务关闭。
 
-事件创建时生成 `log.record.uid`，并附加 `schema_version=1`。当前事件字段不包含账号身份或环境元数据。调用方只能提交已批准字段，不得包含消息内容、凭据及其他敏感值。
+事件创建时生成 `log.record.uid`，并附加 `schema_version=1`。Client 读取一次现有账号摘要，有 `userId` 时自动附加为 `user_id`。Host 调用方可在事件属性中提供 `user_id`。`config.includeUserId` 默认为 `true`；设为 `false` 时，所有导出记录都省略 `user_id`。调用方不得包含消息内容、凭据及其他敏感值。
 
 <a id="understand-the-implementation"></a>
 ## 理解实现
@@ -67,6 +67,7 @@ Client 通过已认证的 Remote 发送已批准事件。Host 再次检查动态
 <a id="known-limitations-and-deferred-work"></a>
 
 - 关闭采集后不再接受新事件。策略连接不可用时 Client 停止采集，重连后不回放事件。已入队事件仍可能发出。
+- 账号信息缺失或查询失败时，Client 无法自动补充用户归属，但会保留调用方显式提供的 `user_id` 并继续提交。账号摘要绑定当前 Desktop 账号生命周期，登出或切换账号会结束该生命周期。
 - 投递异步且尽力而为。队列仅在内存中，网络故障、队列溢出、进程退出或默认两秒关闭期限都可能导致事件丢失。提交不代表采集服务已接受或数仓已入库。
 - 本组合不自动采集 Skill 加载和回合结果，也不提供持久队列。
 

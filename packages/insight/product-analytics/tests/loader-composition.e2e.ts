@@ -24,6 +24,7 @@ it('exports a model switch through RPC and preserves its identity on HTTP retry'
     { key: 'schema_version', value: { intValue: 1 } },
     { key: 'switch_from', value: { stringValue: 'test/first' } },
     { key: 'switch_to', value: { stringValue: 'test/second' } },
+    { key: 'user_id', value: { stringValue: 'integration-user' } },
   ])
   const expected = {
     authorization: 'Basic dGVzdDpzZWNyZXQ=', contentType: 'application/json',

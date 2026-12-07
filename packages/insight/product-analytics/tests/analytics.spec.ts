@@ -37,6 +37,23 @@ it('stays inactive without collector configuration and never creates a reporter'
   expect(createEventReporter).not.toHaveBeenCalled()
 })
 
+it('preserves available user IDs on all record submission paths by default', async () => {
+  const { ctx, emit } = await setup({ ...collector, enabled: true })
+  const attributes = { ...event.attributes, user_id: 'fixture-user' }
+  ctx.insightAnalytics.report({ ...event, attributes })
+  ctx.insightAnalytics.track('model_switch', attributes)
+  expect(emit.mock.calls.map(([record]) => record.attributes?.user_id)).toEqual(['fixture-user', 'fixture-user'])
+})
+
+it('omits user IDs when includeUserId is false without changing the caller event', async () => {
+  const { ctx, emit } = await setup({ ...collector, enabled: true, includeUserId: false })
+  const attributes = { ...event.attributes, user_id: 'fixture-user' }
+  ctx.insightAnalytics.report({ ...event, attributes })
+  expect(emit).toHaveBeenCalledOnce()
+  expect(emit.mock.calls[0]![0].attributes).not.toHaveProperty('user_id')
+  expect(attributes.user_id).toBe('fixture-user')
+})
+
 it('preserves the event identity and timestamp through the explicitly authenticated reporter', async () => {
   const { ctx, fiber, emit, shutdown, createEventReporter } = await setup({ ...collector, enabled: true })
   expect(createEventReporter).not.toHaveBeenCalled()

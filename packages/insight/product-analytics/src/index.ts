@@ -102,9 +102,11 @@ export default class InsightAnalytics extends TypertRemoteService {
     const collector = this.collector
     if (collector === undefined || !this.enabled()) return
     try {
+      const attributes = { ...event.attributes, 'log.record.uid': event.id, schema_version: 1 }
+      if (!this.config.includeUserId) delete attributes.user_id
       this.getReporter(collector).emit({
         eventName: event.eventName, body: event.eventName, timestamp: event.timestamp,
-        attributes: { ...event.attributes, 'log.record.uid': event.id, schema_version: 1 },
+        attributes,
       })
     } catch {
       this.ctx.logger.warn('Insight analytics submission failed; event was dropped')
@@ -134,7 +136,9 @@ export default class InsightAnalytics extends TypertRemoteService {
    * @param attributes - approved event fields.
    * @param timestamp - occurrence time in Unix milliseconds.
    */
-  track<K extends keyof InsightEventMap>(eventName: K, attributes: InsightEventMap[K], timestamp: number = Date.now()): void {
+  track<K extends keyof InsightEventMap>(
+    eventName: K, attributes: InsightEventMap[K] & { user_id?: string }, timestamp: number = Date.now(),
+  ): void {
     if (!this.enabled()) return
     const event = { eventName, attributes, timestamp,
       id: brandString<InsightAnalyticsEventId>(randomUUID()) } as InsightAnalyticsEvent

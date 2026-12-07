@@ -41,7 +41,7 @@ ctx.insightAnalytics.track('model_switch', { switch_from: 'provider/model-a', sw
 
 The event types are exported from `@insight-ai/product-analytics/types`. `InsightEventMap` can be extended through declaration merging; Remote validators and descriptors must also be regenerated when the wire event set changes. The Client compatibility service accepts existing `productAnalytics` calls and forwards only `model_switch`. The Insight profile keeps the upstream account and analytics services disabled.
 
-Each event receives `log.record.uid` at creation and `schema_version=1`. The current event fields do not include account identity or environment metadata. Callers must submit only approved fields and exclude message contents, credentials and other sensitive values.
+Each event receives `log.record.uid` at creation and `schema_version=1`. The Client reads the existing account summary once and adds its `userId` as `user_id` when available. Host callers may supply `user_id` with their event attributes. `config.includeUserId` defaults to `true`; set it to `false` to omit `user_id` from all exported records. Callers must exclude message contents, credentials and other sensitive values.
 
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
@@ -67,6 +67,7 @@ None; analytics does not change model requests.
 <a id="known-limitations-and-deferred-work"></a>
 
 - Collection stops accepting new events when disabled. The Client fails closed while its policy connection is unavailable and does not replay events after reconnection. Already queued events can still be sent.
+- Missing account information or a failed account lookup prevents automatic user attribution; events retain any explicitly supplied `user_id` and are still submitted. The account summary belongs to the current Desktop account lifetime, which ends on sign-out or account switching.
 - Delivery is asynchronous and best effort. The queue is in memory, so network failure, overflow, process termination or the default two-second shutdown deadline can lose events. Submission does not acknowledge collector acceptance or warehouse insertion.
 - Skill loading and turn outcomes have no automatic collection in this bundle. The bundle does not provide a persistent queue.
 

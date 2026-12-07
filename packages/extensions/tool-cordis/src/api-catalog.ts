@@ -1805,7 +1805,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'after local queue admission, without a delivery acknowledgement.',
       },
       {
-        signature: 'track<K extends keyof InsightEventMap>(eventName: K, attributes: InsightEventMap[K], timestamp: number = Date.now()): void',
+        signature: 'track<K extends keyof InsightEventMap>( eventName: K, attributes: InsightEventMap[K] & { user_id?: string }, timestamp: number = Date.now(), ): void',
         description: 'Submit an approved Host event without blocking the caller.',
         parameters: [{ name: 'eventName', description: 'approved event name.' }, { name: 'attributes', description: 'approved event fields.' }, { name: 'timestamp', description: 'occurrence time in Unix milliseconds.' }],
       },
@@ -6833,7 +6833,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'InsightAnalyticsEvent',
-    declaration: 'export type InsightAnalyticsEvent = {\n    [K in keyof InsightEventMap]: {\n        eventName: K;\n        attributes: InsightEventMap[K];\n        timestamp: number;\n        id: InsightAnalyticsEventId;\n    };\n}[keyof InsightEventMap];',
+    declaration: 'export type InsightAnalyticsEvent = {\n    [K in keyof InsightEventMap]: {\n        eventName: K;\n        attributes: InsightEventMap[K] & {\n            user_id?: string;\n        };\n        timestamp: number;\n        id: InsightAnalyticsEventId;\n    };\n}[keyof InsightEventMap];',
   },
   {
     name: 'InsightAnalyticsEventId',

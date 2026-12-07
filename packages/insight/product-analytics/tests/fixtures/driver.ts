@@ -34,7 +34,7 @@ try {
   try {
     const peer = new Peer(ctx, { principal: { kind: 'owner' } })
     const event = { eventName: 'model_switch', id: 'integration-event', timestamp: 1_800_000_000_000,
-      attributes: { switch_from: 'test/first', switch_to: 'test/second' } }
+      attributes: { switch_from: 'test/first', switch_to: 'test/second', user_id: 'integration-user' } }
     await ctx.typertGateway.invoke({ namespace: 'insightAnalytics', method: 'report', args: { event }, peer })
   } finally { await ctx.fiber.dispose() }
   await writeFile('captures.json', JSON.stringify(captures))

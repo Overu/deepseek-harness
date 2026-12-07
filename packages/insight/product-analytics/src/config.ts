@@ -6,6 +6,8 @@ import z from '@deepseek-ai/schemastery'
 export interface Config {
   /** Current collection policy. */
   enabled: Volatile<boolean>
+  /** Include an available user_id in exported records; false omits it. */
+  includeUserId: boolean
   /** Full OTLP/HTTP logs URL. */
   endpoint?: string
   /** HTTP authorization header for the collector. */
@@ -33,6 +35,7 @@ const positiveInteger = () => z.number().step(1).min(1).max(2_147_483_647)
 /** Loader schema for collector and collection settings. */
 export const Config = z.object({
   enabled: z.boolean().default(false).volatile(),
+  includeUserId: z.boolean().default(true),
   endpoint: z.string(),
   authorization: z.string().role('secret'),
   serviceVersion: z.string(),

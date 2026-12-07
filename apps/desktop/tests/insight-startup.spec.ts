@@ -7,7 +7,7 @@ const fixture = vi.hoisted(() => {
   const handlers = new Map<string, (event: unknown, ...args: unknown[]) => unknown>()
   const callbacks = new Map<string, () => void>()
   const listeners = new Map<string, (event: { preventDefault(): void }) => void>()
-  const account = { userId: 'user-1', summary: { displayName: '测试账号', maskedPhone: '188****0000' } }
+  const account = { userId: 'user-1', summary: { userId: 'user-1', displayName: '测试账号', maskedPhone: '188****0000' } }
   const manager = {
     current: vi.fn(), getAccount: vi.fn(), subscribe: vi.fn(), sendSmsCode: vi.fn(), loadCaptcha: vi.fn(),
     loginSms: vi.fn(), loginPassword: vi.fn(), resetLocal: vi.fn(), signOut: vi.fn(), restore: vi.fn(),
@@ -318,7 +318,7 @@ describe('Insight desktop login startup', () => {
     await authenticate({ kind: 'ready', dshHome: '/native-home' })
     const context = await pending
     expect(context).not.toHaveProperty('token')
-    expect(context.summary).not.toHaveProperty('userId')
+    expect(context.summary.userId).toBe('user-1')
     expect(context.summary).not.toHaveProperty('path')
     context.closeAdmission()
     await expect(context.requestCredential(new AbortController().signal)).rejects.toThrow('unavailable')

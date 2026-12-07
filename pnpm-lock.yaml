@@ -13519,6 +13519,9 @@ importers:
       '@deepseek-ai/dsh-typert-protocol':
         specifier: workspace:*
         version: link:../../typert/protocol
+      '@insight-ai/desktop-integration':
+        specifier: workspace:~
+        version: link:../desktop-integration
 
   packages/insight/prompt-enhance:
     dependencies:

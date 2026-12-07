@@ -77,8 +77,8 @@ it('exposes only safe Insight account operations to the signed-in trusted worksp
   vi.stubGlobal('location', new URL('dsh-app://app/index.html'))
   await import('../src/preload-app.ts')
   const api = electron.contextBridge.exposeInMainWorld.mock.calls.find(([name]) => name === 'insightAccount')?.[1] as InsightAccountApi
-  electron.ipcRenderer.invoke.mockResolvedValueOnce({ displayName: '测试账号', maskedPhone: '185****5263' })
-  await expect(api.current()).resolves.toEqual({ displayName: '测试账号', maskedPhone: '185****5263' })
+  electron.ipcRenderer.invoke.mockResolvedValueOnce({ userId: 'user-1', displayName: '测试账号', maskedPhone: '185****5263' })
+  await expect(api.current()).resolves.toEqual({ userId: 'user-1', displayName: '测试账号', maskedPhone: '185****5263' })
   await api.info()
   await api.signOut()
   expect(electron.ipcRenderer.invoke.mock.calls).toEqual([
@@ -92,8 +92,8 @@ it('exposes only safe Insight account operations to the signed-in trusted worksp
   const dispose = api.subscribe(listener)
   const receive = electron.ipcRenderer.on.mock.calls.find(([channel]) => channel === INSIGHT_DESKTOP_IPC.accountChanged)?.[1] as
     (event: unknown, summary: unknown) => void
-  receive({}, { displayName: '测试账号', maskedPhone: '185****5263' })
-  expect(listener).toHaveBeenCalledWith({ displayName: '测试账号', maskedPhone: '185****5263' })
+  receive({}, { userId: 'user-1', displayName: '测试账号', maskedPhone: '185****5263' })
+  expect(listener).toHaveBeenCalledWith({ userId: 'user-1', displayName: '测试账号', maskedPhone: '185****5263' })
   dispose()
   expect(electron.ipcRenderer.off).toHaveBeenCalledWith(INSIGHT_DESKTOP_IPC.accountChanged, receive)
 })

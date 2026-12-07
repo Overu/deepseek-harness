@@ -4901,6 +4901,8 @@ export interface Config {
 export interface Config {
   /** Current collection policy. */
   enabled: Volatile<boolean>
+  /** Include an available user_id in exported records; false omits it. */
+  includeUserId: boolean
   /** Full OTLP/HTTP logs URL. */
   endpoint?: string
   /** HTTP authorization header for the collector. */

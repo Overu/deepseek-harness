@@ -82,7 +82,7 @@ Insight analytics intake, policy, and independently owned OTLP queue.
  * @param attributes - approved event fields.
  * @param timestamp - occurrence time in Unix milliseconds.
  */
-track<K extends keyof InsightEventMap>(eventName: K, attributes: InsightEventMap[K], timestamp: number = Date.now()): void
+track<K extends keyof InsightEventMap>( eventName: K, attributes: InsightEventMap[K] & { user_id?: string }, timestamp: number = Date.now(), ): void
 ```
 
 Source: [`packages/insight/product-analytics/src/index.ts`](../../packages/insight/product-analytics/src/index.ts)

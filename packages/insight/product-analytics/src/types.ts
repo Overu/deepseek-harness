@@ -14,7 +14,7 @@ export interface InsightEventMap {
 export type InsightAnalyticsEvent = {
   [K in keyof InsightEventMap]: {
     eventName: K
-    attributes: InsightEventMap[K]
+    attributes: InsightEventMap[K] & { user_id?: string }
     timestamp: number
     id: InsightAnalyticsEventId
   }
