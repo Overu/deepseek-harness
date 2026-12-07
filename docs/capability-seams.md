@@ -7,6 +7,8 @@ A service can be a core spine service, a swappable capability seam, a bundle/com
 
 ```mermaid
 flowchart LR
+  pkg__insight_ai_product_analytics["@insight-ai/product-analytics"]
+  svc_insightAnalytics["ctx.insightAnalytics<br/>Insight product analytics"]
   pkg__insight_ai_skill_center["@insight-ai/skill-center"]
   svc_insightPlatformSkills["ctx.insightPlatformSkills<br/>Account platform skill installations"]
   pkg__insight_ai_desktop_integration["@insight-ai/desktop-integration"]
@@ -320,6 +322,7 @@ flowchart LR
   pkg_experimental_liveshare["experimental-liveshare"]
   svc_liveshareShares["ctx.liveshareShares<br/>Owner share management Remote"]
   pkg__insight_ai_desktop_integration --> svc_insightAccount
+  pkg__insight_ai_product_analytics --> svc_insightAnalytics
   pkg__insight_ai_skill_center --> svc_insightPlatformSkills
   pkg_action_cards --> svc_actionCards
   pkg_agent --> svc_agents
@@ -657,6 +660,7 @@ flowchart LR
 
 | ctx key | Role | Owner | Implementations | Direct consumers | Companion plugins | Note |
 | --- | --- | --- | --- | --- | --- | --- |
+| `ctx.insightAnalytics` | `service` | `@insight-ai/product-analytics` | - | - | - | Accepts approved events under one live collection policy and owns authenticated OTLP delivery for the Insight distribution. |
 | `ctx.insightPlatformSkills` | `service` | `@insight-ai/skill-center` | - | `@insight-ai/desktop-integration` | - | Owns account-local installation records and cancellable skill management; registers only committed payloads with the skill registry. |
 | `ctx.insightAccount` | `service` | `@insight-ai/desktop-integration` | - | - | - | Provides bounded, cancellable access to the Desktop Main-owned token for trusted Host plugins without a Remote, browser, or HTTP surface. |
 | `ctx.actionCards` | `service` | [`action-cards`](../packages/experimental/action-cards) | - | [`creation-recommendations`](../packages/experimental/creation-recommendations), [`client-ui-action-cards`](../packages/experimental/client-ui-action-cards) | - | Owns the card tool, card state, user actions and status notices; card kinds register their actions and handlers. |

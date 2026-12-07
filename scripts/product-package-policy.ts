@@ -20,6 +20,7 @@ export const PRODUCT_PACKAGE_POLICY: Readonly<Record<string, ProductPackagePolic
   'packages/insight/media-upload': { category: 'insight-product', reason: 'Required authenticated attachment upload tool for the Insight Desktop distribution.' },
   'packages/insight/memory-evolve': { category: 'insight-product', reason: 'Fixed private memory source for the Insight distribution.' },
   'packages/insight/prompt-enhance': { category: 'insight-product', reason: 'Fixed private composer enhancement source for the Insight distribution.' },
+  'packages/insight/product-analytics': { category: 'insight-product', reason: 'Product event collection and authenticated OTLP delivery for the Insight distribution.' },
   'packages/insight/skill-center': { category: 'insight-product', reason: 'Required account platform skill management for the Insight distribution.' },
   'packages/insight/builtin-skill-extensions': { category: 'insight-product', reason: 'Required built-in skill workflow guidance for the Insight Desktop distribution.' },
   'packages/core/agent-tool-presentation': { category: 'optional', reason: 'Deprecated selector retained for existing executor configurations.' },

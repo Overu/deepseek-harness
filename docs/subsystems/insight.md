@@ -15,6 +15,10 @@ The [Skills subsystem](skills.md) defines generic discovery and loading. The fol
 - `PlatformSkillInstallProgress` reports its `operationId`. A `download` frame contains `receivedBytes` and optional `totalBytes`; `validate` and `commit` frames identify those stages.
 - `PlatformSkillOperationSettlement` is terminal: `complete` contains the committed `skill`, while `cancelled` contains only the operation ID after cancellation has drained. A cancellation that loses the commit race settles as `complete`.
 
+## Product analytics types
+
+[`InsightEventMap`](../../packages/insight/product-analytics/src/types.ts) declares the approved event names and fields. `InsightAnalyticsEvent` adds the Unix-millisecond occurrence time and branded `InsightAnalyticsEventId` assigned when the event occurs. Host and Client plugins submit through `ctx.insightAnalytics`; deployment and delivery rules belong to the [analytics package](../../packages/insight/product-analytics/README.md).
+
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
 <a id="cordis-surface"></a>
@@ -44,6 +48,44 @@ getAccountScope(): string
 ```
 
 Source: [`packages/insight/desktop-integration/src/host/account-service.ts`](../../packages/insight/desktop-integration/src/host/account-service.ts)
+
+<a id="ctxinsightanalytics--insightanalytics"></a>
+
+### `ctx.insightAnalytics` — `InsightAnalytics`
+
+Insight analytics intake, policy, and independently owned OTLP queue.
+
+```ts cordis-catalog
+/**
+ * Read the effective Host collection policy.
+ * @returns whether new events are accepted by the current policy.
+ */
+@Remote enabled(): boolean
+
+/**
+ * Stream the current collection policy until cancellation or disposal.
+ * @param signal - subscriber lifetime.
+ * @returns policy values as configuration changes.
+ */
+@Remote({ mode: 'stream' }) async *watchPolicy(signal: AbortSignal): AsyncIterable<boolean>
+
+/**
+ * Accept one approved event without waiting for collector delivery.
+ * @param event - event with an identifier assigned at occurrence.
+ * @returns after local queue admission, without a delivery acknowledgement.
+ */
+@Remote report(event: InsightAnalyticsEvent): void
+
+/**
+ * Submit an approved Host event without blocking the caller.
+ * @param eventName - approved event name.
+ * @param attributes - approved event fields.
+ * @param timestamp - occurrence time in Unix milliseconds.
+ */
+track<K extends keyof InsightEventMap>(eventName: K, attributes: InsightEventMap[K], timestamp: number = Date.now()): void
+```
+
+Source: [`packages/insight/product-analytics/src/index.ts`](../../packages/insight/product-analytics/src/index.ts)
 
 <a id="ctxinsightplatformskills--insightplatformskills"></a>
 

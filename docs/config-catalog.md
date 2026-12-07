@@ -4887,6 +4887,44 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@insight-ai/desktop-media-upload-plugin -->
 
+<!-- BEGIN GENERATED config-catalog:@insight-ai/product-analytics -->
+<a id="insight-aiproduct-analytics"></a>
+
+## `@insight-ai/product-analytics`
+
+- `inject`: `otel`
+- `refs`: `Volatile` (`@deepseek-ai/cordis`)
+- `source`: [`packages/insight/product-analytics/src/config.ts:6`](../packages/insight/product-analytics/src/config.ts)
+
+```ts config-catalog
+/** Collector settings and the live collection policy. */
+export interface Config {
+  /** Current collection policy. */
+  enabled: Volatile<boolean>
+  /** Full OTLP/HTTP logs URL. */
+  endpoint?: string
+  /** HTTP authorization header for the collector. */
+  authorization?: string
+  /** Running application version. */
+  serviceVersion?: string
+  /** OTLP resource service name. */
+  serviceName: string
+  /** Maximum records in one batch. */
+  maxExportBatchSize: number
+  /** Maximum records awaiting export. */
+  maxQueueSize: number
+  /** Partial batch delay in milliseconds. */
+  scheduledDelayMillis: number
+  /** HTTP export timeout in milliseconds. */
+  timeoutMillis: number
+  /** Batch processor timeout in milliseconds. */
+  exportTimeoutMillis: number
+  /** Shutdown drain deadline in milliseconds. */
+  shutdownTimeoutMillis: number
+}
+```
+<!-- END GENERATED config-catalog:@insight-ai/product-analytics -->
+
 <!-- BEGIN GENERATED config-catalog:@insight-ai/skill-center -->
 <a id="insight-aiskill-center"></a>
 

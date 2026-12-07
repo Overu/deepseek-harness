@@ -1,0 +1,8 @@
+- insert:
+    - id: insight-product-analytics
+      name: ./lib/index.js
+      config:
+        enabled: !!js process.env.DSH_INSIGHT_ANALYTICS_ENABLED === '1'
+        endpoint: !!js process.env.DSH_INSIGHT_ANALYTICS_OTLP_URL
+        authorization: !!js process.env.DSH_INSIGHT_ANALYTICS_AUTHORIZATION
+        serviceVersion: !!js 'process.env.DSH_INSIGHT_ANALYTICS_OTLP_URL || process.env.DSH_INSIGHT_ANALYTICS_AUTHORIZATION ? process.env.DSH_CLIENT_VERSION : undefined'

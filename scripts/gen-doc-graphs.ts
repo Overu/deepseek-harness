@@ -108,6 +108,13 @@ const GROUP_ORDER = [
 
 const SERVICE_ROLES: ServiceRole[] = [
   {
+    key: 'insightAnalytics',
+    pkg: '@insight-ai/product-analytics',
+    title: 'Insight product analytics',
+    mode: 'service',
+    note: 'Accepts approved events under one live collection policy and owns authenticated OTLP delivery for the Insight distribution.',
+  },
+  {
     key: 'insightPlatformSkills',
     pkg: '@insight-ai/skill-center',
     title: 'Account platform skill installations',

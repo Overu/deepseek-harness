@@ -1782,6 +1782,36 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'insightAnalytics',
+    summary: 'Insight analytics intake, policy, and independently owned OTLP queue.',
+    description: 'Insight analytics intake, policy, and independently owned OTLP queue.',
+    methods: [
+      {
+        signature: '@Remote enabled(): boolean',
+        description: 'Read the effective Host collection policy.',
+        parameters: [],
+        returns: 'whether new events are accepted by the current policy.',
+      },
+      {
+        signature: '@Remote({ mode: \'stream\' }) async *watchPolicy(signal: AbortSignal): AsyncIterable<boolean>',
+        description: 'Stream the current collection policy until cancellation or disposal.',
+        parameters: [{ name: 'signal', description: 'subscriber lifetime.' }],
+        returns: 'policy values as configuration changes.',
+      },
+      {
+        signature: '@Remote report(event: InsightAnalyticsEvent): void',
+        description: 'Accept one approved event without waiting for collector delivery.',
+        parameters: [{ name: 'event', description: 'event with an identifier assigned at occurrence.' }],
+        returns: 'after local queue admission, without a delivery acknowledgement.',
+      },
+      {
+        signature: 'track<K extends keyof InsightEventMap>(eventName: K, attributes: InsightEventMap[K], timestamp: number = Date.now()): void',
+        description: 'Submit an approved Host event without blocking the caller.',
+        parameters: [{ name: 'eventName', description: 'approved event name.' }, { name: 'attributes', description: 'approved event fields.' }, { name: 'timestamp', description: 'occurrence time in Unix milliseconds.' }],
+      },
+    ],
+  },
+  {
     key: 'insightPlatformSkills',
     summary: 'Host service owning committed platform skills for the current account.',
     description: 'Host service owning committed platform skills for the current account.',
@@ -6802,6 +6832,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type IndexInjectionPlacement = \'head\' | \'body\';',
   },
   {
+    name: 'InsightAnalyticsEvent',
+    declaration: 'export type InsightAnalyticsEvent = {\n    [K in keyof InsightEventMap]: {\n        eventName: K;\n        attributes: InsightEventMap[K];\n        timestamp: number;\n        id: InsightAnalyticsEventId;\n    };\n}[keyof InsightEventMap];',
+  },
+  {
+    name: 'InsightAnalyticsEventId',
+    declaration: 'export type InsightAnalyticsEventId = Branded<\'InsightAnalyticsEventId\'>;',
+  },
+  {
+    name: 'InsightEventMap',
+    declaration: 'export interface InsightEventMap {\n    model_switch: ProductEventMap[\'model_switch\'];\n}',
+  },
+  {
     name: 'InsightSkillId',
     declaration: 'export type InsightSkillId = Branded<\'InsightSkillId\'>;',
   },
@@ -7555,7 +7597,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PlatformSkillInstallRequest',
-    declaration: 'export interface PlatformSkillInstallRequest extends SkillIdentity {\n    readonly version: string;\n    readonly operationId: PlatformSkillOperationId;\n    readonly downloadUrl: string;\n}',
+    declaration: 'export interface PlatformSkillInstallRequest extends SkillIdentity {\n    readonly displayName: string;\n    readonly shortDescription: string;\n    readonly version: string;\n    readonly operationId: PlatformSkillOperationId;\n    readonly downloadUrl: string;\n}',
   },
   {
     name: 'PlatformSkillOperationId',

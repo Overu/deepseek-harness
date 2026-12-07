@@ -28,6 +28,9 @@
     // not declaration path aliases, keep each package/vendor source compiled
     // under its own tsconfig boundary.
     "paths": {
+      "@insight-ai/product-analytics": ["./packages/insight/product-analytics/src/index.ts"],
+      "@insight-ai/product-analytics/client": ["./packages/insight/product-analytics/src/client/index.ts"],
+      "@insight-ai/product-analytics/types": ["./packages/insight/product-analytics/src/types.ts"],
       "@insight-ai/skill-center": ["./packages/insight/skill-center/src/index.ts"],
       "@insight-ai/skill-center/client": ["./packages/insight/skill-center/src/client/index.ts"],
       "@insight-ai/desktop-integration": ["./packages/insight/desktop-integration/src/index.ts"],

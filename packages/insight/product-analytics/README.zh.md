@@ -1,0 +1,76 @@
+---
+description: "将因赛 Desktop 产品事件发送到配置的 OTLP 采集服务。"
+kind: "package-bundle"
+---
+
+# @insight-ai/product-analytics
+
+[English](README.md) | 中文
+
+## 概述
+
+因赛 Desktop 可以将已批准的产品事件发送到配置的 OTLP/HTTP 采集服务。Insight Profile 包含此组合，默认关闭采集。
+
+## 目录
+
+- [使用本包](#use-this-package)
+- [理解实现](#understand-the-implementation)
+- [模型体验](#model-experience)
+- [已知限制与延后工作](#known-limitations-and-deferred-work)
+- [开发备注](#dev-note)
+
+<a id="use-this-package"></a>
+## 使用本包
+
+[组合配置](cordis.patch.yml)在启动时读取以下环境变量。Desktop 从其发布版本提供 `DSH_CLIENT_VERSION`。
+
+| 变量 | 用途 |
+| --- | --- |
+| `DSH_INSIGHT_ANALYTICS_ENABLED` | 设为 `1` 时开启采集。 |
+| `DSH_INSIGHT_ANALYTICS_OTLP_URL` | 完整的 HTTP(S) Logs 地址，包含 `/v1/logs`。 |
+| `DSH_INSIGHT_ANALYTICS_AUTHORIZATION` | 完整的 HTTP 认证值，例如 Basic 认证头。 |
+| `DSH_CLIENT_VERSION` | 作为 `service.version` 上报的应用版本。 |
+
+接收地址、认证值和版本必须一起提供；采集服务配置不完整时加载失败。三者均未配置且采集关闭时，不创建导出器。缺少采集服务配置时开启采集会导致加载失败。插件不会回退到上游采集地址。凭据通过本地部署环境注入，不得提交到代码或写入日志。
+
+Host 和 Client 插件可以注入 `insightAnalytics`，提交已批准事件，并可指定 Unix 毫秒时间戳：
+
+```text
+ctx.insightAnalytics.track('model_switch', { switch_from: 'provider/model-a', switch_to: 'provider/model-b' })
+```
+
+事件类型从 `@insight-ai/product-analytics/types` 导出。`InsightEventMap` 支持声明合并；变更 Remote 事件集合时还必须重新生成校验器和描述符。Client 兼容服务接收已有 `productAnalytics` 调用，只转发 `model_switch`。Insight Profile 保持上游账号与埋点服务关闭。
+
+事件创建时生成 `log.record.uid`，并附加 `schema_version=1`。当前事件字段不包含账号身份或环境元数据。调用方只能提交已批准字段，不得包含消息内容、凭据及其他敏感值。
+
+<a id="understand-the-implementation"></a>
+## 理解实现
+
+<details>
+<summary>实现细节 — 点击展开</summary>
+
+Client 通过已认证的 Remote 发送已批准事件。Host 再次检查动态采集策略，并在首次接受事件时通过共享 OTel 服务创建独立普通事件通道。其他自动采集点可以在本组合内订阅现有能力事件。
+
+</details>
+
+<a id="model-experience"></a>
+## 模型体验
+
+无，因为本组合仅导出获准的产品埋点。
+
+#### KV Cache 影响
+
+无；埋点不会改变模型请求。
+
+## 已知限制与延后工作
+
+<a id="known-limitations-and-deferred-work"></a>
+
+- 关闭采集后不再接受新事件。策略连接不可用时 Client 停止采集，重连后不回放事件。已入队事件仍可能发出。
+- 投递异步且尽力而为。队列仅在内存中，网络故障、队列溢出、进程退出或默认两秒关闭期限都可能导致事件丢失。提交不代表采集服务已接受或数仓已入库。
+- 本组合不自动采集 Skill 加载和回合结果，也不提供持久队列。
+
+<a id="dev-note"></a>
+### 开发备注
+
+无。

@@ -15,6 +15,10 @@
 - `PlatformSkillInstallProgress` 会报告其 `operationId`。`download` 帧包含 `receivedBytes` 和可选的 `totalBytes`；`validate` 与 `commit` 帧分别标识相应阶段。
 - `PlatformSkillOperationSettlement` 为终止状态：`complete` 包含已提交的 `skill`，而 `cancelled` 仅在取消已排空后包含操作 ID。若取消输给提交竞争，则会以 `complete` 结束。
 
+## 产品埋点类型
+
+[`InsightEventMap`](../../packages/insight/product-analytics/src/types.ts) 声明获准的事件名称和字段。`InsightAnalyticsEvent` 增加 Unix 毫秒发生时间及事件发生时分配的带品牌 `InsightAnalyticsEventId`。Host 和 Client 插件通过 `ctx.insightAnalytics` 提交；部署与投递规则由[埋点包](../../packages/insight/product-analytics/README.zh.md)维护。
+
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
 <a id="cordis-surface"></a>
@@ -44,6 +48,44 @@ getAccountScope(): string
 ```
 
 Source: [`packages/insight/desktop-integration/src/host/account-service.ts`](../../packages/insight/desktop-integration/src/host/account-service.ts)
+
+<a id="ctxinsightanalytics--insightanalytics"></a>
+
+### `ctx.insightAnalytics` — `InsightAnalytics`
+
+Insight analytics intake, policy, and independently owned OTLP queue.
+
+```ts cordis-catalog
+/**
+ * Read the effective Host collection policy.
+ * @returns whether new events are accepted by the current policy.
+ */
+@Remote enabled(): boolean
+
+/**
+ * Stream the current collection policy until cancellation or disposal.
+ * @param signal - subscriber lifetime.
+ * @returns policy values as configuration changes.
+ */
+@Remote({ mode: 'stream' }) async *watchPolicy(signal: AbortSignal): AsyncIterable<boolean>
+
+/**
+ * Accept one approved event without waiting for collector delivery.
+ * @param event - event with an identifier assigned at occurrence.
+ * @returns after local queue admission, without a delivery acknowledgement.
+ */
+@Remote report(event: InsightAnalyticsEvent): void
+
+/**
+ * Submit an approved Host event without blocking the caller.
+ * @param eventName - approved event name.
+ * @param attributes - approved event fields.
+ * @param timestamp - occurrence time in Unix milliseconds.
+ */
+track<K extends keyof InsightEventMap>(eventName: K, attributes: InsightEventMap[K], timestamp: number = Date.now()): void
+```
+
+Source: [`packages/insight/product-analytics/src/index.ts`](../../packages/insight/product-analytics/src/index.ts)
 
 <a id="ctxinsightplatformskills--insightplatformskills"></a>
 
