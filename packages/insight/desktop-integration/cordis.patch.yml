@@ -19,6 +19,13 @@
 - id: ui-settings-models
   disabled: true
 
+- id: ui-settings-session-log
+  disabled: true
+
+- id: session-log-deepseek
+  config:
+    enabled: false
+
 - id: llm-deepseek
   disabled: true
 

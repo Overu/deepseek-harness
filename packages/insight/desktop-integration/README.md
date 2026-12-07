@@ -43,7 +43,7 @@ The sidebar, conversation hero, login, and update windows share `src/client/asse
 
 The sidebar More menu offers plugin creation; the Plugins entry opens plugin management. The conversation View menu retains folded Views and plugin actions. The right-sidebar Start page has no plugin-management menu.
 
-Settings opens only from the account menu. The `settings.launcher` occupant forwards requests to the existing settings shell without rendering a separate sidebar button.
+Settings opens only from the account menu. The `settings.launcher` occupant forwards requests to the existing settings shell without rendering a separate sidebar button. Insight hides the official model API Session-log upload control from General settings and defaults `session-log-deepseek.enabled` to `false`.
 
 The native update window uses the same regular checks as the background schedule: stable applications check signed stable releases; prerelease applications also check candidates when no stable update is available. Clicking its Insight mark five times within three seconds opens a native risk confirmation and, after approval, performs one explicit candidate check. Discovery does not download, and download does not authorize installation.
 
