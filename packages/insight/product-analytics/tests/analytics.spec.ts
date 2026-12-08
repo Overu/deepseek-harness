@@ -212,11 +212,19 @@ it('ends policy subscribers when the service is disposed', async () => {
   expect(await next).toEqual({ value: undefined, done: true })
 })
 
-it.each([false, true])('loads the real bundle patch with collection enabled=%s', async (enabled) => {
-  vi.stubEnv('DSH_INSIGHT_ANALYTICS_ENABLED', enabled ? '1' : undefined)
-  vi.stubEnv('DSH_INSIGHT_ANALYTICS_OTLP_URL', enabled ? 'http://collector.invalid/v1/logs' : undefined)
-  vi.stubEnv('DSH_INSIGHT_ANALYTICS_AUTHORIZATION', enabled ? 'Basic fixture' : undefined)
-  vi.stubEnv('DSH_CLIENT_VERSION', 'actual-desktop-version')
+it.each([
+  { endpoint: undefined, authorization: undefined, enabled: false },
+  { endpoint: '', authorization: '', enabled: false },
+  { endpoint: collector.endpoint, authorization: undefined, enabled: false },
+  { endpoint: undefined, authorization: collector.authorization, enabled: false },
+  { endpoint: collector.endpoint, authorization: '', enabled: false },
+  { endpoint: '', authorization: collector.authorization, enabled: false },
+  { endpoint: collector.endpoint, authorization: collector.authorization, enabled: true },
+])('loads the real bundle patch with endpoint=$endpoint authorization=$authorization', async ({ endpoint, authorization, enabled }) => {
+  vi.stubEnv('DSH_INSIGHT_ANALYTICS_OTLP_URL', endpoint)
+  vi.stubEnv('DSH_INSIGHT_ANALYTICS_AUTHORIZATION', authorization)
+  vi.stubEnv('DSH_CLIENT_VERSION', 'dsh-runtime-version')
+  vi.stubEnv('INSIGHT_DESKTOP_VERSION', 'actual-product-version')
   cleanup.push(async () => { vi.unstubAllEnvs() })
   const ctx = new Context()
   cleanup.push(() => ctx.fiber.dispose())
@@ -236,7 +244,7 @@ it.each([false, true])('loads the real bundle patch with collection enabled=%s',
   ctx.insightAnalytics.report(event)
   if (enabled) {
     expect(createEventReporter).toHaveBeenCalledOnce()
-    expect(createEventReporter.mock.calls[0]![0].resourceAttributes['service.version']).toBe('actual-desktop-version')
+    expect(createEventReporter.mock.calls[0]![0].resourceAttributes['service.version']).toBe('actual-product-version')
     expect(emit).toHaveBeenCalledOnce()
   } else {
     expect(createEventReporter).not.toHaveBeenCalled()

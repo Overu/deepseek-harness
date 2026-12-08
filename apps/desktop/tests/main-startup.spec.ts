@@ -1438,6 +1438,21 @@ describe('desktop main startup', () => {
     await harness.hostStarted.promise
   })
 
+  it('passes the Insight product version to telemetry while retaining the DSH build version', async () => {
+    selectInsightProduct()
+    insightStartup.prepare.mockResolvedValueOnce(insightContext())
+    harness.loginShell.mockResolvedValueOnce({ environment: {
+      INSIGHT_DESKTOP_VERSION: 'stale-product', insight_desktop_version: 'stale-case-variant',
+    }, failures: [] })
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    harness.prepared.resolve()
+    await harness.hostStarted.promise
+    expect(harness.hosts[0]!.environment).toMatchObject({ INSIGHT_DESKTOP_VERSION: '1.3.0', DSH_CLIENT_VERSION: '1.2.3' })
+    expect(Object.keys(harness.hosts[0]!.environment ?? {}).filter(key => key.toUpperCase() === 'INSIGHT_DESKTOP_VERSION'))
+      .toEqual(['INSIGHT_DESKTOP_VERSION'])
+  })
+
   it('sets Insight required bundles after removing inherited case variants', async () => {
     selectInsightProduct()
     insightStartup.prepare.mockResolvedValueOnce(insightContext())

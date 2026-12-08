@@ -22,16 +22,15 @@ Insight Desktop can send approved product events to a configured OTLP/HTTP colle
 <a id="use-this-package"></a>
 ## Use this package
 
-The [bundle configuration](cordis.patch.yml) reads these environment variables at startup. Desktop supplies `DSH_CLIENT_VERSION` from its release version.
+The [bundle configuration](cordis.patch.yml) reads these environment variables at startup. Desktop supplies `INSIGHT_DESKTOP_VERSION` from `desktopProduct.productVersion`.
 
 | Variable | Purpose |
 | --- | --- |
-| `DSH_INSIGHT_ANALYTICS_ENABLED` | Set to `1` to enable collection. |
 | `DSH_INSIGHT_ANALYTICS_OTLP_URL` | Full HTTP(S) logs URL, including `/v1/logs`. |
 | `DSH_INSIGHT_ANALYTICS_AUTHORIZATION` | Complete HTTP authorization value, such as a Basic authorization header. |
-| `DSH_CLIENT_VERSION` | Application version reported as `service.version`. |
+| `INSIGHT_DESKTOP_VERSION` | Insight product version reported as `service.version`. |
 
-Supply the endpoint, authorization and version together; incomplete collector settings fail at load. When none are supplied and collection is disabled, no exporter is created. Enabling collection without collector settings fails at load. There is no fallback to an upstream collector. Inject credentials through the local deployment environment and never commit them or place them in logs.
+The bundle enables collection only when both `DSH_INSIGHT_ANALYTICS_OTLP_URL` and `DSH_INSIGHT_ANALYTICS_AUTHORIZATION` are non-empty. If either is unset or empty, collection is disabled and no exporter is created. When both are supplied, the endpoint, authorization and product version must pass validation at load. There is no fallback to an upstream collector. Inject credentials through the local deployment environment and never commit them or place them in logs.
 
 Host and Client plugins can inject `insightAnalytics` and submit an approved event with an optional Unix-millisecond timestamp:
 

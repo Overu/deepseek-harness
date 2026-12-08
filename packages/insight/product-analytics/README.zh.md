@@ -22,16 +22,15 @@ kind: "package-bundle"
 <a id="use-this-package"></a>
 ## 使用本包
 
-[组合配置](cordis.patch.yml)在启动时读取以下环境变量。Desktop 从其发布版本提供 `DSH_CLIENT_VERSION`。
+[组合配置](cordis.patch.yml)在启动时读取以下环境变量。Desktop 从 `desktopProduct.productVersion` 提供 `INSIGHT_DESKTOP_VERSION`。
 
 | 变量 | 用途 |
 | --- | --- |
-| `DSH_INSIGHT_ANALYTICS_ENABLED` | 设为 `1` 时开启采集。 |
 | `DSH_INSIGHT_ANALYTICS_OTLP_URL` | 完整的 HTTP(S) Logs 地址，包含 `/v1/logs`。 |
 | `DSH_INSIGHT_ANALYTICS_AUTHORIZATION` | 完整的 HTTP 认证值，例如 Basic 认证头。 |
-| `DSH_CLIENT_VERSION` | 作为 `service.version` 上报的应用版本。 |
+| `INSIGHT_DESKTOP_VERSION` | 作为 `service.version` 上报的因赛产品版本。 |
 
-接收地址、认证值和版本必须一起提供；采集服务配置不完整时加载失败。三者均未配置且采集关闭时，不创建导出器。缺少采集服务配置时开启采集会导致加载失败。插件不会回退到上游采集地址。凭据通过本地部署环境注入，不得提交到代码或写入日志。
+组合包仅在 `DSH_INSIGHT_ANALYTICS_OTLP_URL` 和 `DSH_INSIGHT_ANALYTICS_AUTHORIZATION` 均非空时开启采集。任一变量未设置或为空时，采集关闭且不创建导出器。两者均已提供时，接收地址、认证值和产品版本必须在加载时通过校验。插件不会回退到上游采集地址。凭据通过本地部署环境注入，不得提交到代码或写入日志。
 
 Host 和 Client 插件可以注入 `insightAnalytics`，提交已批准事件，并可指定 Unix 毫秒时间戳：
 

@@ -25,10 +25,10 @@ try {
   await once(server, 'listening')
   const address = server.address()
   if (address === null || typeof address === 'string') throw new Error('Collector fixture has no port')
-  process.env.DSH_INSIGHT_ANALYTICS_ENABLED = '1'
   process.env.DSH_INSIGHT_ANALYTICS_OTLP_URL = `http://127.0.0.1:${address.port}/v1/logs`
   process.env.DSH_INSIGHT_ANALYTICS_AUTHORIZATION = 'Basic dGVzdDpzZWNyZXQ='
-  process.env.DSH_CLIENT_VERSION = 'synthetic-release'
+  process.env.DSH_CLIENT_VERSION = 'synthetic-runtime'
+  process.env.INSIGHT_DESKTOP_VERSION = 'synthetic-release'
   const bundle = fileURLToPath(new URL('../../cordis.patch.yml', import.meta.url))
   const ctx = await bootProductionProfile({ binName: 'insight-analytics-test', profile: 'headless', overlayPaths: [bundle, overlay] })
   try {

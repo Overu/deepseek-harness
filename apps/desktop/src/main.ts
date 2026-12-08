@@ -438,11 +438,12 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
         const normalized = key.toUpperCase()
         return normalized !== 'DSH_PRODUCT_REQUIRED_BUNDLES' && normalized !== 'DSH_INSIGHT_SKILL_PROXY_NODE'
           && !(insight !== undefined && (normalized === 'DSH_BUNDLED_SKILL_DIR' || normalized === 'DSH_INSIGHT_LEGACY_SKILL_DIR'
-            || normalized === 'DSH_INSIGHT_SERVICE_ENVIRONMENT'))
+            || normalized === 'DSH_INSIGHT_SERVICE_ENVIRONMENT' || normalized === 'INSIGHT_DESKTOP_VERSION'))
       }))
     const skillProxyNode = join(primaryRuntime, 'dependencies', 'node', 'bin', process.platform === 'win32' ? 'node.exe' : 'node')
     hostEnvironment = insight === undefined ? productEnvironment : { ...productEnvironment,
       DSH_HOME: insight.dshHome, DSH_INSIGHT_SERVICE_ENVIRONMENT: insight.info.environment,
+      INSIGHT_DESKTOP_VERSION: insight.info.productVersion,
       DSH_PRODUCT_REQUIRED_BUNDLES: JSON.stringify(INSIGHT_REQUIRED_BUNDLES), DSH_INSIGHT_SKILL_PROXY_NODE: skillProxyNode,
       DSH_INSIGHT_LEGACY_SKILL_DIR: development ? fileURLToPath(new URL('../../../bundled-skills', import.meta.url))
         : join(process.resourcesPath, 'bundled-skills'),
