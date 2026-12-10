@@ -49,7 +49,6 @@ const gatewayModelSchema = z.object({
   default_reasoning_effort: reasoningEffortSchema.optional(),
   api: z.enum(['openai-completions', 'openai-responses', 'anthropic-messages']),
   compat: z.record(z.string(), z.unknown()).optional(),
-  max_images: z.number().int().nonnegative().optional(),
   mock: z.boolean(),
 }).refine(model => model.default_reasoning_effort === undefined || model.reasoning_efforts.includes(model.default_reasoning_effort), {
   path: ['default_reasoning_effort'],
@@ -497,15 +496,10 @@ export class InsightGatewayAdapter extends LlmAdapter {
   }
 }
 
-/** Enforce the server-declared limits on the complete request, including history and tool results. */
+/** Check streaming and tool support and cap output tokens for the selected model. */
 function gatewayRequestOptions(options: GenerateOptions, model: GatewayModel): GenerateOptions {
   if (!model.capabilities.streaming) throw new LlmError('此模型不支持流式响应，请选择其他模型', 'UNSUPPORTED_OPTION')
   if (!model.capabilities.tools && options.tools?.length) throw new LlmError('此模型不支持工具调用，请选择其他模型', 'UNSUPPORTED_OPTION')
-  const images = options.messages.reduce((count, message) =>
-    count + message.content.filter(block => block.type === 'image' && !block.offloaded).length, 0)
-  if (model.max_images !== undefined && images > model.max_images) {
-    throw new LlmError(`此模型单次请求最多 ${model.max_images} 张图片，本次包含 ${images} 张（含历史消息和工具结果）。`, 'UNSUPPORTED_CONTENT')
-  }
   return { ...options, model: model.id, maxTokens: Math.min(options.maxTokens ?? model.max_output_tokens, model.max_output_tokens) }
 }
 
