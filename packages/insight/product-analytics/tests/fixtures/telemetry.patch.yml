@@ -9,3 +9,11 @@
   config:
     mode: workspace-write
     workspaceRoot: !!js process.cwd()
+- id: insight-product-analytics
+  config:
+    enabled: !!js Boolean(process.env.DSH_INSIGHT_ANALYTICS_OTLP_URL && process.env.DSH_INSIGHT_ANALYTICS_AUTHORIZATION)
+    endpoint: !!js process.env.DSH_INSIGHT_ANALYTICS_OTLP_URL
+    authorization: !!js process.env.DSH_INSIGHT_ANALYTICS_AUTHORIZATION
+    serviceVersion: !!js process.env.INSIGHT_DESKTOP_VERSION
+    scheduledDelayMillis: 20
+    retryDelayMillis: 20

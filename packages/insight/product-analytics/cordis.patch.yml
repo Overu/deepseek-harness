@@ -6,3 +6,4 @@
         endpoint: !!js 'process.env.DSH_INSIGHT_ANALYTICS_AUTHORIZATION ? process.env.DSH_INSIGHT_ANALYTICS_OTLP_URL || undefined : undefined'
         authorization: !!js 'process.env.DSH_INSIGHT_ANALYTICS_OTLP_URL ? process.env.DSH_INSIGHT_ANALYTICS_AUTHORIZATION || undefined : undefined'
         serviceVersion: !!js 'process.env.DSH_INSIGHT_ANALYTICS_OTLP_URL && process.env.DSH_INSIGHT_ANALYTICS_AUTHORIZATION ? process.env.INSIGHT_DESKTOP_VERSION : undefined'
+        metricsEndpoint: !!js process.env.DSH_INSIGHT_ANALYTICS_METRICS_URL || undefined

@@ -54,6 +54,9 @@
     },
     {
       "path": "../../util/atomic-write"
+    },
+    {
+      "path": "../product-analytics/tsconfig.host.json"
     }
   ]
 }

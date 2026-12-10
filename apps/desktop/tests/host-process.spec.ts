@@ -6,6 +6,7 @@ import { DesktopHostFatalError, DesktopHostProcess, DesktopHostUncleanExitError,
 import { OperationJournal } from '../src/operation-journal.ts'
 import { readOperationHistory } from '../src/operation-history.ts'
 import { renderCrashReport } from '../src/crash-report.ts'
+import type { InsightAccountProfile } from '@insight-ai/desktop-integration/protocol'
 
 const roots: string[] = []
 const hosts: DesktopHostProcess[] = []
@@ -71,12 +72,14 @@ const INSIGHT_ACCOUNT_HOST = `
 import { createServer } from 'node:http'
 const responses = []
 const id = index => 'c254ab28-97c9-4382-95e6-' + String(index).padStart(12, '0')
-const request = index => process.send({ kind: 'insight-account-request', requestId: id(index), operation: 'access-token' })
+const request = (index, operation = 'access-token') => process.send({ kind: 'insight-account-request', requestId: id(index), operation })
 const server = createServer((input, output) => {
   const url = new URL(input.url, 'http://127.0.0.1')
   if (url.pathname === '/request') {
     const count = Number(url.searchParams.get('count') ?? '1')
     for (let index = 0; index < count; index++) request(index)
+  } else if (url.pathname === '/profile') {
+    request(400, 'profile')
   } else if (url.pathname === '/duplicate') {
     request(100)
     request(100)
@@ -114,9 +117,11 @@ function hostProcess(
   return host
 }
 
-function insightHostProcess(runtime: string, requestCredential?: (signal: AbortSignal) => Promise<string>): DesktopHostProcess {
+function insightHostProcess(
+  runtime: string, requestCredential?: (signal: AbortSignal) => Promise<string>, readProfile?: () => InsightAccountProfile | undefined,
+): DesktopHostProcess {
   const host = new DesktopHostProcess(process.execPath, runtime, runtime, undefined, process.env,
-    undefined, undefined, undefined, undefined, undefined, requestCredential)
+    undefined, undefined, undefined, undefined, undefined, requestCredential, readProfile)
   hosts.push(host)
   return host
 }
@@ -156,6 +161,23 @@ describe('desktop host process', () => {
       { kind: 'insight-account-response', requestId: 'c254ab28-97c9-4382-95e6-000000000000', result: { ok: false, reason: 'unavailable' } },
       { kind: 'insight-account-response', requestId: 'c254ab28-97c9-4382-95e6-000000000200', result: { ok: false, reason: 'failed' } },
     ])
+  })
+
+  it('returns Main-owned profile facts through account IPC and stops after account revocation', async () => {
+    const profile: InsightAccountProfile = { userId: 'account-user', environment: 'test', productVersion: '2.0.0', platform: 'darwin' }
+    let active = true
+    const token = vi.fn(async () => 'private-token')
+    const host = insightHostProcess(projectWithHost(INSIGHT_ACCOUNT_HOST), token, () => active ? profile : undefined)
+    const { url } = await host.start()
+    await fetch(new URL('/profile', url))
+    const response = { kind: 'insight-account-response', requestId: 'c254ab28-97c9-4382-95e6-000000000400', result: { ok: true, profile } }
+    await expect.poll(() => insightResponses(url)).toEqual([response])
+    expect(token).not.toHaveBeenCalled()
+    active = false
+    await fetch(new URL('/profile', url))
+    await expect.poll(() => insightResponses(url)).toEqual([response, {
+      kind: 'insight-account-response', requestId: response.requestId, result: { ok: false, reason: 'unavailable' },
+    }])
   })
 
   it('rejects duplicate IDs and caps in-flight Insight credential reads at the shared protocol limit', async () => {

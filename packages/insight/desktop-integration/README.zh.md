@@ -59,9 +59,13 @@ Desktop Main 在 Electron 读取 `userData` 前选择 Insight 产品，完成登
 
 本包既是被选中的 profile bundle，也是其 Host 插件的所有者。`cordis.patch.yml` 必须以 `./lib/index.js` 挂载该插件；bundle patch 解析会把相对路径锚定到 patch 文件旁。DSH 运行时包查找会排除被选中的 bundle 包本身，因此该条目绝不能使用自身包名 `@insight-ai/desktop-integration`。这是包解析要求，不是 Loader 排序要求。
 
-Main 选择服务环境，并在启动时传给 Host。桌面登录和 Canvas Host 从同一份[服务配置](src/shared/service-environment.ts)解析网关地址。
+Main 通过登录环境解析器选择服务环境，在登录前初始化 Main 遥测，并在启动时将环境传给 Host。桌面登录和 Canvas Host 从同一份[服务配置](src/shared/service-environment.ts)解析网关地址。
 
-Host 服务校验请求与响应字段、限制并发令牌请求、应用截止时间，并在调用方取消或 IPC 通道关闭时取消待处理请求。Desktop Main 只接受当前 Host 子进程的请求，关停或替换后丢弃迟到响应。退出会撤销新的账号访问、隐藏工作区、停止账号自有资源、清除认证，并且只在关停完成后重启回登录门。
+配置 `DSH_INSIGHT_ANALYTICS_OTLP_URL` 和 `DSH_INSIGHT_ANALYTICS_AUTHORIZATION` 后，Main 记录应用启动、发起更新下载和确认安装。它采样 Main 进程 RSS，并记录工作区窗口首次显示、Renderer 和子进程的意外退出，以及已确认不存在的上一 Main 进程。只有 `crashed` 和 `oom` 增加崩溃计数；其他意外终止生成分类为未知的运行记录。退出原因描述观察到的进程结果，并不一定是应用故障原因。启动记录在可获取时包含产品和运行时版本。窗口关闭时使用销毁前保留的引用解绑监听。发送器配置和导出行为由[产品分析](../product-analytics/README.zh.md)负责。
+
+`DSH_INSIGHT_ANALYTICS_MAIN_MAX_PENDING` 设置 Main 在发送器启动期间等待的观测数量上限，必须为正整数，默认为 2048。缓冲区已满时会丢弃后续观测。Main 按进程保存运行标记，将已不存在的上一进程记为原因未知的非正常退出。多个实例可能重复报告同一次退出，PID 复用可能导致未能检出。正常清理在异步关闭发送器之前删除本次运行标记。现有同步 Desktop 清理不会等待导出，因此尾部观测可能丢失。已恢复的标记保留到发送器成功关闭后才会删除。
+
+Host 服务校验请求与响应字段、通过同一条 IPC 提供令牌访问和已认证账号资料，限制并发请求、应用截止时间，并在调用方取消或 IPC 通道关闭时取消待处理请求。Desktop Main 只接受当前 Host 子进程的请求，关停或替换后丢弃迟到响应。退出会撤销新的账号访问、隐藏工作区、停止账号自有资源、清除认证，并且只在关停完成后重启回登录门。
 
 每次模型尝试都会发送一个全新随机的 `traceid` 请求头。未取消的模型失败会在可被 Session 查看的失败消息中保留同一个 `traceId`，供网关日志关联失败尝试和重试。成功请求的 trace ID 通过请求头提供给网关日志。
 

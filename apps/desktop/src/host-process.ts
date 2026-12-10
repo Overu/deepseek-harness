@@ -11,6 +11,7 @@ import {
   parseInsightAccountMainMessage,
   type InsightAccountRequestId,
   type InsightAccountResult,
+  type InsightAccountProfile,
 } from '@insight-ai/desktop-integration/protocol'
 import { desktopNodeEnvironment } from './node-environment.ts'
 import { parsePluginOperationRecord, type PluginOperationRecord, type PluginOperationRunId } from '@deepseek-ai/dsh-plugin-manager/diagnostic'
@@ -197,6 +198,7 @@ export class DesktopHostProcess {
    * @param onPlatformSession - Private credential updates for embedded Platform views.
    * @param onPluginOperation - Optional diagnostic sink; malformed records are ignored without failing the Host.
    * @param requestInsightCredential - Main-owned credential reader for the current Insight account.
+   * @param readInsightProfile - Main-owned account facts, unavailable after account admission closes.
    */
   constructor(
     private readonly node: string,
@@ -211,6 +213,7 @@ export class DesktopHostProcess {
     private readonly onPlatformSession?: (session: PlatformSession | null) => void,
     private readonly onPluginOperation?: (record: PluginOperationRecord) => void,
     private readonly requestInsightCredential?: (signal: AbortSignal) => Promise<string>,
+    private readonly readInsightProfile?: () => InsightAccountProfile | undefined,
   ) {}
 
   /**
@@ -406,6 +409,8 @@ export class DesktopHostProcess {
           this.credentialRequests.delete(message.requestId)
           controller.abort()
         }
+      } else if (message.operation === 'profile') {
+        this.sendInsightProfile(child, message.requestId)
       } else {
         this.startInsightCredentialRequest(child, message.requestId)
       }
@@ -417,6 +422,26 @@ export class DesktopHostProcess {
       this.sendInsightAccountResponse(child, requestId, { ok: false, reason: 'failed' })
     }
     return true
+  }
+
+  /** Answer account facts from the same authenticated owner without requesting or returning a token. */
+  private sendInsightProfile(child: ChildProcess, requestId: InsightAccountRequestId): void {
+    if (!this.isCurrentCredentialChild(child)) return
+    if (this.credentialRequests.has(requestId)) {
+      this.sendInsightAccountResponse(child, requestId, { ok: false, reason: 'failed' })
+      return
+    }
+    if (this.credentialRequests.size >= INSIGHT_ACCOUNT_MAX_PENDING_REQUESTS) {
+      this.sendInsightAccountResponse(child, requestId, { ok: false, reason: 'unavailable' })
+      return
+    }
+    try {
+      const profile = this.readInsightProfile?.()
+      this.sendInsightAccountResponse(child, requestId, profile === undefined
+        ? { ok: false, reason: 'unavailable' } : { ok: true, profile })
+    } catch (_error) {
+      this.sendInsightAccountResponse(child, requestId, { ok: false, reason: 'failed' })
+    }
   }
 
   /** Start one Main-owned credential read without retaining provider errors or tokens in diagnostics. */

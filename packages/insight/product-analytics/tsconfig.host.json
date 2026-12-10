@@ -6,9 +6,7 @@
     "tsBuildInfoFile": "lib/tsconfig.host.tsbuildinfo"
   },
   "include": [
-    "src/index.ts",
-    "src/config.ts",
-    "src/types.ts"
+    "src/*.ts"
   ],
   "references": [
     {
@@ -21,9 +19,6 @@
       "path": "../../util/brand"
     },
     {
-      "path": "../../telemetry/otel"
-    },
-    {
       "path": "../../typert/protocol"
     },
     {
@@ -34,6 +29,30 @@
     },
     {
       "path": "../../util/crypto"
+    },
+    {
+      "path": "../../core/agent"
+    },
+    {
+      "path": "../../core/session"
+    },
+    {
+      "path": "../../session/session-telemetry"
+    },
+    {
+      "path": "../../session/session-persistence"
+    },
+    {
+      "path": "../../session-query/session-query"
+    },
+    {
+      "path": "../../workspace/workspace"
+    },
+    {
+      "path": "../../storage/storage-domain"
+    },
+    {
+      "path": "../../jobs/jobs"
     }
   ]
 }

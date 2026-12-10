@@ -43,10 +43,11 @@ const insightUpdates = vi.hoisted(() => {
     download: vi.fn(async () => ({ phase: 'idle' as const })), install: vi.fn(async () => ({ phase: 'idle' as const })), dispose: vi.fn(),
   }
   const service = {
-    coordinator, open: vi.fn(async () => {}), automaticCheck: vi.fn(), beginWorkspace: vi.fn(),
+    coordinator, open: vi.fn(async () => {}), automaticCheck: vi.fn(), beginWorkspace: vi.fn(), recordInstallRestart: vi.fn(),
     bindWorkspace: vi.fn<(
       publish: (state: DesktopUpdateState) => DesktopUpdateState,
       beforeRestart: (confirmedVersion?: string) => Promise<boolean>,
+      readAccount?: () => { userId?: string; environment: string } | undefined,
     ) => void>(),
     confirmationWindow: vi.fn<() => object | undefined>(), dispose: vi.fn(),
   }
@@ -207,6 +208,8 @@ const harness = await vi.hoisted(async () => {
       readonly packageManager?: { pnpm: string; nodeBin: string },
       readonly onPlatformSession?: ConstructorParameters<typeof DesktopHostProcess>[8],
       readonly onPluginOperation?: ConstructorParameters<typeof DesktopHostProcess>[9],
+      readonly requestInsightCredential?: ConstructorParameters<typeof DesktopHostProcess>[10],
+      readonly readInsightProfile?: ConstructorParameters<typeof DesktopHostProcess>[11],
     ) { hosts.push(this) }
   }
   const app = Object.assign(new EventEmitter(), {
@@ -500,6 +503,7 @@ beforeEach(() => {
   insightUpdates.create.mockResolvedValue(insightUpdates.service)
   insightUpdates.service.open.mockReset(); insightUpdates.service.automaticCheck.mockReset()
   insightUpdates.service.beginWorkspace.mockReset(); insightUpdates.service.bindWorkspace.mockReset()
+  insightUpdates.service.recordInstallRestart.mockReset()
   insightUpdates.service.confirmationWindow.mockReset()
   insightUpdates.service.dispose.mockReset()
   insightUpdates.service.coordinator.dispose.mockReset()
@@ -538,6 +542,7 @@ beforeEach(() => {
   vi.stubEnv('DSH_DESKTOP_MANDATORY_UPDATE_CONFIG', undefined)
   vi.stubEnv('DSH_DESKTOP_UPDATE_JOURNAL_DIR', undefined)
   vi.stubEnv('DSH_CLIENT_VERSION', '1.2.3')
+  vi.stubEnv('DSH_INSIGHT_SERVICE_ENVIRONMENT', undefined)
   harness.analyticsEnabled = true
 })
 
@@ -1411,21 +1416,29 @@ describe('desktop main startup', () => {
     await harness.preparing.promise
     expect(harness.desktopPathCalls).toEqual(['insight-account-home'])
     expect(harness.projectManagerArguments[0]).toMatchObject([
-      { profile: 'desktop-test-profile' }, expect.anything(), ['@insight-ai/desktop-integration', '@insight-ai/desktop-canvas-plugin', '@insight-ai/desktop-media-upload-plugin', 'dsh-memory-evolve', 'dsh-prompt-enhance', '@insight-ai/skill-center', '@insight-ai/builtin-skill-extensions'],
+      { profile: 'desktop-test-profile' }, expect.anything(), ['@insight-ai/desktop-integration', '@insight-ai/desktop-canvas-plugin', '@insight-ai/desktop-media-upload-plugin', 'dsh-memory-evolve', 'dsh-prompt-enhance', '@insight-ai/skill-center', '@insight-ai/product-analytics', '@insight-ai/builtin-skill-extensions'],
     ])
     harness.prepared.resolve()
     await harness.hostStarted.promise
     expect(harness.hosts[0]!.environment).toMatchObject({ DSH_HOME: 'insight-account-home', DSH_INSIGHT_SERVICE_ENVIRONMENT: 'test' })
   })
 
-  it('creates one Insight update service before login, then begins and binds it before Host startup', async () => {
+  it('sets the existing environment variable before starting telemetry and login', async () => {
     selectInsightProduct()
+    const environments: (string | undefined)[] = []
+    insightUpdates.create.mockImplementationOnce(async () => {
+      environments.push(process.env.DSH_INSIGHT_SERVICE_ENVIRONMENT)
+      return insightUpdates.service
+    })
     const context = insightContext()
     const gate = Promise.withResolvers<InsightDesktopContext>()
     insightStartup.prepare.mockReturnValueOnce(gate.promise)
 
     await import('../src/main.ts')
     await vi.waitFor(() => { expect(insightUpdates.create).toHaveBeenCalledOnce() })
+    expect(process.env.DSH_INSIGHT_SERVICE_ENVIRONMENT).toBe('production')
+    expect(environments).toEqual(['production'])
+    expect(insightStartup.prepare.mock.calls[0]?.[3]).toBeUndefined()
     expect(insightUpdates.service.beginWorkspace).not.toHaveBeenCalled()
     expect(insightUpdates.service.bindWorkspace).not.toHaveBeenCalled()
 
@@ -1453,6 +1466,24 @@ describe('desktop main startup', () => {
       .toEqual(['INSIGHT_DESKTOP_VERSION'])
   })
 
+  it('uses one Main-owned account view for Host IPC and Main telemetry and revokes both on exit', async () => {
+    selectInsightProduct()
+    let active = true
+    const credential = vi.fn(async () => 'private-token')
+    const context = { ...insightContext(), requestCredential: credential, get active() { return active } }
+    context.summary.userId = 'profile-user'
+    insightStartup.prepare.mockResolvedValueOnce(context)
+    const host = await readyForUpdate()
+    const profile = { userId: 'profile-user', environment: 'test', productVersion: '1.3.0', platform: 'win32' }
+    expect(host.readInsightProfile?.()).toEqual(profile)
+    const mainAccount = insightUpdates.service.bindWorkspace.mock.calls.at(-1)![2]
+    expect(mainAccount?.()).toEqual(profile)
+    expect(credential).not.toHaveBeenCalled()
+    active = false
+    expect(host.readInsightProfile?.()).toBeUndefined()
+    expect(mainAccount?.()).toBeUndefined()
+  })
+
   it('sets Insight required bundles after removing inherited case variants', async () => {
     selectInsightProduct()
     insightStartup.prepare.mockResolvedValueOnce(insightContext())
@@ -1466,7 +1497,7 @@ describe('desktop main startup', () => {
     harness.prepared.resolve()
     await harness.hostStarted.promise
     expect(harness.hosts[0]!.environment?.DSH_PRODUCT_REQUIRED_BUNDLES)
-      .toBe(JSON.stringify(['@insight-ai/desktop-integration', '@insight-ai/desktop-canvas-plugin', '@insight-ai/desktop-media-upload-plugin', 'dsh-memory-evolve', 'dsh-prompt-enhance', '@insight-ai/skill-center', '@insight-ai/builtin-skill-extensions']))
+      .toBe(JSON.stringify(['@insight-ai/desktop-integration', '@insight-ai/desktop-canvas-plugin', '@insight-ai/desktop-media-upload-plugin', 'dsh-memory-evolve', 'dsh-prompt-enhance', '@insight-ai/skill-center', '@insight-ai/product-analytics', '@insight-ai/builtin-skill-extensions']))
     expect(Object.keys(harness.hosts[0]!.environment ?? {}).filter(key => key.toUpperCase() === 'DSH_PRODUCT_REQUIRED_BUNDLES')).toEqual(['DSH_PRODUCT_REQUIRED_BUNDLES'])
     expect(harness.hosts[0]!.environment?.DSH_INSIGHT_SKILL_PROXY_NODE)
       .toBe(join('desktop-test-resources', 'runtime', 'primary-runtime', 'dependencies', 'node', 'bin', 'node.exe'))
@@ -1593,6 +1624,7 @@ describe('desktop main startup', () => {
       insightStartup.prepare.mockResolvedValueOnce(context)
       const host = await readyForUpdate()
       expect(insightStartup.prepare.mock.calls[0]?.[3]).toMatchObject({ name: 'test' })
+      expect(process.env.DSH_INSIGHT_SERVICE_ENVIRONMENT).toBe('test')
       const cleanup = Promise.withResolvers<undefined>()
       context.clearAuthentication.mockReturnValueOnce(cleanup.promise)
       const item = applicationMenuItems().find(entry => entry.label === '开发者选项…')

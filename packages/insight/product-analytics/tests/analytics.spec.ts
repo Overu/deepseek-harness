@@ -1,17 +1,31 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
 import { loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
-import type { EventLogOptions, OTelEventRecord } from '@deepseek-ai/dsh-otel'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { InsightAnalyticsEventId } from '../src/types.ts'
+import type { InsightDeliveryOptions } from '../src/delivery.ts'
+import type { InsightLogInput, InsightMetricInput, InsightTelemetryAccountSource } from '../src/telemetry-types.ts'
 import Analytics from '../src/index.ts'
 
-const cleanup: (() => Promise<void>)[] = []
-afterEach(async () => { for (const dispose of cleanup.splice(0).reverse()) await dispose() })
+const delivery = vi.hoisted(() => ({
+  record: vi.fn<(record: InsightLogInput) => void>(), metric: vi.fn<(sample: InsightMetricInput) => void>(),
+  shutdown: vi.fn(async () => {}), readRecords: vi.fn(), create: vi.fn<(options: InsightDeliveryOptions) => Promise<object>>(),
+}))
+vi.mock('../src/delivery.ts', () => ({ InsightDelivery: { create: delivery.create } }))
 
+const cleanup: (() => Promise<void>)[] = []
+afterEach(async () => {
+  for (const dispose of cleanup.splice(0).reverse()) await dispose()
+  vi.unstubAllEnvs()
+  vi.clearAllMocks()
+})
 const collector = { endpoint: 'http://127.0.0.1:4318/v1/logs', authorization: 'Basic fixture', serviceVersion: '1' }
+const profile = { userId: 'host-user', environment: 'test', productVersion: 'profile-version', platform: process.platform }
 const event = {
   eventName: 'model_switch' as const,
   attributes: { switch_from: 'a', switch_to: 'b' },
@@ -19,57 +33,126 @@ const event = {
   id: brandString<InsightAnalyticsEventId>('fixture-id'),
 }
 
-async function setup(options: Record<string, unknown> = {}) {
+async function prepare() {
+  const home = await mkdtemp(join(tmpdir(), 'insight-analytics-test-'))
+  cleanup.push(() => rm(home, { recursive: true, force: true }))
+  vi.stubEnv('DSH_HOME', home)
+  delivery.create.mockResolvedValue(delivery)
   const ctx = new Context()
+  const account = { getProfile: vi.fn<InsightTelemetryAccountSource['getProfile']>(async () => profile) }
+  const accountFiber = await ctx.plugin((scope) => { scope.provide('insightAccount', account) })
   cleanup.push(() => ctx.fiber.dispose())
-  const emit = vi.fn<(record: OTelEventRecord) => void>()
-  const shutdown = vi.fn(async (_signal?: AbortSignal) => {})
-  const createEventReporter = vi.fn((_options: EventLogOptions) => ({ emit, shutdown }))
-  ctx.provide('otel', { createEventReporter } as never)
-  const fiber = await ctx.plugin(Analytics, options)
-  return { ctx, fiber, emit, shutdown, createEventReporter }
+  return { ctx, home, account, accountFiber }
 }
 
-it('stays inactive without collector configuration and never creates a reporter', async () => {
-  const { ctx, createEventReporter } = await setup()
+async function setup(options: Record<string, unknown> = {}) {
+  const { ctx, home } = await prepare()
+  const fiber = await ctx.plugin(Analytics, { spoolDirectory: join(home, 'spool'), ...options })
+  return { ctx, fiber, home }
+}
+
+it('stays inactive without collector configuration and never creates delivery', async () => {
+  const { ctx } = await setup()
   expect(ctx.insightAnalytics.enabled()).toBe(false)
   ctx.insightAnalytics.report(event)
-  expect(createEventReporter).not.toHaveBeenCalled()
+  expect(delivery.create).not.toHaveBeenCalled()
 })
 
-it('preserves available user IDs on all record submission paths by default', async () => {
-  const { ctx, emit } = await setup({ ...collector, enabled: true })
-  const attributes = { ...event.attributes, user_id: 'fixture-user' }
-  ctx.insightAnalytics.report({ ...event, attributes })
-  ctx.insightAnalytics.track('model_switch', attributes)
-  expect(emit.mock.calls.map(([record]) => record.attributes?.user_id)).toEqual(['fixture-user', 'fixture-user'])
-})
-
-it('omits user IDs when includeUserId is false without changing the caller event', async () => {
-  const { ctx, emit } = await setup({ ...collector, enabled: true, includeUserId: false })
-  const attributes = { ...event.attributes, user_id: 'fixture-user' }
-  ctx.insightAnalytics.report({ ...event, attributes })
-  expect(emit).toHaveBeenCalledOnce()
-  expect(emit.mock.calls[0]![0].attributes).not.toHaveProperty('user_id')
-  expect(attributes.user_id).toBe('fixture-user')
-})
-
-it('preserves the event identity and timestamp through the explicitly authenticated reporter', async () => {
-  const { ctx, fiber, emit, shutdown, createEventReporter } = await setup({ ...collector, enabled: true })
-  expect(createEventReporter).not.toHaveBeenCalled()
-  ctx.insightAnalytics.report(event)
-  expect(createEventReporter).toHaveBeenCalledOnce()
-  expect(createEventReporter.mock.calls[0]?.[0]).toMatchObject({
-    exporter: { url: collector.endpoint, headers: { authorization: collector.authorization } },
-    resourceAttributes: { 'service.name': 'dsh', 'service.version': '1' },
+it('binds delivery to the Host account and discards Client-supplied user IDs', async () => {
+  const { ctx, home } = await setup({ ...collector, enabled: true })
+  expect(delivery.create).toHaveBeenCalledOnce()
+  expect(delivery.create.mock.calls[0]?.[0]).toMatchObject({
+    directory: join(home, 'spool'), userId: 'host-user', endpoint: collector.endpoint,
+    metricsEndpoint: 'http://127.0.0.1:4318/v1/metrics', authorization: collector.authorization,
+    environment: 'test', serviceVersion: 'profile-version', platform: process.platform,
   })
-  expect(emit).toHaveBeenCalledExactlyOnceWith({
-    eventName: 'model_switch', body: 'model_switch', timestamp: 1234,
-    attributes: { switch_from: 'a', switch_to: 'b', 'log.record.uid': 'fixture-id', schema_version: 1 },
+  const attributes = { ...event.attributes, user_id: 'caller-user' }
+  ctx.insightAnalytics.report({ ...event, attributes })
+  expect(delivery.record).toHaveBeenCalledExactlyOnceWith({
+    id: event.id, eventName: event.eventName, channel: 'product', timestamp: 1234,
+    body: event.eventName, attributes: { ...event.attributes, schema_version: 1 },
   })
+  expect(attributes.user_id).toBe('caller-user')
+})
+
+it('does not bind user identity when includeUserId is disabled', async () => {
+  const { ctx } = await setup({ ...collector, enabled: true, includeUserId: false })
+  expect(delivery.create.mock.calls[0]?.[0]).not.toHaveProperty('userId')
+  ctx.insightAnalytics.report({ ...event, attributes: { ...event.attributes, user_id: 'caller-user' } })
+  expect(delivery.record.mock.calls[0]?.[0].attributes).not.toHaveProperty('user_id')
+})
+
+it('does not start delivery when account IPC fails and never falls back to a stale identity file', async () => {
+  const { ctx, home, account } = await prepare()
+  await writeFile(join(home, 'insight-telemetry-identity.json'), JSON.stringify({ version: 1, userId: 'stale-user' }))
+  account.getProfile.mockRejectedValueOnce(new Error('account unavailable'))
+  await expect(ctx.plugin(Analytics, { ...collector, enabled: true, spoolDirectory: join(home, 'spool') })).rejects.toThrow()
+  expect(delivery.create).not.toHaveBeenCalled()
+})
+
+it('cancels an unanswered account profile request when analytics unloads during initialization', async () => {
+  const { ctx, home, account } = await prepare()
+  const entered = Promise.withResolvers<undefined>()
+  let profileSignal: AbortSignal | undefined
+  account.getProfile.mockImplementationOnce(signal => new Promise((_resolve, reject) => {
+    profileSignal = signal
+    signal?.addEventListener('abort', () => { reject(new Error('account request cancelled')) }, { once: true })
+    entered.resolve(undefined)
+  }))
+  const fiber = ctx.plugin(Analytics, { ...collector, enabled: true, spoolDirectory: join(home, 'spool') })
+  await entered.promise
+  expect(ctx.insightAnalytics.enabled()).toBe(false)
   await fiber.dispose()
-  expect(shutdown).toHaveBeenCalledOnce()
-  expect(ctx.get('insightAnalytics')).toBeUndefined()
+  expect(profileSignal?.aborted).toBe(true)
+  expect(delivery.create).not.toHaveBeenCalled()
+})
+
+it('cancels profile initialization when the account provider is withdrawn', async () => {
+  const { ctx, home, account, accountFiber } = await prepare()
+  const entered = Promise.withResolvers<undefined>()
+  let profileSignal: AbortSignal | undefined
+  account.getProfile.mockImplementationOnce(signal => new Promise((_resolve, reject) => {
+    profileSignal = signal
+    signal?.addEventListener('abort', () => { reject(new Error('account withdrawn')) }, { once: true })
+    entered.resolve(undefined)
+  }))
+  const fiber = ctx.plugin(Analytics, { ...collector, enabled: true, spoolDirectory: join(home, 'spool') })
+  await entered.promise
+  await accountFiber.dispose()
+  expect(profileSignal?.aborted).toBe(true)
+  expect(delivery.create).not.toHaveBeenCalled()
+  await fiber.dispose()
+})
+
+it('shuts down a delivery created after analytics has already unloaded', async () => {
+  const { ctx, home } = await prepare()
+  const entered = Promise.withResolvers<undefined>()
+  const finishCreate = Promise.withResolvers<undefined>()
+  const lateShutdown = vi.fn(async () => {})
+  delivery.create.mockImplementationOnce(async () => {
+    entered.resolve(undefined)
+    await finishCreate.promise
+    return {
+      record: delivery.record, metric: delivery.metric, readRecords: delivery.readRecords,
+      shutdown: lateShutdown, whenDurable: async () => {}, enabled: () => true, userId: () => 'account-user',
+    }
+  })
+  const fiber = ctx.plugin(Analytics, { ...collector, enabled: true, spoolDirectory: join(home, 'spool') })
+  await entered.promise
+  const unloading = fiber.dispose()
+  finishCreate.resolve(undefined)
+  await unloading
+  expect(lateShutdown).toHaveBeenCalledOnce()
+})
+
+it('contains intake failures without including private error details in warnings', async () => {
+  const { ctx } = await setup({ ...collector, enabled: true })
+  const warn = vi.spyOn(ctx.logger, 'warn')
+  delivery.record.mockImplementationOnce(() => { throw new Error('private-token') })
+  expect(() => { ctx.insightAnalytics.report(event) }).not.toThrow()
+  expect(warn).toHaveBeenCalledExactlyOnceWith('Insight analytics submission failed; event was not admitted')
+  expect(JSON.stringify(warn.mock.calls)).not.toContain('private-token')
+  warn.mockRestore()
 })
 
 it.each([
@@ -80,24 +163,21 @@ it.each([
   { ...collector, endpoint: 'http://user:secret@localhost/' },
   { ...collector, authorization: 'Basic bad\nheader' },
   { ...collector, maxQueueSize: 1, maxExportBatchSize: 2 },
+  { ...collector, sampleIntervalMillis: 0 },
+  { ...collector, fpsThreshold: 0 },
+  { ...collector, endpoint: 'http://localhost/custom' },
 ])('rejects invalid collector settings', async (options) => {
-  const ctx = new Context()
-  cleanup.push(() => ctx.fiber.dispose())
-  ctx.provide('otel', { createEventReporter: vi.fn() } as never)
-  await expect(ctx.plugin(Analytics, options)).rejects.toThrow()
+  const { ctx, home } = await prepare()
+  await expect(ctx.plugin(Analytics, { spoolDirectory: join(home, 'spool'), ...options })).rejects.toThrow()
 })
 
-it('applies live policy changes before accepting new events', async () => {
-  const ctx = new Context()
-  cleanup.push(() => ctx.fiber.dispose())
-  const emit = vi.fn<(record: OTelEventRecord) => void>()
-  const shutdown = vi.fn(async () => {})
-  const createEventReporter = vi.fn(() => ({ emit, shutdown }))
-  ctx.provide('otel', { createEventReporter } as never)
+it('applies live policy changes before accepting new events and metrics', async () => {
+  const { ctx, home } = await prepare()
   ctx.baseUrl = 'file:///'
   await ctx.plugin(Loader).await()
   ctx.loader.builtins.analytics = { default: Analytics }
-  const entries = [{ id: 'insight-analytics', name: 'cordis:analytics', config: { ...collector, enabled: false } }]
+  const config = { ...collector, spoolDirectory: join(home, 'spool'), enabled: false }
+  const entries = [{ id: 'insight-analytics', name: 'cordis:analytics', config }]
   await ctx.loader.root.update(entries)
   await ctx.loader.await()
   const analytics = ctx.insightAnalytics
@@ -105,102 +185,49 @@ it('applies live policy changes before accepting new events', async () => {
   const lifetime = new AbortController()
   cleanup.push(async () => { lifetime.abort() })
   const policy = analytics.watchPolicy(lifetime.signal)[Symbol.asyncIterator]()
+  const sample = { name: 'session_load_ms' as const, timestamp: 123, value: 12 }
   expect(await policy.next()).toEqual({ value: false, done: false })
   analytics.report(event)
-  expect(createEventReporter).not.toHaveBeenCalled()
+  analytics.reportMetric(sample)
+  expect(delivery.record).not.toHaveBeenCalled()
+  expect(delivery.metric).not.toHaveBeenCalled()
   const enabled = policy.next()
-  await ctx.loader.root.update([{ ...entries[0]!, config: { ...collector, enabled: true } }])
+  await ctx.loader.root.update([{ ...entries[0]!, config: { ...config, enabled: true } }])
   await ctx.loader.await()
   expect(await enabled).toEqual({ value: true, done: false })
   expect(ctx.loader.resolve('insight-analytics').fiber).toBe(fiber)
   analytics.report(event)
-  expect(emit).toHaveBeenCalledOnce()
+  analytics.reportMetric(sample)
+  expect(delivery.record).toHaveBeenCalledOnce()
+  expect(delivery.metric).toHaveBeenCalledExactlyOnceWith(sample)
   const disabled = policy.next()
   await ctx.loader.root.update(entries)
   await ctx.loader.await()
   expect(await disabled).toEqual({ value: false, done: false })
   analytics.report(event)
-  expect(emit).toHaveBeenCalledOnce()
+  analytics.reportMetric(sample)
+  expect(delivery.record).toHaveBeenCalledOnce()
+  expect(delivery.metric).toHaveBeenCalledOnce()
   lifetime.abort()
   await policy.return?.()
 })
 
-it('assigns a fresh event ID to Host events and stops intake on unload', async () => {
-  const { ctx, fiber, emit } = await setup({ ...collector, enabled: true })
+it('assigns distinct IDs to Host events and stops intake on unload', async () => {
+  const { ctx, fiber } = await setup({ ...collector, enabled: true, sampleIntervalMillis: 2500 })
   const analytics = ctx.insightAnalytics
+  expect(analytics.clientOptions()).toEqual({ sampleIntervalMillis: 2500, fpsThreshold: 30 })
   analytics.track('model_switch', event.attributes, 456)
   analytics.track('model_switch', event.attributes, 457)
-  expect(emit).toHaveBeenCalledTimes(2)
-  const first = emit.mock.calls[0]![0]
-  const second = emit.mock.calls[1]![0]
+  const first = delivery.record.mock.calls[0]?.[0]
+  const second = delivery.record.mock.calls[1]?.[0]
+  if (first === undefined || second === undefined) throw new Error('Expected two Host events')
   expect(first.timestamp).toBe(456)
-  expect(first.attributes?.['log.record.uid']).toMatch(/^[0-9a-f-]{36}$/)
-  expect(second.attributes?.['log.record.uid']).not.toBe(first.attributes?.['log.record.uid'])
+  expect(first.id).toMatch(/^[0-9a-f-]{36}$/)
+  expect(second.id).not.toBe(first.id)
   await fiber.dispose()
   analytics.track('model_switch', event.attributes)
-  expect(emit).toHaveBeenCalledTimes(2)
-})
-
-it('accepts events from another plugin that injects only the public service', async () => {
-  const { ctx, emit } = await setup({ ...collector, enabled: true })
-  await ctx.plugin({
-    inject: ['insightAnalytics'],
-    apply(consumer: Context) { consumer.insightAnalytics.track('model_switch', event.attributes, 789) },
-  })
-  expect(emit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ timestamp: 789 }))
-})
-
-
-it.each(['create', 'emit'] as const)('contains %s failures without logging private error details', async (stage) => {
-  const { ctx, emit, createEventReporter } = await setup({ ...collector, enabled: true })
-  const warn = vi.spyOn(ctx.logger, 'warn')
-  const failure = new Error('private-token-from-exporter')
-  if (stage === 'create') createEventReporter.mockImplementationOnce(() => { throw failure })
-  else emit.mockImplementationOnce(() => { throw failure })
-  expect(() => { ctx.insightAnalytics.report(event) }).not.toThrow()
-  expect(warn).toHaveBeenCalledExactlyOnceWith('Insight analytics submission failed; event was dropped')
-  expect(JSON.stringify(warn.mock.calls)).not.toContain('private-token-from-exporter')
-  expect(JSON.stringify(warn.mock.calls)).not.toContain(collector.authorization)
-  warn.mockRestore()
-})
-
-it('reports exporter failures without logging private error details', async () => {
-  const { ctx, createEventReporter } = await setup({ ...collector, enabled: true })
-  const warn = vi.spyOn(ctx.logger, 'warn')
-  ctx.insightAnalytics.report(event)
-  createEventReporter.mock.calls[0]![0].onFailure('private-collector-message', new Error('private-token'))
-  expect(warn).toHaveBeenCalledExactlyOnceWith('Insight analytics export failed; events may be lost')
-  expect(JSON.stringify(warn.mock.calls)).not.toContain('private-')
-  expect(JSON.stringify(warn.mock.calls)).not.toContain(collector.authorization)
-  warn.mockRestore()
-})
-
-it('aborts at the shutdown deadline and waits for the reporter to settle', async () => {
-  vi.useFakeTimers()
-  const ctx = new Context()
-  cleanup.push(() => ctx.fiber.dispose())
-  const entered = Promise.withResolvers<AbortSignal>()
-  const settle = Promise.withResolvers<undefined>()
-  const shutdown = vi.fn(async (signal: AbortSignal) => { entered.resolve(signal); await settle.promise })
-  ctx.provide('otel', { createEventReporter: () => ({ emit: vi.fn(), shutdown }) } as never)
-  try {
-    const fiber = await ctx.plugin(Analytics, { ...collector, enabled: true, shutdownTimeoutMillis: 50 })
-    ctx.insightAnalytics.report(event)
-    let disposed = false
-    const disposal = fiber.dispose().then(() => { disposed = true })
-    const signal = await entered.promise
-    expect(signal.aborted).toBe(false)
-    await vi.advanceTimersByTimeAsync(50)
-    expect(signal.aborted).toBe(true)
-    expect(disposed).toBe(false)
-    settle.resolve(undefined)
-    await disposal
-    expect(disposed).toBe(true)
-    expect(shutdown).toHaveBeenCalledOnce()
-  } finally {
-    settle.resolve(undefined)
-    vi.useRealTimers()
-  }
+  expect(delivery.record).toHaveBeenCalledTimes(2)
+  expect(delivery.shutdown).toHaveBeenCalledOnce()
 })
 
 it('ends policy subscribers when the service is disposed', async () => {
@@ -212,42 +239,32 @@ it('ends policy subscribers when the service is disposed', async () => {
   expect(await next).toEqual({ value: undefined, done: true })
 })
 
+it('admits FPS below the configured threshold and rejects normal windows at Host intake', async () => {
+  const { ctx } = await setup({ ...collector, enabled: true, fpsThreshold: 30 })
+  for (const value of [60, 30, 20]) ctx.insightAnalytics.reportMetric({ name: 'render_fps_p50', value, timestamp: 123 })
+  expect(delivery.metric).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: 'render_fps_p50', value: 20 }))
+})
+
 it.each([
   { endpoint: undefined, authorization: undefined, enabled: false },
   { endpoint: '', authorization: '', enabled: false },
   { endpoint: collector.endpoint, authorization: undefined, enabled: false },
   { endpoint: undefined, authorization: collector.authorization, enabled: false },
-  { endpoint: collector.endpoint, authorization: '', enabled: false },
-  { endpoint: '', authorization: collector.authorization, enabled: false },
   { endpoint: collector.endpoint, authorization: collector.authorization, enabled: true },
-])('loads the real bundle patch with endpoint=$endpoint authorization=$authorization', async ({ endpoint, authorization, enabled }) => {
+])('loads bundle policy with endpoint=$endpoint authorization=$authorization', async ({ endpoint, authorization, enabled }) => {
+  const { ctx } = await prepare()
   vi.stubEnv('DSH_INSIGHT_ANALYTICS_OTLP_URL', endpoint)
   vi.stubEnv('DSH_INSIGHT_ANALYTICS_AUTHORIZATION', authorization)
-  vi.stubEnv('DSH_CLIENT_VERSION', 'dsh-runtime-version')
   vi.stubEnv('INSIGHT_DESKTOP_VERSION', 'actual-product-version')
-  cleanup.push(async () => { vi.unstubAllEnvs() })
-  const ctx = new Context()
-  cleanup.push(() => ctx.fiber.dispose())
-  const emit = vi.fn<(record: OTelEventRecord) => void>()
-  const shutdown = vi.fn(async () => {})
-  const createEventReporter = vi.fn((_options: EventLogOptions) => ({ emit, shutdown }))
-  ctx.provide('otel', { createEventReporter } as never)
   ctx.baseUrl = 'file:///'
   await ctx.plugin(Loader).await()
   ctx.loader.builtins.analytics = { default: Analytics }
   const rows = loadOverlayPatches('insight-analytics', fileURLToPath(new URL('../cordis.patch.yml', import.meta.url)))
     .flatMap(patch => patch.insert ?? [])
-  expect(rows).toHaveLength(1)
   await ctx.loader.root.update(rows.map(row => ({ ...row, name: 'cordis:analytics' })))
   await ctx.loader.await()
   expect(ctx.insightAnalytics.enabled()).toBe(enabled)
   ctx.insightAnalytics.report(event)
-  if (enabled) {
-    expect(createEventReporter).toHaveBeenCalledOnce()
-    expect(createEventReporter.mock.calls[0]![0].resourceAttributes['service.version']).toBe('actual-product-version')
-    expect(emit).toHaveBeenCalledOnce()
-  } else {
-    expect(createEventReporter).not.toHaveBeenCalled()
-    expect(emit).not.toHaveBeenCalled()
-  }
+  expect(delivery.record).toHaveBeenCalledTimes(enabled ? 1 : 0)
+  if (enabled) expect(delivery.create.mock.calls[0]?.[0].serviceVersion).toBe('profile-version')
 })

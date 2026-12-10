@@ -7,12 +7,11 @@
   },
   "include": [
     "src/client",
-    "src/types.ts"
+    "src/types.ts",
+    "src/telemetry-types.ts",
+    "src/query-types.ts"
   ],
   "references": [
-    {
-      "path": "../desktop-integration/tsconfig.client.json"
-    },
     {
       "path": "../../../vendor/cordis"
     },
@@ -30,6 +29,12 @@
     },
     {
       "path": "../../util/crypto"
+    },
+    {
+      "path": "../../api/session-controller/tsconfig.client.json"
+    },
+    {
+      "path": "../../client/ui-layout"
     }
   ]
 }

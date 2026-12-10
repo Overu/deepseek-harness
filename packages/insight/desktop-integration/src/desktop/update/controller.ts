@@ -3,6 +3,8 @@
 import type { InsightUpdateSnapshot } from '../../shared/update-api.ts'
 import semver from 'semver'
 import type { ResolvedInsightUpdate } from './source.ts'
+import { startDesktopTelemetry } from '../analytics.ts'
+import type { InsightTelemetryAccountContext } from '@insight-ai/product-analytics'
 
 /** State reported by the sole native Desktop update coordinator. */
 export interface InsightNativeUpdateState {
@@ -48,6 +50,11 @@ export interface InsightUpdateControllerOptions {
 
 /** Main-process product actions used by the isolated Insight update window. */
 export interface InsightUpdateController {
+  /**
+   * Bind the current authenticated account for Main telemetry observations.
+   * @param getAccount - owner-supplied view that returns undefined after authorization is revoked.
+   */
+  bindAnalyticsAccount(getAccount: () => InsightTelemetryAccountContext | undefined): void
   readonly snapshot: InsightUpdateSnapshot
   /** Reflect a state emitted by the native coordinator. */
   updateState(state: InsightNativeUpdateState): void
@@ -65,6 +72,8 @@ export interface InsightUpdateController {
   skip(version: string): Promise<void>
   /** Open the full installer selected from the verified manifest. */
   fullInstaller(): Promise<void>
+  /** Record the native confirmation immediately before installation preparation. */
+  recordInstallRestart(): void
   /** Stop later asynchronous work from publishing into a disposed window owner. */
   dispose(): void
 }
@@ -75,6 +84,7 @@ export interface InsightUpdateController {
  * @returns Product actions suitable for a dedicated update window.
  */
 export function createInsightUpdateController(options: InsightUpdateControllerOptions): InsightUpdateController {
+  const analytics = startDesktopTelemetry(options.currentVersion)
   let disposed = false
   const isDisposed = (): boolean => disposed
   let selectedTrack: 'stable' | 'candidate' = 'stable'
@@ -204,6 +214,7 @@ export function createInsightUpdateController(options: InsightUpdateControllerOp
   }
 
   return {
+    bindAnalyticsAccount(getAccount): void { analytics?.bindAccountContext(getAccount) },
     get snapshot() { return current },
     updateState(state): void {
       if (isDisposed()) return
@@ -232,6 +243,7 @@ export function createInsightUpdateController(options: InsightUpdateControllerOp
     },
     async download(): Promise<void> {
       assertLive()
+      analytics?.upgradeClick()
       if (checkOperation !== undefined) return
       await startAction(async () => {
         const version = current.version
@@ -291,7 +303,11 @@ export function createInsightUpdateController(options: InsightUpdateControllerOp
         try { await options.openFullInstaller(selected) } catch (error) { if (!disposed) fail(error) }
       })
     },
-    dispose(): void { disposed = true },
+    recordInstallRestart(): void { analytics?.installRestartClick() },
+    dispose(): void {
+      disposed = true
+      void analytics?.dispose().catch((_error: unknown) => { console.error('Insight desktop analytics could not shut down') })
+    },
   }
 }
 

@@ -1,4 +1,4 @@
-/** Private account-token IPC messages between the Insight Host and Desktop Main. */
+/** Private account IPC messages between the Insight Host and Desktop Main. */
 import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
 
 /** Maximum concurrent Host credential requests accepted by either IPC peer. */
@@ -11,11 +11,19 @@ export const INSIGHT_ACCOUNT_ACCESS_TOKEN_MAX_LENGTH = 16 * 1024
 /** Opaque identifier for one account-token request. */
 export type InsightAccountRequestId = Branded<'InsightAccountRequestId'>
 
-/** Host request for the account access token held by Desktop Main. */
+/** Account and product facts owned by Desktop Main. */
+export interface InsightAccountProfile {
+  readonly userId: string
+  readonly environment: 'test' | 'production'
+  readonly productVersion: string
+  readonly platform: string
+}
+
+/** Host request for account information held by Desktop Main. */
 export interface InsightAccountRequest {
   readonly kind: 'insight-account-request'
   readonly requestId: InsightAccountRequestId
-  readonly operation: 'access-token'
+  readonly operation: 'access-token' | 'profile'
 }
 
 /** Host withdrawal of a request which can no longer use a response. */
@@ -24,9 +32,10 @@ export interface InsightAccountCancel {
   readonly requestId: InsightAccountRequestId
 }
 
-/** One access-token request outcome supplied by Desktop Main. */
+/** One account request outcome supplied by Desktop Main. */
 export type InsightAccountResult =
   | { readonly ok: true; readonly accessToken: string }
+  | { readonly ok: true; readonly profile: InsightAccountProfile }
   | { readonly ok: false; readonly reason: 'unavailable' | 'expired' | 'cancelled' | 'failed' }
 
 /** Desktop Main response for one Host request. */
@@ -68,8 +77,8 @@ export function parseInsightAccountHostMessage(value: unknown): InsightAccountHo
   const requestId = typeof value.requestId === 'string' ? insightAccountRequestId(value.requestId) : undefined
   if (requestId === undefined) return undefined
   if (value.kind === 'insight-account-request') {
-    return hasOnlyKeys(value, ['kind', 'requestId', 'operation']) && value.operation === 'access-token'
-      ? { kind: 'insight-account-request', requestId, operation: 'access-token' }
+    return hasOnlyKeys(value, ['kind', 'requestId', 'operation']) && (value.operation === 'access-token' || value.operation === 'profile')
+      ? { kind: 'insight-account-request', requestId, operation: value.operation }
       : undefined
   }
   return value.kind === 'insight-account-cancel' && hasOnlyKeys(value, ['kind', 'requestId'])
@@ -93,6 +102,7 @@ export function parseInsightAccountMainMessage(value: unknown): InsightAccountRe
 function parseResult(value: unknown): InsightAccountResult | undefined {
   if (!isRecord(value) || typeof value.ok !== 'boolean') return undefined
   if (value.ok) {
+    if (hasOnlyKeys(value, ['ok', 'profile']) && isProfile(value.profile)) return { ok: true, profile: value.profile }
     return hasOnlyKeys(value, ['ok', 'accessToken'])
       && typeof value.accessToken === 'string'
       && value.accessToken.length > 0
@@ -104,6 +114,13 @@ function parseResult(value: unknown): InsightAccountResult | undefined {
     && (value.reason === 'unavailable' || value.reason === 'expired' || value.reason === 'cancelled' || value.reason === 'failed')
     ? { ok: false, reason: value.reason }
     : undefined
+}
+
+function isProfile(value: unknown): value is InsightAccountProfile {
+  if (!isRecord(value) || !hasOnlyKeys(value, ['userId', 'environment', 'productVersion', 'platform'])) return false
+  const validText = (item: unknown): boolean => typeof item === 'string' && item.trim().length > 0 && item.length <= 1024
+  return validText(value.userId) && (value.environment === 'test' || value.environment === 'production')
+    && validText(value.productVersion) && validText(value.platform)
 }
 
 /** Identify an object whose fields can be checked without inheriting IPC data. */

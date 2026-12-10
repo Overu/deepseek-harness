@@ -3,32 +3,32 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/insight/product-analytics/README.md
 /:
-  en: cfed337081df8e4b
-  zh: 7d133dae17fbbb39
+  en: 8876afd1c27103ee
+  zh: 19c2188d39e81b2a
 /insight-ai-product-analytics:
   en: 45bf082e3db2e6d2
   zh: c59b066446d72fe8
 /insight-ai-product-analytics/summary:
-  en: 1b0c4e84d148e524
-  zh: 9055c68817d11ddf
+  en: 77dd2c8f2facdc50
+  zh: f7556688fa9e237c
 /insight-ai-product-analytics/table-of-contents:
   en: 122f0d41696980b1
   zh: 1db43417f4c6de57
 /insight-ai-product-analytics/use-this-package:
-  en: 3b206b8c5c6ae098
-  zh: cb5ecb4e607d8698
+  en: 4433b56459dbfa66
+  zh: 9cadeb4292e3a2a3
 /insight-ai-product-analytics/understand-the-implementation:
-  en: 90b4b8d3ef44dc6c
-  zh: 684f205ce009dea9
+  en: edf3cf9bb662063b
+  zh: 2891ba63c365f874
 /insight-ai-product-analytics/model-experience:
-  en: ec5d4db171596563
-  zh: 87d4950a659a6792
+  en: 1f0b572309e51bf5
+  zh: e771a5d2b1d2044b
 /insight-ai-product-analytics/model-experience/kv-cache-effect:
-  en: aa41c5b59c9a8588
-  zh: 4ab9f59135c71daa
+  en: 8ede63564a131111
+  zh: 6194a3265994a232
 /insight-ai-product-analytics/known-limitations-and-deferred-work:
-  en: 64ca1b6157531fbd
-  zh: d63f0c8955f450b2
+  en: f60f05a654ea327b
+  zh: ce108e04943dcddc
 /insight-ai-product-analytics/known-limitations-and-deferred-work/dev-note:
   en: 0a1253c6f7b5e8b9
   zh: 9f56528562c7c914

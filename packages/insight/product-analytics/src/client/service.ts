@@ -6,7 +6,8 @@ import type { ProductEvent, ProductEventMap } from '@deepseek-ai/dsh-client-prod
 import type {} from '@deepseek-ai/dsh-api-gateway/client'
 import type {} from '@insight-ai/product-analytics/remote'
 import type { InsightAnalyticsEvent, InsightAnalyticsEventId, InsightEventMap } from '../types.ts'
-import type { InsightAccountApi } from '@insight-ai/desktop-integration/client'
+import type { InsightMetricInput } from '../telemetry-types.ts'
+import { observeRendererPerformance, observeSessionLoads } from './metrics.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context { insightAnalytics: InsightAnalytics }
@@ -16,21 +17,17 @@ declare module '@deepseek-ai/cordis' {
 export class InsightAnalytics extends Service {
   static inject = ['remote', 'remote.insightAnalytics']
   private collecting = false
+  private policyVersion = 0
+  private readonly policyListeners = new Set<(enabled: boolean) => void>()
   private readonly submit: (event: InsightAnalyticsEvent) => Promise<void>
 
   /** @param ctx - authenticated browser context that owns this sender. */
   constructor(ctx: Context) {
     super(ctx, 'insightAnalytics')
-    const bridge = (globalThis as typeof globalThis & { insightAccount?: InsightAccountApi }).insightAccount
-    const account = bridge === undefined ? undefined : Promise.resolve().then(() => bridge.current()).catch((_error: unknown) => {
-      ctx.logger.warn('Insight analytics could not read account information; user_id is unavailable')
-      return null
-    })
     this.submit = async (event) => {
-      const userId = account === undefined ? undefined : (await account)?.userId
-      if (ctx.fiber.uid === null) return
-      const enriched = userId === undefined ? event : { ...event, attributes: { ...event.attributes, user_id: userId } }
-      try { await ctx.remote.insightAnalytics.report(enriched) } catch (_error) {
+      const policyVersion = this.policyVersion
+      if (!this.enabled || this.policyVersion !== policyVersion || ctx.fiber.uid === null) return
+      try { await ctx.remote.insightAnalytics.report(event) } catch (_error) {
         // Telemetry loss must not interrupt the interaction or retain data for reconnect.
       }
     }
@@ -38,16 +35,55 @@ export class InsightAnalytics extends Service {
     const stream = ctx.remote.$stream<boolean>({
       name: 'Insight analytics policy', open: signal => ctx.remote.insightAnalytics.watchPolicy(signal),
       ended: () => new Error('Insight analytics policy stream ended'),
-      carrierFailed: () => { this.collecting = false },
+      carrierFailed: () => { this.setCollecting(false) },
     })
     const consume = (async () => {
-      for await (const frame of stream) { this.collecting = frame.value; frame.accept() }
-    })().catch(() => { this.collecting = false })
+      for await (const frame of stream) { this.setCollecting(frame.value); frame.accept() }
+    })().catch(() => { this.setCollecting(false) })
     ctx.effect(() => async () => {
-      this.collecting = false
+      this.setCollecting(false)
       await stream.dispose()
       await consume
     })
+    let stopPerformance: (() => void) | undefined
+    const collect = (enabled: boolean): void => {
+      const version = this.policyVersion
+      stopPerformance?.()
+      stopPerformance = undefined
+      if (!enabled) return
+      void ctx.remote.insightAnalytics.clientOptions().then((result) => {
+        if (version !== this.policyVersion || !this.collecting || ctx.fiber.uid === null) return
+        if (!result.ok) {
+          ctx.logger.warn('Insight renderer metrics configuration is unavailable; sampling is disabled')
+          return
+        }
+        const { sampleIntervalMillis, fpsThreshold } = result.value
+        if (!Number.isSafeInteger(sampleIntervalMillis) || sampleIntervalMillis < 1
+          || !Number.isFinite(fpsThreshold) || fpsThreshold <= 0) {
+          ctx.logger.warn('Insight renderer metrics configuration is invalid; sampling is disabled')
+          return
+        }
+        stopPerformance?.()
+        stopPerformance = observeRendererPerformance(sampleIntervalMillis, (sample) => { this.metric(sample) }, () => {
+          const panel = ctx.get('layout')?.panelInfo.getSnapshot().activePanelId
+          return panel === null || panel === undefined ? 'conversation' : 'other'
+        }, fpsThreshold)
+      }).catch((_error: unknown) => {
+        if (version !== this.policyVersion || !this.collecting || ctx.fiber.uid === null) return
+        ctx.logger.warn('Insight renderer metrics configuration is unavailable; sampling is disabled')
+      })
+    }
+    this.policyListeners.add(collect)
+    if (this.collecting) collect(true)
+    ctx.effect(() => () => { this.policyVersion++; this.policyListeners.delete(collect); stopPerformance?.() }, 'Insight renderer metrics')
+    observeSessionLoads(ctx, (sample) => { this.metric(sample) }, () => this.enabled, () => this.policyVersion)
+  }
+
+  private setCollecting(enabled: boolean): void {
+    if (this.collecting === enabled) return
+    this.collecting = enabled
+    this.policyVersion++
+    for (const listener of this.policyListeners) listener(enabled)
   }
 
   /** Whether the Host policy currently permits new events. */
@@ -66,6 +102,20 @@ export class InsightAnalytics extends Service {
     const event = { eventName, attributes, timestamp,
       id: brandString<InsightAnalyticsEventId>(randomUUID()) } as InsightAnalyticsEvent
     void this.submit(event)
+  }
+
+  /** Submit an observed metric without blocking the measured interaction.
+   * @param sample - numeric sample with the occurrence timestamp.
+   */
+  metric(sample: InsightMetricInput): void {
+    if (!this.enabled) return
+    const policyVersion = this.policyVersion
+    void Promise.resolve().then(async () => {
+      if (!this.enabled || this.policyVersion !== policyVersion || this.ctx.fiber.uid === null) return
+      await this.ctx.remote.insightAnalytics.reportMetric(sample)
+    }).catch((_error: unknown) => {
+      // An unavailable metrics endpoint must not interrupt the UI.
+    })
   }
 }
 
@@ -87,6 +137,31 @@ export class ProductAnalyticsCompatibility extends Service implements Pick<Conte
    */
   track<K extends keyof ProductEventMap>(eventName: K, attributes: ProductEventMap[K], timestamp: number = Date.now()): void {
     const event = { eventName, attributes, timestamp } as ProductEvent
-    if (event.eventName === 'model_switch') this.ctx.insightAnalytics.track(event.eventName, event.attributes, timestamp)
+    const clean = <T extends Record<string, unknown>>(value: T): T =>
+      Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined)) as T
+    switch (event.eventName) {
+      case 'sidebar_menu_click':
+        this.ctx.insightAnalytics.track(event.eventName, { menu_name: event.attributes.menu_name }, timestamp)
+        return
+      case 'desktop_upgrade_click':
+      case 'desktop_upgrade_install_restart_click':
+      case 'plugin_add_button_click':
+        this.ctx.insightAnalytics.track(event.eventName, {}, timestamp)
+        return
+      case 'branch_session_click':
+      case 'more_menu_item_click':
+      case 'send_button_click':
+      case 'model_switch':
+      case 'thinking_level_switch':
+      case 'agent_preset_switch':
+      case 'plugin_install_click':
+      case 'install_plugin_result':
+      case 'plugin_toggle':
+      case 'confirm_uninstall_plugin':
+        this.ctx.insightAnalytics.track(event.eventName, clean(event.attributes), timestamp)
+        return
+      default:
+        return
+    }
   }
 }

@@ -43,6 +43,9 @@
 - id: desktop-product-telemetry
   disabled: true
 
+- id: session-telemetry-otel
+  disabled: true
+
 # These two rows form the upstream account-provider path. No remaining enabled
 # composition row injects either service after the UI/controller pair above is
 # disabled, so both can be removed without leaving Loader dependencies unmet.

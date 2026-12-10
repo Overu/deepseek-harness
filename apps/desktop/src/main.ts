@@ -30,7 +30,8 @@ import { prepareInsightDesktop, InsightLoginClosedError, type InsightDesktopCont
 import { closeInsightAccount } from './insight-account-exit.ts'
 import { insightDeveloper, insightDeveloperEnabled } from './insight-developer.ts'
 import { insightNativeLocale, insightWindowTitle } from './insight-native-brand.ts'
-import { INSIGHT_DESKTOP_IPC } from '@insight-ai/desktop-integration/protocol'
+import { INSIGHT_DESKTOP_IPC, type InsightAccountProfile } from '@insight-ai/desktop-integration/protocol'
+import { resolveAuthEnvironment } from '@insight-ai/desktop-integration/desktop'
 import { resolveDesktopPaths } from './paths.ts'
 import { DesktopProjectManager } from './project-manager.ts'
 import { DesktopHostFatalError, DesktopHostProcess, DesktopHostUncleanExitError } from './host-process.ts'
@@ -430,6 +431,11 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
     return result.environment
   })
   let hostEnvironment: NodeJS.ProcessEnv = process.env
+  const readInsightProfile = (): InsightAccountProfile | undefined => {
+    if (insight === undefined || !insight.active || insight.summary.userId === undefined) return undefined
+    return { userId: insight.summary.userId, environment: insight.info.environment,
+      productVersion: insight.info.productVersion, platform: insight.info.platform }
+  }
   const prepareHostEnvironment = async (): Promise<void> => {
     const inherited = await loginShell
     if (insight !== undefined && !insight.active) throw new InsightLoginClosedError('Insight account no longer active')
@@ -585,7 +591,7 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
           segmentBytes: 256 * 1024, recordBytes: 4096, queuedBytes: 64 * 1024,
         })
         operationJournal.enqueue(JSON.stringify(record))
-      }, insight === undefined ? undefined : signal => insight.requestCredential(signal))
+      }, insight === undefined ? undefined : signal => insight.requestCredential(signal), readInsightProfile)
     return {
       start: async () => {
         const ready = await host.start()
@@ -765,6 +771,7 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
       if (result.response !== 0 || isMandatory()) return false
     }
     // The update lock rejects new HTTP requests, including analytics intake.
+    insightUpdates?.recordInstallRestart()
     await track('desktop_upgrade_install_restart_click', {})
     if (backend.host !== host) throw new DesktopUpdatePreparationError('tasks-unavailable', locale.messages.updateTasksUnavailable)
     try {
@@ -801,7 +808,7 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
     (success, reason) => { void track('desktop_upgrade_download_result', { is_success: success, ...reason === undefined ? {} : { error_reason: reason } }) },
     updateChannel,
   )
-  insightUpdates?.bindWorkspace(publishUpdate, beforeRestart)
+  insightUpdates?.bindWorkspace(publishUpdate, beforeRestart, readInsightProfile)
 
   const updateSchedule = new DesktopUpdateSchedule(updates, resolveDesktopUpdateScheduleConfig(process.env))
 
@@ -1594,9 +1601,12 @@ const ownsDesktopInstance = claimDesktopSingleInstance(app, () => { focusPrimary
 if (ownsDesktopInstance) void app.whenReady().then(async () => {
   if (desktopProduct.kind === 'official') { await main(); return }
   if (process.platform === 'darwin' && insightIconPath !== undefined) app.dock?.setIcon(insightIconPath)
+  const environmentOverride = insightDeveloperEnabled ? insightDeveloper.launchEnvironment() : undefined
+  const environment = environmentOverride ?? resolveAuthEnvironment({ packaged: app.isPackaged })
+  process.env.DSH_INSIGHT_SERVICE_ENVIRONMENT = environment.name
   const insightUpdates = await createInsightDesktopUpdates()
   const context = await prepareInsightDesktop(desktopProduct, desktopClientVersion(), (callback) => { focusPrimaryWindow = callback },
-    insightDeveloperEnabled ? insightDeveloper.launchEnvironment() : undefined,
+    environmentOverride,
     insightDeveloperEnabled ? (options) => { app.relaunch(options) } : undefined)
   insightUpdates.beginWorkspace()
   await main(context, insightUpdates)

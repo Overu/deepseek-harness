@@ -6,8 +6,8 @@ import { ModelCatalogDirectory } from '@deepseek-ai/dsh-client-ui-model-selectio
 import type { ModelSelectionProjection } from '@deepseek-ai/dsh-agent/types'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { RemoteStreamOptions } from '@deepseek-ai/dsh-api-gateway/client'
-import type { AccountSummary } from '@insight-ai/desktop-integration/client'
 import type { InsightAnalyticsEvent } from '../src/types.ts'
+import type { ProductEvent } from '@deepseek-ai/dsh-client-product-analytics/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import * as Analytics from '../src/client/index.ts'
 
@@ -47,7 +47,9 @@ async function fixture(initial = true, unmount = vi.fn<() => Promise<void>>().mo
   }
   await ctx.plugin(FakeRemote)
   const watchPolicy = vi.fn()
-  ctx.provide('remote.insightAnalytics', { report, watchPolicy } as never)
+  const clientOptions = vi.fn().mockResolvedValue({ ok: true, value: { sampleIntervalMillis: 60_000, fpsThreshold: 30 } })
+  const reportMetric = vi.fn().mockResolvedValue({ ok: true, value: undefined })
+  ctx.provide('remote.insightAnalytics', { report, watchPolicy, clientOptions, reportMetric } as never)
   await ctx.plugin(Analytics)
   if ('dshDesktop' in globalThis) await vi.waitFor(() => { expect(ctx.insightAnalytics.enabled).toBe(initial) })
   return { ctx, report, watchPolicy, unmount, options: () => options,
@@ -58,55 +60,30 @@ async function fixture(initial = true, unmount = vi.fn<() => Promise<void>>().mo
     } }
 }
 
-it('uses the existing account summary to add user_id to every Client event', async () => {
+it('starts renderer sampling from the successful Remote result and stops when policy closes', async () => {
   vi.stubGlobal('dshDesktop', {})
-  const current = vi.fn(async () => ({ userId: 'account-1', displayName: 'Fixture', maskedPhone: '***' }))
-  vi.stubGlobal('insightAccount', { current })
-  const { ctx, report } = await fixture()
-  ctx.insightAnalytics.track('model_switch', { switch_from: 'a', switch_to: 'b' }, 123)
-  ctx.productAnalytics.track('model_switch', { switch_from: 'b', switch_to: 'c' }, 456)
-  await vi.waitFor(() => { expect(report).toHaveBeenCalledTimes(2) })
-  expect(current).toHaveBeenCalledOnce()
-  expect(report.mock.calls.map(([event]) => event)).toMatchObject([
-    { timestamp: 123, attributes: { user_id: 'account-1' } },
-    { timestamp: 456, attributes: { user_id: 'account-1' } },
-  ])
+  vi.stubGlobal('document', { hidden: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })
+  const requestFrame = vi.fn(() => 7)
+  const cancelFrame = vi.fn()
+  vi.stubGlobal('requestAnimationFrame', requestFrame)
+  vi.stubGlobal('cancelAnimationFrame', cancelFrame)
+  vi.stubGlobal('PerformanceObserver', undefined)
+  const client = await fixture()
+  await vi.waitFor(() => { expect(requestFrame).toHaveBeenCalledOnce() })
+  await client.policy(false)
+  expect(cancelFrame).toHaveBeenCalledExactlyOnceWith(7)
 })
 
-it.each([null, { displayName: 'Fixture', maskedPhone: '***' }])('omits user_id when the account summary has none: %j', async (summary) => {
+it('does not attach client-side user_id or submit events after the Client plugin unloads', async () => {
   vi.stubGlobal('dshDesktop', {})
-  vi.stubGlobal('insightAccount', { current: async () => summary })
   const { ctx, report } = await fixture()
-  ctx.insightAnalytics.track('model_switch', { switch_from: 'a', switch_to: 'b' })
+  const analytics = ctx.insightAnalytics
+  analytics.track('model_switch', { switch_from: 'a', switch_to: 'b' }, 123)
   await vi.waitFor(() => { expect(report).toHaveBeenCalledOnce() })
   expect(report.mock.calls[0]![0].attributes).not.toHaveProperty('user_id')
-})
-
-it('still submits an event if reading account information fails', async () => {
-  vi.stubGlobal('dshDesktop', {})
-  const pending = Promise.withResolvers<AccountSummary | null>()
-  vi.stubGlobal('insightAccount', { current: () => pending.promise })
-  const { ctx, report } = await fixture()
-  const warn = vi.spyOn(ctx.logger, 'warn')
-  cleanups.push(async () => { warn.mockRestore() })
-  ctx.insightAnalytics.track('model_switch', { switch_from: 'a', switch_to: 'b' })
-  pending.reject(new Error('private-account-diagnostic'))
-  await vi.waitFor(() => { expect(report).toHaveBeenCalledOnce() })
-  expect(report.mock.calls[0]![0].attributes).not.toHaveProperty('user_id')
-  expect(warn).toHaveBeenCalledExactlyOnceWith('Insight analytics could not read account information; user_id is unavailable')
-})
-
-it('does not submit a pending event after the Client plugin unloads', async () => {
-  vi.stubGlobal('dshDesktop', {})
-  const pending = Promise.withResolvers<AccountSummary | null>()
-  vi.stubGlobal('insightAccount', { current: () => pending.promise })
-  const { ctx, report } = await fixture()
-  ctx.insightAnalytics.track('model_switch', { switch_from: 'a', switch_to: 'b' })
   await ctx.fiber.dispose()
-  const consumed = Promise.withResolvers<undefined>()
-  pending.resolve({ get userId() { consumed.resolve(undefined); return 'account-1' }, displayName: 'Fixture', maskedPhone: '***' })
-  await consumed.promise
-  expect(report).not.toHaveBeenCalled()
+  analytics.track('model_switch', { switch_from: 'b', switch_to: 'c' }, 456)
+  expect(report).toHaveBeenCalledOnce()
 })
 
 it('forwards one successful model switch from the existing model directory', async () => {
@@ -132,6 +109,37 @@ it('forwards one successful model switch from the existing model directory', asy
   expect(report).toHaveBeenCalledTimes(1)
 })
 
+it('forwards the approved existing interactions and strips sidebar position', async () => {
+  vi.stubGlobal('dshDesktop', {})
+  const { ctx, report } = await fixture()
+  const sessionId = 'session-1' as SessionId
+  const approved: ProductEvent[] = [
+    { eventName: 'desktop_upgrade_click', attributes: {}, timestamp: 1 },
+    { eventName: 'desktop_upgrade_install_restart_click', attributes: {}, timestamp: 2 },
+    { eventName: 'branch_session_click', attributes: { session_id: sessionId, parent_session_id: sessionId, click_position: 'sidebar' }, timestamp: 3 },
+    { eventName: 'sidebar_menu_click', attributes: { menu_name: 'plugin', position: 'sidebar_more' }, timestamp: 4 },
+    { eventName: 'more_menu_item_click', attributes: { region: 'sidebar', action: 'create_plugin' }, timestamp: 5 },
+    { eventName: 'send_button_click', attributes: { is_new_session: true, run_mode: 'default', msg_type: 'default' }, timestamp: 6 },
+    { eventName: 'model_switch', attributes: { switch_from: 'a', switch_to: 'b' }, timestamp: 7 },
+    { eventName: 'thinking_level_switch', attributes: { switch_from: 'low', switch_to: 'high', model_name: 'model' }, timestamp: 8 },
+    { eventName: 'agent_preset_switch', attributes: { switch_from: 'standard', switch_to: 'ptc', code_work_view_enabled: false }, timestamp: 9 },
+    { eventName: 'plugin_add_button_click', attributes: {}, timestamp: 10 },
+    { eventName: 'plugin_install_click', attributes: { input_value: 'safe' }, timestamp: 11 },
+    { eventName: 'install_plugin_result', attributes: { input_value: 'safe', is_success: true, duration: 5 }, timestamp: 12 },
+    { eventName: 'plugin_toggle', attributes: { plugin_name: 'plugin', plugin_type: 'plugin', is_enabled: true, is_builtin: false }, timestamp: 13 },
+    { eventName: 'confirm_uninstall_plugin', attributes: { plugin_name: 'plugin' }, timestamp: 14 },
+  ]
+  for (const event of approved) ctx.productAnalytics.track(event.eventName, event.attributes, event.timestamp)
+  await vi.waitFor(() => { expect(report).toHaveBeenCalledTimes(approved.length) })
+  expect(report.mock.calls.map(([event]) => event.eventName)).toEqual(approved.map(event => event.eventName))
+  expect(report.mock.calls[3]![0]).toMatchObject({ timestamp: 4, attributes: { menu_name: 'plugin' } })
+  expect(report.mock.calls[3]![0].attributes).not.toHaveProperty('position')
+  ctx.productAnalytics.track('desktop_upgrade_download_result', { is_success: false })
+  ctx.productAnalytics.track('auth_page_view', {})
+  ctx.productAnalytics.track('code_work_view_toggle', { is_enabled: true })
+  expect(report).toHaveBeenCalledTimes(approved.length)
+})
+
 it('shares the policy across public and compatibility services and retains occurrence time', async () => {
   vi.stubGlobal('dshDesktop', {})
   const b = await fixture(false)
@@ -141,11 +149,11 @@ it('shares the policy across public and compatibility services and retains occur
   b.ctx.insightAnalytics.track('model_switch', { switch_from: 'a', switch_to: 'b' }, 123)
   expect(b.report).toHaveBeenCalledWith(expect.objectContaining({ timestamp: 123 }))
   b.ctx.productAnalytics.track('send_button_click', { is_new_session: true, run_mode: 'default', msg_type: 'default' })
-  expect(b.report).toHaveBeenCalledOnce()
+  expect(b.report).toHaveBeenCalledTimes(2)
   b.options().carrierFailed?.(new Error('offline'))
   expect(b.ctx.productAnalytics.enabled).toBe(false)
   b.ctx.insightAnalytics.track('model_switch', { switch_from: 'b', switch_to: 'c' })
-  expect(b.report).toHaveBeenCalledOnce()
+  expect(b.report).toHaveBeenCalledTimes(2)
   await b.policy(true)
   await b.ctx.fiber.dispose()
   expect(b.ctx.get('productAnalytics')).toBeUndefined()
