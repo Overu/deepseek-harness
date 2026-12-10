@@ -104,7 +104,7 @@ function installUnavailableProcessTransport(): () => void {
   }
 }
 
-async function fixture(agentLoop = false, preload = true) {
+async function fixture(agentLoop = false, preload = true, models: readonly CatalogFixtureModel[] = catalog.data) {
   const context = new Context()
   contexts.push(context)
   if (agentLoop) await mountAgentLoopTestDependencies(context)
@@ -133,7 +133,7 @@ async function fixture(agentLoop = false, preload = true) {
     const token = vi.spyOn(context.insightAccount, 'getAccessToken').mockResolvedValue('catalog-fixture-token')
     globalThis.fetch = async (input, init) => {
       const url = input instanceof Request ? input.url : String(input)
-      if (url === catalogUrl) return Response.json(catalog)
+      if (url === catalogUrl) return Response.json({ ...catalog, data: models })
       return fetch(input, init)
     }
     try {
@@ -632,14 +632,15 @@ describe('Insight Gateway model adapter', () => {
   })
 
   it.each([
-    { model: QWEN_MODEL_ID, count: 1, offloaded: 0, allowed: true },
-    { model: QWEN_MODEL_ID, count: 20, offloaded: 0, allowed: true },
-    { model: QWEN_MODEL_ID, count: 21, offloaded: 0, allowed: false },
-    { model: QWEN_MODEL_ID, count: 21, offloaded: 1, allowed: true },
-    { model: INSIGHT_MODEL_ID, count: 21, offloaded: 0, allowed: true },
-  ])('checks $model user and tool images ($count occurrences, $offloaded offloaded)', async ({ model, count, offloaded, allowed }) => {
+    { model: QWEN_MODEL_ID, count: 1, offloaded: 0 },
+    { model: QWEN_MODEL_ID, count: 20, offloaded: 0 },
+    { model: QWEN_MODEL_ID, count: 21, offloaded: 0 },
+    { model: QWEN_MODEL_ID, count: 21, offloaded: 1 },
+    { model: INSIGHT_MODEL_ID, count: 21, offloaded: 0 },
+    { model: 'other-limited-model', count: 21, offloaded: 0 },
+  ])('forwards $model user and tool images ($count occurrences, $offloaded offloaded)', async ({ model, count, offloaded }) => {
     const requests = captureChatRequests()
-    const { context } = await fixture()
+    const { context } = await fixture(false, true, [...catalog.data, { ...catalog.data[1], id: 'other-limited-model', max_images: 20 }])
     vi.spyOn(context.insightAccount, 'getAccessToken').mockResolvedValue('fixture-token')
     const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAX+XDSwAAAABJRU5ErkJggg==', 'base64')
     const attachment: ImageAttachmentRef = {
@@ -670,12 +671,6 @@ describe('Insight Gateway model adapter', () => {
       current,
     ]
     const finish = await finishOf(context.llm.stream({ provider: INSIGHT_MODEL_PROVIDER, model, messages }))
-    if (!allowed) {
-      expect(finish.kind).toBe('error')
-      expect(finish).toHaveProperty('failure.message', expect.stringContaining('最多 20 张图片'))
-      expect(requests).toHaveLength(0)
-      return
-    }
     expect(finish).toEqual({ kind: 'stop' })
     expect(requests).toHaveLength(1)
     const parts = requests[0]!.body.messages.flatMap(message => Array.isArray(message.content) ? message.content : [])
