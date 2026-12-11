@@ -43,7 +43,7 @@ The sidebar, conversation hero, login, and update windows share `src/client/asse
 
 The sidebar More menu offers plugin creation; the Plugins entry opens plugin management. The conversation View menu retains folded Views and plugin actions. The right-sidebar Start page has no plugin-management menu.
 
-Settings opens only from the account menu. The `settings.launcher` occupant forwards requests to the existing settings shell without rendering a separate sidebar button.
+Settings opens only from the account menu. The `settings.launcher` occupant forwards requests to the existing settings shell without rendering a separate sidebar button. Insight hides the official model API Session-log upload control from General settings and defaults `session-log-deepseek.enabled` to `false`.
 
 The native update window uses the same regular checks as the background schedule: stable applications check signed stable releases; prerelease applications also check candidates when no stable update is available. Clicking its Insight mark five times within three seconds opens a native risk confirmation and, after approval, performs one explicit candidate check. Discovery does not download, and download does not authorize installation.
 
@@ -92,7 +92,7 @@ The Host account service exposes a noncredential hash of the Main-selected accou
 
 Use the model picker in the composer or the `/model` command to choose a Session model. At workspace startup, the Host fetches `/v1/models` with the signed-in account and keeps a saved preference that supports tools and streaming, or selects the first model with both capabilities. A failed directory request or a directory without such a model prevents the workspace from starting; check the account and network, then retry. [Model picker](../../client/ui-model-selection/README.md)
 
-The Gateway supplies each model's ID, name, aliases, context window, output-token limit, input and output modalities, reasoning efforts, API, compatibility settings, tool and streaming support, image limit, and mock status. The picker hides aliases and marks mock models with `[Mock]`; requests using an alias send its current model ID. The Host caps output tokens and counts images across the full request, including history and tool results. It rejects requests requiring unsupported streaming or tools.
+The Gateway supplies each model's ID, name, aliases, context window, output-token limit, input and output modalities, reasoning efforts, API, compatibility settings, tool and streaming support, and mock status. The picker hides aliases and marks mock models with `[Mock]`. Requests using an alias send its current model ID. The Host caps output tokens and rejects requests requiring unsupported streaming or tools. All models share the desktop request image budget. The Gateway applies any model-specific image count limit after it receives the request.
 
 Each model may declare `default_reasoning_effort`, which must belong to its `reasoning_efforts`. The picker displays that level instead of `Default`, and requests without an explicit effort use it. Omission preserves provider-default behavior and the `Default` choice for models with reasoning levels. An invalid default rejects the directory without replacing the last successful directory.
 

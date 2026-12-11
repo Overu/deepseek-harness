@@ -18,6 +18,7 @@ const suppressed = [
   'llm-deepseek',
   'llm-pi-ai',
   'ui-settings-models',
+  'ui-settings-session-log',
 ] as const
 
 const basePatch = fileURLToPath(new URL('../../../bundle/base/cordis.patch.yml', import.meta.url))
@@ -112,6 +113,7 @@ describe('Insight Desktop profile composition', () => {
     })
     expect(integration?.disabled).not.toBe(true)
     expect(entries.find(entry => entry.id === 'agent-default-model')).toMatchObject({ disabled: true })
+    expect(entries.find(entry => entry.id === 'session-log-deepseek')?.config).toEqual({ enabled: false })
     expect(entries.find(entry => entry.id === 'web')?.config).toMatchObject({
       searchProvider: 'insight-enterprise-search', fetchProvider: 'http',
     })
