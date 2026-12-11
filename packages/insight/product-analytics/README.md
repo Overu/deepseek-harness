@@ -44,6 +44,8 @@ The compatibility service forwards only the approved existing product events. `s
 
 Authenticated Host owners can use `recentSessions` for recent activity and genuine user-question turns, `sessionPage` for raw events or the current canonical surface, and `sessionErrors` for intermediate failures. These queries read existing account Session storage without exporting that history. Event payloads are redacted JSON strings; callers parse them as JSON. Pages report incomplete observations. Session continuation checks `capturedThroughSeq`; restart pagination if it changes. Runtime error history is limited to the current process and configured memory/time budgets, with `runtime-history-memory-only` reported. These are local account queries; deploying an OTLP collector alone does not create a remote warehouse or query service.
 
+Approved surface displays use one `page_view` Logs event with `page_name`, `surface` and optional `entry`, `target_id`, `source` and `option_count`. The skill picker, skill center, skill detail and Canvas tab use the shared `usePageView` hook exported by Desktop Integration. It records once per displayed surface/object, ignores attribute refreshes, and records again after closing or changing the object. Hidden-document displays wait until foreground; returning to foreground does not repeat an existing display. Collection disabled or unavailable at the display time is not replayed. Displays do not imply successful content loading or an unobscured OS window. Unknown entry sources remain `unknown`, unloaded picker counts are omitted, and custom skill names and paths are not exported. Plugin-market and market-detail displays are not collected.
+
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 

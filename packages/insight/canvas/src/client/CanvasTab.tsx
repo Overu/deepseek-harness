@@ -1,6 +1,7 @@
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import { useEffect, useRef, useMemo, useCallback, useState } from 'react'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import { usePageView, type InsightPageView } from '@insight-ai/desktop-integration/client'
 import { canvasIdFromAddress } from '../shared/protocol.ts'
 import { attachCanvasReferenceReceiver, type CanvasNodeReferences } from './canvas-node-references.ts'
 import type { CanvasOpenReceipt } from '../shared/canvas-process-protocol.ts'
@@ -14,13 +15,17 @@ declare module '@deepseek-ai/dsh-client-ui-sidebar-right/client' {
 }
 
 /** The view owns its reference subscription; the native composer retains ownership of its draft. */
-export function CanvasTab({ useTabInfo, references, referenceSessionId, onCanvasNavigation }: PropsRuntime<'sidebar.right.pane.tab'> & {
+export function CanvasTab({ useTabInfo, references, referenceSessionId, onCanvasNavigation, reportPageView }: PropsRuntime<'sidebar.right.pane.tab'> & {
   references: CanvasNodeReferences
   referenceSessionId: string
   onCanvasNavigation?: (id: string, status: CanvasOpenReceipt['focus']) => void
+  reportPageView?: (view: InsightPageView) => void
 }) {
   const { tab } = useTabInfo()
   const id = canvasIdFromAddress(tab.contentId)
+  usePageView(reportPageView, tab.visible && id ? {
+    page_name: 'canvas', surface: 'right_tab', entry: 'unknown', target_id: id,
+  } : undefined, id)
   const frame = useRef<HTMLIFrameElement | null>(null)
   const viewId = useMemo(() => randomUUID(), [id])
   const navigation = useRef<ReturnType<typeof createCanvasViewNavigation>>()

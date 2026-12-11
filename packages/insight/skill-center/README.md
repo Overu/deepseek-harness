@@ -48,6 +48,8 @@ Installation, update, removal, and preset matching use the technical name from t
 
 Installed records at `$DSH_HOME/platform-skills/installed/<technical-name>.json` contain `id` (the technical name), `version`, and a relative `payload` path. Removal history at `auto-install-history/<technical-name>.json` contains only `id`. Payloads remain isolated by version UUID under `payloads/<technical-name>/`. UUID-keyed development records are not migrated; back up and remove the old platform-skill directory before reinstalling.
 
+When [product analytics](../product-analytics/README.md#use-this-package) permits collection, the skill center, detail dialog and Expert skills picker report their displays through the shared `page_view` event.
+
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 

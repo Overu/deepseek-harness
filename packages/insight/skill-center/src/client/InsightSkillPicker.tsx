@@ -3,6 +3,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Button, IconCheckOutlineRegular, IconChevronDownOutlineRegular, Menu } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import { usePageView, type InsightPageView } from '@insight-ai/desktop-integration/client'
 import type { InsightSkillInventorySnapshot } from '../shared/skill-inventory.ts'
 import { isCustomSkillOrigin } from '../shared/skill-inventory.ts'
 import css from './InsightSkillPicker.module.css'
@@ -15,6 +16,8 @@ export interface InsightSkillPickerInjected {
   readonly loadInventory: InsightSkillInventoryLoader
   /** Open the skill center in the main content panel. */
   readonly openSkillCenter: () => void
+  /** Record a displayed skill surface when analytics is available. */
+  readonly reportPageView?: (view: InsightPageView) => void
 }
 
 type Props = Pick<PropsRuntime<'conversation.input.left'>, 'sessionId' | 'useInput' | 'inputActions'>
@@ -65,7 +68,7 @@ function nextSelectable(
  * composer transaction consequently preserves a draft after failure
  * and clears it only after successful submission.
  */
-export function InsightSkillPicker({ sessionId, useInput, inputActions, loadInventory, openSkillCenter, t }: Props) {
+export function InsightSkillPicker({ sessionId, useInput, inputActions, loadInventory, openSkillCenter, reportPageView, t }: Props) {
   const [open, setOpen] = useState(false)
   const [openSession, setOpenSession] = useState<SessionId | undefined>()
   const [snapshots, setSnapshots] = useState<ReadonlyMap<SessionId, InsightSkillInventorySnapshot>>(() => new Map())
@@ -81,6 +84,11 @@ export function InsightSkillPicker({ sessionId, useInput, inputActions, loadInve
   const selectedSkills = useInput(input => input.selectedSkills)
   const disabled = useInput(input => input.phase !== 'plain')
   const menuOpen = open && openSession === sessionId
+  const inventory = snapshots.get(sessionId)
+  usePageView(reportPageView, menuOpen ? {
+    page_name: 'skill_picker', surface: 'menu', entry: 'composer',
+    ...(inventory?.complete ? { option_count: inventory.entries.filter(entry => !isCustomSkillOrigin(entry.origin)).length } : {}),
+  } : undefined)
 
   useEffect(() => {
     if (lastSession.current === sessionId) return

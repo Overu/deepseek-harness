@@ -11,8 +11,19 @@ export type { InsightQueryPage, InsightSessionSummary, InsightSessionPage, Insig
 /** Unique identifier created when an analytics event occurs. */
 export type InsightAnalyticsEventId = Branded<'InsightAnalyticsEventId'>
 
+/** A displayed Insight surface; visibility does not imply successful content loading. */
+export interface InsightPageView {
+  readonly page_name: 'skill_picker' | 'skill_center' | 'skill_detail' | 'canvas'
+  readonly surface: 'menu' | 'main_panel' | 'dialog' | 'right_tab'
+  readonly entry?: 'unknown' | 'composer' | 'skill_center'
+  readonly target_id?: string
+  readonly source?: 'official' | 'account' | 'shared'
+  readonly option_count?: number
+}
+
 /** Event names and fields accepted by the Insight analytics service. */
 export interface InsightEventMap {
+  page_view: InsightPageView
   desktop_app_launch: { dsh_version?: string }
   desktop_upgrade_click: Record<never, never>
   desktop_upgrade_install_restart_click: Record<never, never>

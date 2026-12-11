@@ -44,6 +44,8 @@ Logs 和 Metrics 在每条观测中保留可信的 `user_id`（可用时）和�
 
 已认证的 Host 所有者可通过 `recentSessions` 查询近期活动与真实用户提问轮数，通过 `sessionPage` 读取原始事件或当前有效会话视图，通过 `sessionErrors` 查询中间失败。这些查询读取原有账号 Session 存储，不会将历史内容补传。事件正文是脱敏后的 JSON 字符串，调用方需按 JSON 解析。分页结果说明不完整信息。会话续页会检查 `capturedThroughSeq`，变化后需重新分页。运行错误历史只保留在当前进程内，受内存和时间预算限制，并返回 `runtime-history-memory-only`。这些是账号本地查询；部署 OTLP Collector 本身不会创建远端数仓或查询服务。
 
+获准的界面曝光统一使用 `page_view` Logs 事件，包含 `page_name`、`surface`，以及可选的 `entry`、`target_id`、`source`、`option_count`。技能选择器、技能中心、技能详情和画布页签复用 Desktop Integration 导出的 `usePageView`。每次界面或对象显示记录一次，属性刷新不重复，关闭重开或切换对象产生新曝光。后台文档中的首次展示延后到前台，切回前台不重复已有曝光。展示时采集关闭或不可用的记录不补报。曝光不代表内容加载成功或操作系统窗口未被遮挡。无法识别的入口保持 `unknown`，未加载的技能数量省略，自定义技能名称和路径不上传。插件市场及市场详情曝光不采集。
+
 <a id="understand-the-implementation"></a>
 ## 理解实现
 

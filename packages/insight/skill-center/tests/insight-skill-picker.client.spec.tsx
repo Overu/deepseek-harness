@@ -58,6 +58,26 @@ function props(input: PickerProps['useInput'] = inputHook(), actions = inputActi
 }
 
 describe('InsightSkillPicker', () => {
+  it('reports one picker view per opening without treating an unloaded inventory as empty', async () => {
+    const reportPageView = vi.fn()
+    const initial = props(inputHook(), inputActions(), async () => ({ complete: true, entries: [{
+      name: 'test-skill', description: 'A skill', origin: 'platform', availability: 'callable',
+    }] }))
+    const view = render(<InsightSkillPicker {...initial} reportPageView={reportPageView} />)
+    fireEvent.click(screen.getByRole('button', { name: '技能' }))
+    expect(reportPageView).toHaveBeenCalledExactlyOnceWith({ page_name: 'skill_picker', surface: 'menu', entry: 'composer' })
+    await screen.findByText('test-skill')
+    fireEvent.change(screen.getByRole('combobox', { name: '搜索技能' }), { target: { value: 'test' } })
+    view.rerender(<InsightSkillPicker {...initial} reportPageView={reportPageView} />)
+    expect(reportPageView).toHaveBeenCalledTimes(1)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    fireEvent.click(screen.getByRole('button', { name: '技能' }))
+    expect(reportPageView).toHaveBeenLastCalledWith({
+      page_name: 'skill_picker', surface: 'menu', entry: 'composer', option_count: 1,
+    })
+    expect(reportPageView).toHaveBeenCalledTimes(2)
+  })
+
   it('opens the skill center from the empty scroll area and closes the picker', async () => {
     const initial = props()
     render(<InsightSkillPicker {...initial} />)

@@ -49,6 +49,8 @@ Insight 应用在认证选出安全 Home 后，将 `@insight-ai/desktop-integrat
 
 -----
 
+`@insight-ai/desktop-integration/client` 入口导出 `usePageView`，供 Insight 组件按共享的[产品分析策略](../product-analytics/README.zh.md#use-this-package)观测已提交的可见状态。调用方提供已有打开或活动页签状态，以及可选的私有对象标识；hook 负责曝光去重和文档可见性监听。
+
 <a id="understand-the-implementation"></a>
 ## 理解实现
 

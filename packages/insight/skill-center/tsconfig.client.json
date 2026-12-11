@@ -57,6 +57,9 @@
     },
     {
       "path": "../../../vendor/schemastery"
+    },
+    {
+      "path": "../desktop-integration/tsconfig.client.json"
     }
   ]
 }

@@ -48,6 +48,8 @@ Host 还会分别限制单个技能归档的请求时长、压缩字节数、归
 
 安装记录位于 `$DSH_HOME/platform-skills/installed/<technical-name>.json`，包含 `id`（技术名）、`version` 和相对 `payload` 路径。移除历史位于 `auto-install-history/<technical-name>.json`，仅包含 `id`。内容在 `payloads/<technical-name>/` 下按版本 UUID 隔离。不迁移以 UUID 为键的开发阶段记录；重新安装前应备份并删除旧平台技能目录。
 
+当[产品分析](../product-analytics/README.zh.md#use-this-package)允许采集时，技能中心、详情弹窗和专家技能选择器通过统一的 `page_view` 事件上报曝光。
+
 <a id="understand-the-implementation"></a>
 ## 理解实现
 

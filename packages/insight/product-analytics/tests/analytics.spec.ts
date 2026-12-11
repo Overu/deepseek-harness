@@ -82,6 +82,28 @@ it('does not bind user identity when includeUserId is disabled', async () => {
   expect(delivery.record.mock.calls[0]?.[0].attributes).not.toHaveProperty('user_id')
 })
 
+it('accepts the approved page surfaces and rejects invalid page names, surfaces and fields', async () => {
+  const { ctx } = await setup({ ...collector, enabled: true })
+  const attributes = { page_name: 'skill_picker', surface: 'menu', entry: 'composer', option_count: 0 }
+  const report = ctx.insightAnalytics.report.bind(ctx.insightAnalytics)
+  for (const fields of [attributes,
+    { page_name: 'skill_center', surface: 'main_panel', entry: 'unknown' },
+    { page_name: 'skill_detail', surface: 'dialog', source: 'official', target_id: 'pdf' },
+    { page_name: 'canvas', surface: 'right_tab', target_id: '123' }]) {
+    report({ ...event, eventName: 'page_view', attributes: fields } as never)
+  }
+  expect(delivery.record).toHaveBeenCalledTimes(4)
+  expect(delivery.record.mock.calls[0]?.[0]).toMatchObject({ eventName: 'page_view', attributes })
+  for (const fields of [
+    { ...attributes, page_name: 'plugin_market' }, { ...attributes, surface: 'dialog' },
+    { ...attributes, page_name: 'toString' }, { ...attributes, option_count: -1 },
+    { ...attributes, option_count: 1.5 }, { ...attributes, option_count: '0' },
+    { ...attributes, target_id: '' }, { ...attributes, source: 'local-path' },
+    { ...attributes, entry: 'arbitrary' }, { ...attributes, description: 'not-approved' },
+  ]) report({ ...event, eventName: 'page_view', attributes: fields } as never)
+  expect(delivery.record).toHaveBeenCalledTimes(4)
+})
+
 it('does not start delivery when account IPC fails and never falls back to a stale identity file', async () => {
   const { ctx, home, account } = await prepare()
   await writeFile(join(home, 'insight-telemetry-identity.json'), JSON.stringify({ version: 1, userId: 'stale-user' }))

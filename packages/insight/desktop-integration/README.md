@@ -49,6 +49,8 @@ The native update window uses the same regular checks as the background schedule
 
 -----
 
+The `@insight-ai/desktop-integration/client` entry exports `usePageView` for Insight components to observe committed visibility through the shared [product analytics policy](../product-analytics/README.md#use-this-package). Callers supply their existing open or active-tab state and an optional private object identity; the hook owns display deduplication and document-visibility listeners.
+
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 

@@ -25,13 +25,14 @@ it('exports account-bound Logs and Metrics through RPC and preserves identity on
   const logAttributes: unknown = expect.arrayContaining([
     { key: 'log.record.uid', value: { stringValue: 'integration-event' } },
     { key: 'schema_version', value: { doubleValue: 1 } },
-    { key: 'switch_from', value: { stringValue: 'test/first' } },
-    { key: 'switch_to', value: { stringValue: 'test/second' } },
+    { key: 'page_name', value: { stringValue: 'skill_center' } },
+    { key: 'surface', value: { stringValue: 'main_panel' } },
+    { key: 'entry', value: { stringValue: 'unknown' } },
     { key: 'user_id', value: { stringValue: 'integration-user' } },
   ])
   const expected = {
     path: '/v1/logs', authorization: 'Basic dGVzdDpzZWNyZXQ=', contentType: 'application/json',
-    body: { resourceLogs: [{ resource: { attributes: resourceAttributes }, scopeLogs: [{ logRecords: [{ eventName: 'model_switch', timeUnixNano: '1800000000000000000',
+    body: { resourceLogs: [{ resource: { attributes: resourceAttributes }, scopeLogs: [{ logRecords: [{ eventName: 'page_view', timeUnixNano: '1800000000000000000',
       attributes: logAttributes,
     }] }] }] },
   }

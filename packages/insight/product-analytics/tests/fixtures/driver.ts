@@ -1,4 +1,4 @@
-/** A real Loader and RPC export one model switch with an HTTP retry. */
+/** A real Loader and RPC export a page display with an HTTP retry. */
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { writeFile } from 'node:fs/promises'
@@ -44,8 +44,8 @@ try {
   })
   try {
     const peer = new Peer(ctx, { principal: { kind: 'owner' } })
-    const event = { eventName: 'model_switch', id: 'integration-event', timestamp: 1_800_000_000_000,
-      attributes: { switch_from: 'test/first', switch_to: 'test/second', user_id: 'untrusted-user' } }
+    const event = { eventName: 'page_view', id: 'integration-event', timestamp: 1_800_000_000_000,
+      attributes: { page_name: 'skill_center', surface: 'main_panel', entry: 'unknown', user_id: 'untrusted-user' } }
     await ctx.typertGateway.invoke({ namespace: 'insightAnalytics', method: 'report', args: { event }, peer })
     const sample = { name: 'session_load_ms', value: 42, timestamp: 1_800_000_000_001,
       attributes: { user_id: 'forged-user', environment: 'forged-env', app_version: 'forged-version',

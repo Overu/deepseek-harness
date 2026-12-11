@@ -28,6 +28,7 @@ declare module '@deepseek-ai/cordis' {
 type Collector = Required<Pick<Config, 'endpoint' | 'authorization'>>
 
 const APPROVED_EVENTS = new Set<string>([
+  'page_view',
   'desktop_app_launch', 'desktop_upgrade_click', 'desktop_upgrade_install_restart_click',
   'branch_session_click', 'sidebar_menu_click', 'more_menu_item_click', 'send_button_click',
   'model_switch', 'thinking_level_switch', 'agent_preset_switch', 'plugin_add_button_click',
@@ -52,6 +53,18 @@ function isValidEvent(value: unknown): value is InsightAnalyticsEvent {
     && typeof record.id === 'string' && record.id.length > 0
     && typeof record.timestamp === 'number' && Number.isFinite(record.timestamp)
     && isScalarRecord(record.attributes)
+    && (record.eventName !== 'page_view' || isValidPageView(record.attributes))
+}
+
+function isValidPageView(fields: Record<string, string | number | boolean>): boolean {
+  const surfaces: Record<string, string> = { skill_picker: 'menu', skill_center: 'main_panel', skill_detail: 'dialog', canvas: 'right_tab' }
+  return typeof fields.page_name === 'string' && Object.hasOwn(surfaces, fields.page_name)
+    && fields.surface === surfaces[fields.page_name]
+    && Object.keys(fields).every(key => ['page_name', 'surface', 'entry', 'target_id', 'source', 'option_count', 'user_id'].includes(key))
+    && (fields.entry === undefined || ['unknown', 'composer', 'skill_center'].includes(String(fields.entry)))
+    && (fields.target_id === undefined || typeof fields.target_id === 'string' && fields.target_id.length > 0)
+    && (fields.source === undefined || ['official', 'account', 'shared'].includes(String(fields.source)))
+    && (fields.option_count === undefined || typeof fields.option_count === 'number' && Number.isSafeInteger(fields.option_count) && fields.option_count >= 0)
 }
 
 function isValidMetric(value: unknown): value is InsightMetricInput {

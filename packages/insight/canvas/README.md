@@ -38,6 +38,8 @@ Image and video parameters follow the active model schema: choices use the allow
 
 The iframe builds from `canvas-app`; its guidance remains package-owned. [upstream.json](upstream.json) records the source input and retained identity.
 
+When [product analytics](../product-analytics/README.md#use-this-package) permits collection, a visible Canvas sidebar tab reports `page_view` with the Canvas ID and an unknown entry source; iframe loading does not create another display.
+
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
