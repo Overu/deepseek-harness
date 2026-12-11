@@ -28,7 +28,7 @@ export interface InsightTelemetryAccountSource {
   getProfile(signal?: AbortSignal): Promise<InsightTelemetryAccountProfile>
 }
 
-/** A complete content or lifecycle record handed to the durable sender. */
+/** A complete content or lifecycle record handed to the bounded-memory sender. */
 export interface InsightLogInput {
   readonly id?: InsightAnalyticsEventId
   readonly eventName: string
@@ -42,7 +42,6 @@ export interface InsightLogInput {
 /** Metrics approved for the Insight desktop composition. */
 export type InsightMetricName = 'main_window_visible_ms' | 'session_load_ms' | 'turn_duration_ms'
   | 'crash_count' | 'unclean_exit_count' | 'main_process_rss_bytes' | 'render_fps_p50'
-  | 'otlp_export_dropped' | 'otlp_export_failed'
 
 /** One observed sample; no sample represents an unobserved or unsupported value. */
 export interface InsightMetricInput {
@@ -63,24 +62,11 @@ export interface InsightTelemetrySink {
   metric(sample: InsightMetricInput): void
   /** Read the account fixed for this Host lifetime. @returns business identity, when available. */
   userId(): string | undefined
-  /**
-   * Check whether a canonical Session event sequence has already been acknowledged.
-   * @param sessionId - Session identifier.
-   * @param version - Session format version.
-   * @param seq - canonical event sequence number.
-   * @returns true when the sequence is already durably acknowledged and may be skipped.
-   */
-  isCanonicalAcknowledged?(sessionId: string, version: number, seq: number): boolean
-  /**
-   * Await local persistence, independently of collector delivery.
-   * @param id - previously queued record.
-   * @returns local durability acknowledgement.
-   */
-  whenDurable?(id: InsightAnalyticsEventId): Promise<void>
 }
 
 /** Limits selected by the capture owner rather than hidden in observers. */
 export interface InsightCaptureOptions {
   readonly directory: string
-  readonly reconcileIntervalMillis: number
+  readonly maxQueueSize: number
+  readonly shutdownTimeoutMillis: number
 }

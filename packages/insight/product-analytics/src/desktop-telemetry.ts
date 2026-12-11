@@ -1,5 +1,4 @@
-/** Electron Main uses the same disk-first sender without creating a Host context. */
-import { join } from 'node:path'
+/** Electron Main uses the same in-memory sender without creating a Host context. */
 import { InsightDelivery } from './delivery.ts'
 
 /** Resolve a standard Logs endpoint into its Metrics sibling.
@@ -26,12 +25,11 @@ function integer(name: string, fallback: number): number {
 
 /**
  * Create Main telemetry when both deployment credentials are configured. The caller owns
- * shutdown and must await whenDurable before treating a crash marker as safely recorded.
- * @param options - account-independent application data directory and running versions.
+ * shutdown and accepts loss of unexported records.
+ * @param options - account-independent application version and environment.
  * @returns a Main sender, or undefined when the collector has not been configured.
  */
 export async function createInsightDesktopTelemetry(options: {
-  directory: string
   serviceVersion: string
   environment?: string
 }): Promise<InsightDelivery | undefined> {
@@ -40,17 +38,18 @@ export async function createInsightDesktopTelemetry(options: {
   if (!endpoint || !authorization) return undefined
   if (!options.serviceVersion.trim()) throw new TypeError('Insight desktop telemetry requires an application version')
   return InsightDelivery.create({
-    directory: join(options.directory, 'telemetry', 'main'), endpoint, authorization,
+    endpoint, authorization,
     metricsEndpoint: insightMetricsEndpoint(endpoint, process.env.DSH_INSIGHT_ANALYTICS_METRICS_URL),
     serviceName: process.env.DSH_INSIGHT_ANALYTICS_SERVICE_NAME || 'insight-desktop', serviceVersion: options.serviceVersion,
     ...(options.environment === undefined ? {} : { environment: options.environment }),
     enabled: () => true, onWarning: (message) =>{  process.emitWarning(message) },
-    maxQueueSize: integer('MAX_QUEUE_SIZE', 2048), maxQueueBytes: integer('MAX_QUEUE_BYTES', 268435456),
+    maxQueueSize: integer('MAX_QUEUE_SIZE', 2048), maxQueueBytes: integer('MAX_QUEUE_BYTES', 16777216),
+    maxExportAttempts: integer('MAX_EXPORT_ATTEMPTS', 3),
     maxExportBatchSize: integer('MAX_EXPORT_BATCH_SIZE', 512), maxRequestBytes: integer('MAX_REQUEST_BYTES', 4000000),
     maxContentBytes: integer('MAX_CONTENT_BYTES', 1048576),
     scheduledDelayMillis: integer('SCHEDULED_DELAY_MILLIS', 30000), timeoutMillis: integer('TIMEOUT_MILLIS', 15000),
     shutdownTimeoutMillis: integer('SHUTDOWN_TIMEOUT_MILLIS', 2000), retryDelayMillis: integer('RETRY_DELAY_MILLIS', 1000),
-    retentionMillis: integer('RETENTION_MILLIS', 86400000), maxHistoryBytes: integer('MAX_HISTORY_BYTES', 67108864),
+    retentionMillis: integer('RETENTION_MILLIS', 86400000), maxHistoryBytes: integer('MAX_HISTORY_BYTES', 2097152),
     sampleIntervalMillis: integer('SAMPLE_INTERVAL_MILLIS', 1000),
   })
 }

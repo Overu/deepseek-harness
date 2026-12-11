@@ -5,7 +5,7 @@ import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type {
-  InsightAnalyticsEventId, InsightTelemetrySink, InsightTelemetryAccountContext, InsightLogInput, InsightMetricInput,
+  InsightAnalyticsEventId, InsightTelemetryAccountContext, InsightLogInput, InsightMetricInput,
 } from '@insight-ai/product-analytics'
 
 interface DesktopContents {
@@ -30,7 +30,7 @@ interface DesktopApp {
 }
 
 /** Main sender exposed by the analytics bundle. */
-export interface DesktopTelemetrySender extends Pick<InsightTelemetrySink, 'whenDurable'> {
+export interface DesktopTelemetrySender {
   /**
    * Queue a Main observation with its captured account.
    * @param record - captured observation.
@@ -93,7 +93,6 @@ export function createDesktopTelemetry(options: DesktopTelemetryOptions): Deskto
   let senderSettled = false
   let markerWritten = false
   let getAccount: (() => InsightTelemetryAccountContext | undefined) | undefined
-  const markerCleanups: Promise<void>[] = []
   const windows = new Map<DesktopWindow, {
     contents: DesktopContents
     show: () => void
@@ -183,7 +182,7 @@ export function createDesktopTelemetry(options: DesktopTelemetryOptions): Deskto
   try {
     mkdirSync(markerDirectory, { recursive: true, mode: 0o700 })
     for (const name of readdirSync(markerDirectory)) {
-      if (!/^\d+-[0-9a-f-]+\.json$/.test(name)) continue
+      if (!/^\d+-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.json$/.test(name)) continue
       const path = join(markerDirectory, name)
       try {
         if (!lstatSync(path).isFile()) continue
@@ -203,16 +202,14 @@ export function createDesktopTelemetry(options: DesktopTelemetryOptions): Deskto
           const id = brandString<InsightAnalyticsEventId>(`main:unclean-exit:${name}`)
           const timestamp = options.now()
           dispatch((target) => {
-            target.metric({ id, name: 'unclean_exit_count', value: 1, timestamp, attributes: { stage: 'main', reason: 'unknown' } },
-              { environment: 'unknown' })
-            const cleanup = (target.whenDurable?.(id) ?? Promise.resolve()).then(() => {
+            try {
+              target.metric({ id, name: 'unclean_exit_count', value: 1, timestamp, attributes: { stage: 'main', reason: 'unknown' } },
+                { environment: 'unknown' })
+            } finally {
               try { rmSync(path, { force: true }) } catch (_error) {
                 options.reportFailure('Insight desktop analytics could not clear a recovered process marker')
               }
-            }).catch((_error: unknown) => {
-              options.reportFailure('Insight desktop analytics could not persist a recovered process marker')
-            })
-            markerCleanups.push(cleanup)
+            }
           })
         }
       } catch (_error) { options.reportFailure('Insight desktop analytics could not inspect a process marker') }
@@ -251,7 +248,6 @@ export function createDesktopTelemetry(options: DesktopTelemetryOptions): Deskto
       }
       await started
       await sender?.shutdown()
-      await Promise.allSettled(markerCleanups)
     },
   }
 }
@@ -279,7 +275,7 @@ export function startDesktopTelemetry(serviceVersion: string): DesktopTelemetry 
       throw new Error('DSH_INSIGHT_ANALYTICS_MAIN_MAX_PENDING must be a positive integer')
     }
     const sender = import('@insight-ai/product-analytics').then(module => module.createInsightDesktopTelemetry({
-      directory: join(electron.app.getPath('userData'), 'insight-analytics-main'), serviceVersion,
+      serviceVersion,
     }))
     return createDesktopTelemetry({
       app: electron.app, serviceVersion, ...(runtimeVersion === undefined ? {} : { runtimeVersion }), sender,

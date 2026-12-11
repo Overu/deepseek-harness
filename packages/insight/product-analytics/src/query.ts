@@ -154,7 +154,7 @@ export class InsightHistoryQuery {
       incomplete.push('related-child-sessions-not-expanded')
     }
     if (unknownJobTurn) incomplete.push('job-turn-unknown')
-    incomplete.push('runtime-history-retention-limited')
+    incomplete.push('runtime-history-retention-limited', 'runtime-history-memory-only')
     if (this.readRecords === undefined) incomplete.push('runtime-history-unavailable')
     else {
       const records = await this.readRecords({ sessionId })

@@ -9,11 +9,9 @@ import Analytics from '../src/index.ts'
 import { InsightDelivery } from '../src/delivery.ts'
 import type { InsightLogInput } from '../src/telemetry-types.ts'
 
-it('joins capture already disposing after provider withdrawal before closing its sender', async () => {
+it('closes capture before its sender after provider withdrawal', async () => {
   const home = await mkdtemp(join(tmpdir(), 'insight-lifecycle-'))
   const ctx = new Context()
-  const readEntered = Promise.withResolvers<undefined>()
-  const releaseRead = Promise.withResolvers<undefined>()
   const order: string[] = []
   let senderClosed = false
   const sender = {
@@ -23,7 +21,7 @@ it('joins capture already disposing after provider withdrawal before closing its
       if (senderClosed) throw new Error('Sender was closed before capture completed')
       order.push(record.eventName)
     },
-    metric: () => {}, whenDurable: async () => {}, readRecords: async () => [],
+    metric: () => {}, readRecords: async () => [],
     shutdown: vi.fn(async () => { senderClosed = true; order.push('sender/closed') }),
   }
   const factory = vi.spyOn(InsightDelivery, 'create').mockResolvedValue(sender as never)
@@ -34,13 +32,6 @@ it('joins capture already disposing after provider withdrawal before closing its
     const session = ctx.sessions.create(SessionId('lifecycle-session'), { meta: {} })
     session.append('turn/start', { turn: 1 })
     ctx.provide('agents', { list: () => [{ session }], currentInitiator: () => undefined } as never)
-    ctx.provide('sessionPersistence', {
-      list: async () => [{ header: session.header }],
-      open: async () => ({ id: session.id, header: session.header, inheritedEventCount: 0,
-        read: async () => { readEntered.resolve(undefined); await releaseRead.promise; return { events: [] } },
-        close: async () => {},
-      }),
-    } as never)
     const workspace = await ctx.plugin({ name: 'lifecycle-workspace', apply(scope: Context) {
       scope.provide('workspaceRegistry', { archivedSessionIds: [] } as never)
     } })
@@ -48,22 +39,13 @@ it('joins capture already disposing after provider withdrawal before closing its
       enabled: true, endpoint: 'http://localhost/v1/logs', authorization: 'Basic fixture', serviceVersion: '1',
       spoolDirectory: join(home, 'spool'),
     })
-    await readEntered.promise
-    const withdrawWorkspace = workspace.dispose()
-    // Let the dependent capture begin disposal while its last persistence read is held.
-    await new Promise<void>(resolve => setImmediate(resolve))
-    let disposed = false
-    const unloadAnalytics = analytics.dispose().then(() => { disposed = true })
-    await new Promise<void>(resolve => setImmediate(resolve))
-    expect(sender.shutdown).not.toHaveBeenCalled()
-    expect(disposed).toBe(false)
-    releaseRead.resolve(undefined)
-    await Promise.all([withdrawWorkspace, unloadAnalytics])
+    await vi.waitFor(() => { expect(order).toContain('insight.runtime/started') })
+    await workspace.dispose()
+    await analytics.dispose()
     expect(order).toContain('insight.runtime/ended')
     expect(order.indexOf('insight.runtime/ended')).toBeLessThan(order.indexOf('sender/closed'))
     expect(sender.shutdown).toHaveBeenCalledOnce()
   } finally {
-    releaseRead.resolve(undefined)
     await ctx.fiber.dispose()
     factory.mockRestore()
     vi.unstubAllEnvs()

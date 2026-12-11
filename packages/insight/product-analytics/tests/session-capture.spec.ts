@@ -1,12 +1,26 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import SessionStore, { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
 import { expect, it, vi } from 'vitest'
+import type { SessionTelemetryRecord } from '@deepseek-ai/dsh-session-telemetry'
 import { installSessionCapture } from '../src/session-capture.ts'
 import type { InsightLogInput, InsightTelemetrySink } from '../src/telemetry-types.ts'
+
+const markerGate = vi.hoisted(() => ({ wait: undefined as undefined | (() => Promise<void>),
+  removed: undefined as undefined | (() => void) }))
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const original = await importOriginal<typeof import('node:fs/promises')>()
+  return { ...original, open: async (...args: Parameters<typeof original.open>) => {
+    if (String(args[0]).includes('.run-')) await markerGate.wait?.()
+    return original.open(...args)
+  }, unlink: async (...args: Parameters<typeof original.unlink>) => {
+    await original.unlink(...args)
+    if (basename(String(args[0])).startsWith('run-')) markerGate.removed?.()
+  } }
+})
 
 type MessageId = SessionEvent<'user/message'>['data']['id']
 
@@ -23,8 +37,10 @@ it('captures live Session events and committed archive transitions', async () =>
     ctx.provide('agents', { list: () => [], currentInitiator: () => undefined } as never)
     let capture!: Awaited<ReturnType<typeof installSessionCapture>>
     await ctx.plugin({ name: 'capture-test', inject: ['sessions', 'workspaceRegistry', 'agents'], apply: async (inner) => {
-      capture = await installSessionCapture(inner, sink, { directory, reconcileIntervalMillis: 60_000 })
+      capture = await installSessionCapture(inner, sink, { directory, maxQueueSize: 10, shutdownTimeoutMillis: 1000 })
     } })
+    const waterfall = vi.fn((_record: SessionTelemetryRecord, next: () => SessionTelemetryRecord) => next())
+    ctx.on('session-telemetry/record', waterfall)
     const session = ctx.sessions.create(SessionId('session-test'), { meta: {} })
     session.append('turn/start', { turn: 1 })
     await vi.waitFor(() => { expect(records.find(item => item.eventName === 'turn/start')).toMatchObject({ channel: 'session', attributes: { 'session.id': 'session-test' } }) })
@@ -53,6 +69,11 @@ it('captures live Session events and committed archive transitions', async () =>
     expect(records.find(item => item.eventName === 'assistant/attempt')?.body).toMatchObject({ event: { data: { stream: [
       { chunk: { block: { type: 'image', omitted: true } } },
     ] } } })
+    await ctx.parallel('agent/error', { agent: { id: 'agent-1', session } as never, turn: 1, step: 2, error: new Error('failure') })
+    expect(records.find(item => item.eventName === 'agent-error')).toMatchObject({
+      attributes: { 'agent.id': 'agent-1', turn: 1, step: 2, 'error.name': 'Error' }, body: { name: 'Error', message: 'failure' },
+    })
+    expect(waterfall).toHaveBeenCalled()
     const forkAgent = { session: { id: SessionId('fork'), header: { isSeeded: true } } }
     await ctx.serial('agent/created', { agent: forkAgent as never, source: 'startup' })
     capture.recordFork({ session_id: 'fork', parent_session_id: 'parent', parent_message_id: 'message' })
@@ -72,6 +93,9 @@ it('captures live Session events and committed archive transitions', async () =>
     expect(records.map(record => record.eventName)).toContain('insight.session/archived')
     expect(records.map(record => record.eventName)).toContain('insight.session/unarchived')
     await capture.close()
+    const afterClose = records.length
+    session.append('turn/start', { turn: 2 })
+    expect(records).toHaveLength(afterClose)
     const restored = records.find(item => item.eventName === 'insight.session/restored')
     expect(restored).toMatchObject({ attributes: { session_id: 'session-test', source: 'resume', user_id: 'user' } })
     expect(typeof restored?.attributes?.run_started_at).toBe('number')
@@ -93,23 +117,21 @@ it('captures live Session events and committed archive transitions', async () =>
 })
 
 
-it('removes a dead-process marker only after the interrupted record is durable', async () => {
+it('removes a dead-process marker after attempting the interrupted record', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'insight-session-'))
   const markerPath = join(directory, 'run-00000000-0000-0000-0000-000000000001.json')
   await writeFile(markerPath, JSON.stringify({ version: 1, pid: 2147483647, processStartedAt: 1,
     hostRunId: 'previous', runId: '00000000-0000-0000-0000-000000000001', sessionId: 's', startedAt: 1 }))
   const ctx = new Context()
   const records: InsightLogInput[] = []
-  let acknowledge!: () => void
-  const durable = new Promise<void>((resolve) => { acknowledge = resolve })
   const sink: InsightTelemetrySink = { enabled: () => true, userId: () => 'user',
-    record: (record) => { records.push(record) }, metric: () => {}, whenDurable: () => durable }
+    record: (record) => { records.push(record) }, metric: () => {} }
   try {
     await ctx.plugin(SessionStore)
     ctx.provide('workspaceRegistry', { archivedSessionIds: [] } as never)
     ctx.provide('agents', { list: () => [], currentInitiator: () => undefined } as never)
     await ctx.plugin({ name: 'capture-recovery-test', inject: ['sessions', 'workspaceRegistry', 'agents'], apply: async (inner) => {
-      await installSessionCapture(inner, sink, { directory, reconcileIntervalMillis: 60_000 })
+      await installSessionCapture(inner, sink, { directory, maxQueueSize: 10, shutdownTimeoutMillis: 1000 })
     } })
     await vi.waitFor(() => { expect(records.some(item => item.eventName === 'insight.runtime/interrupted')).toBe(true) })
     expect(records.find(item => item.eventName === 'insight.runtime/interrupted')).toMatchObject({ attributes: {
@@ -117,24 +139,20 @@ it('removes a dead-process marker only after the interrupted record is durable',
     } })
     expect(typeof records.find(item => item.eventName === 'insight.runtime/interrupted')?.attributes?.detected_at).toBe('number')
     expect(records.find(item => item.eventName === 'insight.runtime/interrupted')).not.toHaveProperty('body')
-    await expect(readFile(markerPath, 'utf8')).resolves.toContain('previous')
-    acknowledge()
     await vi.waitFor(async () => { expect(await readFile(markerPath, 'utf8').catch(() => undefined)).toBeUndefined() })
   } finally {
-    acknowledge()
     await ctx.fiber.dispose()
     await rm(directory, { recursive: true, force: true })
   }
 })
 
-it('replays cold Sessions and adopts existing Agents when collection is enabled again', async () => {
+it('captures only new events after collection is enabled and adopts existing Agents', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'insight-session-'))
   const ctx = new Context()
   const records: InsightLogInput[] = []
   let enabled = false
   const sink: InsightTelemetrySink = { enabled: () => enabled, userId: () => 'user',
-    record: (record) => { if (!enabled) throw new Error('disabled'); records.push(record) }, metric: () => {},
-    whenDurable: async () => {} }
+    record: (record) => { if (!enabled) throw new Error('disabled'); records.push(record) }, metric: () => {} }
   try {
     await ctx.plugin(SessionStore)
     const live = ctx.sessions.create(SessionId('active'), { meta: {} })
@@ -152,34 +170,96 @@ it('replays cold Sessions and adopts existing Agents when collection is enabled 
     } as never)
     let capture!: Awaited<ReturnType<typeof installSessionCapture>>
     await ctx.plugin({ name: 'capture-policy-test', inject: ['sessions', 'workspaceRegistry', 'agents', 'sessionPersistence'], apply: async (inner) => {
-      capture = await installSessionCapture(inner, sink, { directory, reconcileIntervalMillis: 60_000 })
+      capture = await installSessionCapture(inner, sink, { directory, maxQueueSize: 10, shutdownTimeoutMillis: 1000 })
     } })
     expect(records).toHaveLength(0)
-    const provider = ctx.get('sessionTelemetry')
-    expect(provider?.sharing).toBe('disabled')
     enabled = true
     capture.refreshPolicy()
-    await vi.waitFor(() => { expect(records.some(item => item.attributes?.['session.id'] === 'cold')).toBe(true) })
-    expect(records.some(item => item.attributes?.['session.id'] === 'active')).toBe(true)
     expect(records.some(item => item.eventName === 'insight.runtime/started' && item.attributes?.source === 'adopted')).toBe(true)
-    const cold = records.find(item => item.attributes?.['session.id'] === 'cold')!
-    const firstId = cold.id
-    expect(reads).toBeGreaterThan(0)
+    expect(records.some(item => item.channel === 'session')).toBe(false)
+    expect(reads).toBe(0)
+    live.append('turn/start', { turn: 2 })
+    expect(records.some(item => item.eventName === 'turn/start' && item.attributes?.['event.seq'] === 1)).toBe(true)
     enabled = false
     capture.refreshPolicy()
-    expect(ctx.get('sessionTelemetry')).toBeDefined()
-    expect(provider?.sharing).toBe('disabled')
-    live.append('turn/start', { turn: 2 })
+    live.append('turn/start', { turn: 3 })
     enabled = true
     capture.refreshPolicy()
-    await vi.waitFor(() => { expect(records.filter(item => item.id === firstId).length).toBeGreaterThan(1) })
-    expect(ctx.get('sessionTelemetry')).toBeDefined()
-    await vi.waitFor(() => {
-      expect(records.some(item => item.eventName === 'turn/start' && item.attributes?.['session.id'] === 'active'
-        && item.attributes?.['event.seq'] === 1)).toBe(true)
-    })
+    expect(records.some(item => item.eventName === 'turn/start' && item.attributes?.['event.seq'] === 2)).toBe(false)
+    expect(reads).toBe(0)
   } finally {
     enabled = true
+    await ctx.fiber.dispose()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+it('bounds marker work and removes a write that completes after the close deadline', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'insight-marker-bound-'))
+  const fs = await import('node:fs/promises')
+  const blocked = Promise.withResolvers<undefined>()
+  const entered = Promise.withResolvers<undefined>()
+  const removed = Promise.withResolvers<undefined>()
+  markerGate.removed = () => { removed.resolve(undefined) }
+  let writes = 0
+  markerGate.wait = async () => {
+    writes++
+    entered.resolve(undefined)
+    await blocked.promise
+  }
+  const ctx = new Context()
+  const sink: InsightTelemetrySink = { enabled: () => true, userId: () => 'user', record: () => {}, metric: () => {} }
+  try {
+    await ctx.plugin(SessionStore)
+    ctx.provide('workspaceRegistry', { archivedSessionIds: [] } as never)
+    ctx.provide('agents', { list: () => [], currentInitiator: () => undefined } as never)
+    let capture!: Awaited<ReturnType<typeof installSessionCapture>>
+    await ctx.plugin({ name: 'marker-bound-test', inject: ['sessions', 'workspaceRegistry', 'agents'], apply: async (inner) => {
+      capture = await installSessionCapture(inner, sink, { directory, maxQueueSize: 1, shutdownTimeoutMillis: 20 })
+    } })
+    const first = { session: ctx.sessions.create(SessionId('first'), { meta: {} }) }
+    const second = { session: ctx.sessions.create(SessionId('second'), { meta: {} }) }
+    await ctx.serial('agent/created', { agent: first as never, source: 'startup' })
+    await entered.promise
+    await ctx.serial('agent/created', { agent: second as never, source: 'startup' })
+    await capture.close()
+    expect(writes).toBe(1)
+    blocked.resolve(undefined)
+    await removed.promise
+    expect(await fs.readdir(directory)).toEqual([])
+  } finally {
+    blocked.resolve(undefined)
+    markerGate.wait = undefined
+    markerGate.removed = undefined
+    await ctx.fiber.dispose()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+it('reserves marker capacity until the active run ends', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'insight-marker-capacity-'))
+  const fs = await import('node:fs/promises')
+  const ctx = new Context()
+  const sink: InsightTelemetrySink = { enabled: () => true, userId: () => 'user', record: () => {}, metric: () => {} }
+  try {
+    await ctx.plugin(SessionStore)
+    ctx.provide('workspaceRegistry', { archivedSessionIds: [] } as never)
+    ctx.provide('agents', { list: () => [], currentInitiator: () => undefined } as never)
+    await ctx.plugin({ name: 'marker-capacity-test', inject: ['sessions', 'workspaceRegistry', 'agents'], apply: async (inner) => {
+      await installSessionCapture(inner, sink, { directory, maxQueueSize: 1, shutdownTimeoutMillis: 1000 })
+    } })
+    const agent = (id: string) => ({ session: ctx.sessions.create(SessionId(id), { meta: {} }) })
+    const first = agent('first-capacity')
+    const second = agent('second-capacity')
+    await ctx.serial('agent/created', { agent: first as never, source: 'startup' })
+    await vi.waitFor(async () => { expect(await fs.readdir(directory)).toHaveLength(1) })
+    await ctx.serial('agent/created', { agent: second as never, source: 'startup' })
+    await ctx.serial('agent/disposed', { agent: first as never })
+    await vi.waitFor(async () => { expect(await fs.readdir(directory)).toHaveLength(0) })
+    const third = agent('third-capacity')
+    await ctx.serial('agent/created', { agent: third as never, source: 'startup' })
+    await vi.waitFor(async () => { expect(await fs.readdir(directory)).toHaveLength(1) })
+  } finally {
     await ctx.fiber.dispose()
     await rm(directory, { recursive: true, force: true })
   }

@@ -1,17 +1,15 @@
-/** Live and restored Session observations for the Insight telemetry sender. */
+/** Live Session observations for the Insight telemetry sender. */
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, open, readdir, readFile, rename, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { Context, Fiber } from '@deepseek-ai/cordis'
+import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Session, SessionEvent, SessionHeader } from '@deepseek-ai/dsh-session'
-import type {} from '@deepseek-ai/dsh-session-persistence'
 import type { DomainChanged } from '@deepseek-ai/dsh-storage-domain'
 import { workspaceDomainState } from '@deepseek-ai/dsh-workspace'
 import {
-  SessionTelemetryBackend, SessionTelemetryCoordinator,
-  type SessionTelemetryRecord, type SessionTelemetrySharingStatus,
+  type SessionTelemetryRecord,
 } from '@deepseek-ai/dsh-session-telemetry'
 import type { InsightAnalyticsEventId } from './types.ts'
 import type { InsightCaptureOptions, InsightLogInput, InsightTelemetryAttributes, InsightTelemetrySink } from './telemetry-types.ts'
@@ -59,7 +57,7 @@ function markerOf(value: unknown): RunMarker | undefined {
   }
 }
 
-/** Stable for an exact account-owned Session event across replay and Host restart. */
+/** Stable for an exact account-owned Session event. */
 function ledgerId(scope: string, sessionId: string, version: number, seq: number): InsightAnalyticsEventId {
   const digest = createHash('sha256').update(JSON.stringify([scope, sessionId, version, seq])).digest('hex')
   return brandString<InsightAnalyticsEventId>(`session:${digest}`)
@@ -70,10 +68,10 @@ function runId(id: string, phase: string): InsightAnalyticsEventId {
 }
 
 /**
- * Install live collection and canonical recovery for the current Host account.
+ * Install live collection for the current Host account.
  * @param ctx - fiber owning the Session services and capture lifetime.
- * @param sink - durable, account-bound and nonblocking telemetry intake.
- * @param options - account-scoped recovery directory and scan limits.
+ * @param sink - account-bound and nonblocking telemetry intake.
+ * @param options - account-scoped runtime marker directory.
  * @returns policy and fork hooks; closing also occurs when the fiber disposes.
  */
 export async function installSessionCapture(
@@ -87,13 +85,11 @@ export async function installSessionCapture(
   const starts = new Map<string, number>()
   const running = new Map<Agent, RunMarker>()
   let archived = new Set(ctx.workspaceRegistry.archivedSessionIds.map(String))
-  let coordinatorFiber: Fiber | undefined
-  let policyWork = Promise.resolve()
-  let recovery: Promise<void> | undefined
+  const observed = new Set<Session>()
   let stopping = false
+  const isStopping = (): boolean => stopping
   let closing: Promise<void> | undefined
-  const abort = new AbortController()
-  const cancelled = (): boolean => abort.signal.aborted
+  let markerScan: Promise<void> | undefined
 
   const submit = (record: InsightLogInput): void => {
     if (!sink.enabled()) throw new Error('Insight session capture is disabled')
@@ -133,19 +129,6 @@ export async function installSessionCapture(
     const event = { ...source.envelope, data: record.body } as SessionEvent
     ledger(String(source.sessionId), session.header, session.inheritedEventCount, event, record.attributes)
   }
-  class Backend extends SessionTelemetryBackend {
-    override get sharing(): SessionTelemetrySharingStatus { return sink.enabled() ? 'full' : 'disabled' }
-    override emit(record: SessionTelemetryRecord): void { received(record) }
-    override async shutdown(): Promise<void> { /* Sender owns the queue and its drain. */ }
-  }
-  class Capture {
-    static inject = ['sessions', 'sessionTelemetry']
-    constructor(inner: Context) {
-      new SessionTelemetryCoordinator(inner, inner.sessionTelemetry, { capture: 'live', includeHistory: true })
-    }
-  }
-  const providerFiber = await ctx.plugin(Backend)
-
   const markerPath = (run: string): string => join(directory, `run-${run}.json`)
   const saveMarker = async (marker: RunMarker): Promise<void> => {
     const temporary = join(directory, `.run-${marker.runId}-${randomUUID()}.tmp`)
@@ -163,11 +146,49 @@ export async function installSessionCapture(
       if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error
     }
   }
-  let markers = Promise.resolve()
-  const queueMarker = (operation: () => Promise<void>): void => {
-    markers = markers.then(operation).catch(() => {
-      ctx.logger.warn('Insight session capture could not persist a runtime marker; interrupted runs may be unavailable')
+  const markerStates = new Map<string, { marker: RunMarker; ended: boolean; saved: boolean; writing: boolean }>()
+  let markerWork: Promise<void> | undefined
+  const startMarkerWork = (): void => {
+    if (markerWork !== undefined) return
+    const work = Promise.resolve().then(async () => {
+      while (true) {
+        const entry = [...markerStates].find(([, state]) => state.ended || !state.saved)
+        if (entry === undefined) break
+        const [id, state] = entry
+        try {
+          if (!state.saved && !state.ended) {
+            state.writing = true
+            await saveMarker(state.marker)
+            state.writing = false
+            state.saved = true
+          }
+          if (state.ended) {
+            if (state.saved) await removeMarker(id)
+            markerStates.delete(id)
+          }
+        } catch {
+          markerStates.delete(id)
+          if (!stopping) ctx.logger.warn('Insight session capture could not persist a runtime marker; interrupted runs may be unavailable')
+        }
+      }
+    }).finally(() => {
+      if (markerWork !== work) return
+      markerWork = undefined
+      if ([...markerStates.values()].some(state => state.ended || !state.saved)) startMarkerWork()
     })
+    markerWork = work
+  }
+  const beginMarker = (marker: RunMarker): void => {
+    if (markerStates.size >= options.maxQueueSize) return
+    markerStates.set(marker.runId, { marker, ended: false, saved: false, writing: false })
+    startMarkerWork()
+  }
+  const endMarker = (id: string): void => {
+    const state = markerStates.get(id)
+    if (state === undefined || state.ended) return
+    state.ended = true
+    if (!state.saved && !state.writing) markerStates.delete(id)
+    else startMarkerWork()
   }
   const runtime = (name: string, marker: RunMarker, extra: InsightTelemetryAttributes = {}): void => {
     if (!sink.enabled()) return
@@ -177,19 +198,16 @@ export async function installSessionCapture(
         ...marker.userId === undefined ? {} : { user_id: marker.userId }, ...extra } })
   }
   const finishRun = (marker: RunMarker, reason: 'disposed' | 'capture_stopped'): void => {
-    if (!sink.enabled()) { queueMarker(() => removeMarker(marker.runId)); return }
-    runtime('insight.runtime/ended', marker, { reason })
-    if (sink.whenDurable !== undefined) queueMarker(async () => {
-      await sink.whenDurable?.(runId(marker.runId, 'insight.runtime/ended'))
-      await removeMarker(marker.runId)
-    })
+    if (!sink.enabled()) { endMarker(marker.runId); return }
+    try { runtime('insight.runtime/ended', marker, { reason }) } finally { endMarker(marker.runId) }
   }
   const scanMarkers = async (): Promise<void> => {
     for (const name of await readdir(directory)) {
-      if (!/^run-[0-9a-f-]+\.json$/u.test(name)) continue
+      if (stopping) return
+      if (!/^run-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.json$/u.test(name)) continue
       try {
         const marker = markerOf(JSON.parse(await readFile(join(directory, name), 'utf8')))
-        if (marker === undefined || marker.hostRunId === hostRunId) continue
+        if (marker === undefined || name !== `run-${marker.runId}.json` || marker.hostRunId === hostRunId) continue
         if (marker.pid === process.pid) {
           if (marker.processStartedAt === processStartedAt) continue
         } else {
@@ -197,88 +215,32 @@ export async function installSessionCapture(
             if (!(error instanceof Error && 'code' in error && error.code === 'ESRCH')) continue
           }
         }
-        if (!sink.enabled()) continue
-        const id = runId(marker.runId, 'insight.runtime/interrupted')
-        runtime('insight.runtime/interrupted', marker, { reason: 'unknown', detected_at: Date.now() })
-        if (sink.whenDurable !== undefined) {
-          await sink.whenDurable(id)
-          await removeMarker(marker.runId)
-        }
+        if (isStopping() || !sink.enabled()) continue
+        try { runtime('insight.runtime/interrupted', marker, { reason: 'unknown', detected_at: Date.now() }) }
+        finally { await removeMarker(marker.runId) }
       } catch (error: unknown) {
-        if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) {
+        if (!isStopping() && !(error instanceof Error && 'code' in error && error.code === 'ENOENT')) {
           ctx.logger.warn('Insight session capture could not inspect a runtime marker; interrupted runs may be unavailable')
         }
       }
     }
   }
 
-  const recover = async (): Promise<void> => {
-    if (!sink.enabled() || stopping) return
-    await scanMarkers()
-    const persistence = ctx.get('sessionPersistence')
-    if (persistence === undefined) return
-    for (const snapshot of await persistence.list({ signal: abort.signal })) {
-      if (cancelled() || !sink.enabled()) return
-      let handle
-      try {
-        handle = await persistence.open(snapshot.header.id, 'read', { signal: abort.signal })
-        let offset = 0
-        while (!cancelled() && sink.enabled()) {
-          const page = await handle.read(offset, 128, { signal: abort.signal })
-          if (page.events.length === 0) break
-          for (const event of page.events) {
-            if (sink.isCanonicalAcknowledged?.(String(handle.id), handle.header.version, event.seq)) continue
-            const { data, ...envelope } = event
-            const attributes: Record<string, string | number> = {
-              'session.id': String(handle.id), 'session.format_version': handle.header.version,
-              'event.type': event.type, 'event.seq': event.seq,
-            }
-            if (handle.header.cwd !== undefined) attributes['session.cwd'] = handle.header.cwd
-            if (handle.header.parentSession !== undefined) attributes['session.parent_id'] = handle.header.parentSession
-            if (handle.header.isSeeded) attributes['session.seed_length'] = handle.inheritedEventCount
-            const record: SessionTelemetryRecord = {
-              sourceEvent: { sessionId: handle.id, envelope: structuredClone(envelope) }, channel: 'ledger',
-              time: event.time,
-              severity: (event.type === 'tool/result' && event.data.message.isError === true)
-                || (event.type === 'turn/end' && event.data.reason.kind === 'error') ? 'error' : 'info',
-              attributes, body: structuredClone(data),
-            }
-            const redacted = ctx.waterfall('session-telemetry/record', record, () => record)
-            if (redacted.sourceEvent === undefined || redacted.sourceEvent.sessionId !== handle.id) {
-              throw new Error('Insight session capture withheld a replay record without its source event')
-            }
-            const replay = { ...redacted.sourceEvent.envelope, data: redacted.body } as SessionEvent
-            ledger(String(handle.id), handle.header, handle.inheritedEventCount, replay, redacted.attributes)
-          }
-          offset += page.events.length
-          if (page.events.length < 128) break
-        }
-      } catch (_error: unknown) {
-        if (!cancelled()) ctx.logger.warn('Insight session capture could not reconcile a stored Session; it will retry')
-      } finally { await handle?.close() }
-    }
-  }
-  const requestRecovery = (): void => {
-    if (recovery !== undefined || stopping || !sink.enabled()) return
-    const work = recover().catch(() => {
-      if (!abort.signal.aborted) ctx.logger.warn('Insight session capture recovery failed; it will retry')
-    }).finally(() => { if (recovery === work) recovery = undefined })
-    recovery = work
-  }
   const refreshPolicy = (): void => {
-    const enabled = sink.enabled()
-    policyWork = policyWork.then(async () => {
-      if (stopping) return
-      if (enabled) {
-        if (coordinatorFiber === undefined) coordinatorFiber = await ctx.plugin(Capture)
-        for (const agent of ctx.agents.list()) adoptAgent(agent, 'adopted')
-        requestRecovery()
-      } else if (coordinatorFiber !== undefined) {
-        const fiber = coordinatorFiber
-        coordinatorFiber = undefined
-        await fiber.dispose()
-      }
-    }).catch(() => { ctx.logger.warn('Insight session capture policy update failed; collection is unavailable') })
+    if (!sink.enabled() || stopping) return
+    for (const session of ctx.sessions.list()) observed.add(session)
+    for (const agent of ctx.agents.list()) adoptAgent(agent, 'adopted')
+    if (markerScan === undefined) markerScan = scanMarkers().catch(() => {
+      if (!stopping) ctx.logger.warn('Insight session capture could not inspect runtime markers')
+    }).finally(() => { markerScan = undefined })
+  }
+  const deliver = (record: SessionTelemetryRecord): void => {
+    received(ctx.waterfall('session-telemetry/record', record, () => record))
+  }
+  const shutdownSession = (session: Session): void => {
+    if (!observed.delete(session) || !sink.enabled()) return
+    deliver({ channel: 'ops', time: Date.now(), severity: 'info',
+      attributes: { 'telemetry.op': 'shutdown', 'session.id': String(session.id) }, body: { op: 'shutdown' } })
   }
 
   const adoptAgent = (agent: Agent, source: string): void => {
@@ -290,7 +252,7 @@ export async function installSessionCapture(
       sessionId: String(session.id), startedAt: Date.now(),
       ...userId === undefined ? {} : { userId } }
     running.set(agent, marker)
-    queueMarker(() => saveMarker(marker))
+    beginMarker(marker)
     try {
       runtime('insight.runtime/started', marker, { source })
       if (source === 'startup' || source === 'resume') {
@@ -304,15 +266,31 @@ export async function installSessionCapture(
       }
     } catch { ctx.logger.warn('Insight session capture could not queue an Agent lifecycle record') }
   }
-  ctx.on('agent/created', ({ agent, source }) => { adoptAgent(agent, source) }, { global: true })
-  ctx.on('agent/disposed', ({ agent }) => {
+  const listeners: Array<() => unknown> = []
+  listeners.push(ctx.on('agent/created', ({ agent, source }) => { adoptAgent(agent, source) }, { global: true }))
+  listeners.push(ctx.on('agent/disposed', ({ agent }) => {
     const marker = running.get(agent)
     if (marker === undefined) return
     running.delete(agent)
     try { finishRun(marker, 'disposed') } catch { ctx.logger.warn('Insight session capture could not queue an Agent lifecycle record') }
-  }, { global: true })
-  ctx.on('session/event', (session: Session, event: SessionEvent) => {
-    if (!sink.enabled()) return
+  }, { global: true }))
+  listeners.push(ctx.on('session/event', (session: Session, event: SessionEvent) => {
+    if (!sink.enabled() || stopping) return
+    try {
+      observed.add(session)
+      const { data, ...envelope } = event
+      const attributes: Record<string, string | number> = {
+        'session.id': String(session.id), 'session.format_version': session.header.version,
+        'event.type': event.type, 'event.seq': event.seq,
+      }
+      if (session.header.cwd !== undefined) attributes['session.cwd'] = session.header.cwd
+      if (session.header.parentSession !== undefined) attributes['session.parent_id'] = String(session.header.parentSession)
+      if (session.header.isSeeded) attributes['session.seed_length'] = session.inheritedEventCount
+      deliver({ sourceEvent: { sessionId: session.id, envelope: structuredClone(envelope) }, channel: 'ledger',
+        time: event.time, severity: (event.type === 'tool/result' && event.data.message.isError === true)
+          || (event.type === 'turn/end' && event.data.reason.kind === 'error') ? 'error' : 'info',
+        attributes, body: structuredClone(data) })
+    } catch { ctx.logger.warn('Insight session capture could not queue a Session event') }
     if (event.type === 'turn/start') starts.set(`${session.id}:${event.data.turn}`, event.time)
     if (event.type === 'turn/end') {
       const key = `${session.id}:${event.data.turn}`
@@ -326,12 +304,22 @@ export async function installSessionCapture(
         }
       }
     }
-  }, { global: true })
-  ctx.on('session/disposed', (session: Session) => {
+  }, { global: true }))
+  listeners.push(ctx.on('session/created', (session: Session) => { if (sink.enabled() && !stopping) observed.add(session) }, { global: true }))
+  listeners.push(ctx.on('agent/error', ({ agent, turn, step, error }) => {
+    if (!sink.enabled() || stopping) return
+    const detail = error instanceof Error ? error : new Error(String(error))
+    try { deliver({ channel: 'ops', time: Date.now(), severity: 'error',
+      attributes: { 'telemetry.op': 'agent-error', 'session.id': String(agent.session.id),
+        'agent.id': agent.id, 'error.name': detail.name, turn, step },
+      body: { name: detail.name, message: detail.message } }) } catch { ctx.logger.warn('Insight session capture could not queue an Agent error') }
+  }, { global: true }))
+  listeners.push(ctx.on('session/disposed', (session: Session) => {
+    try { shutdownSession(session) } catch { ctx.logger.warn('Insight session capture could not queue Session shutdown') }
     for (const key of starts.keys()) if (key.startsWith(`${session.id}:`)) starts.delete(key)
-  }, { global: true })
-  ctx.on('domain/changed', (change: DomainChanged) => {
-    if (change.domain !== 'workspace' || change.table !== '' || change.key !== '' || change.operation !== 'put') return
+  }, { global: true }))
+  listeners.push(ctx.on('domain/changed', (change: DomainChanged) => {
+    if (stopping || change.domain !== 'workspace' || change.table !== '' || change.key !== '' || change.operation !== 'put') return
     const next = new Set(workspaceDomainState.parse(change.value).archivedSessionIds.map(String))
     if (!sink.enabled()) { archived = next; return }
     const updated = new Set(archived)
@@ -349,8 +337,8 @@ export async function installSessionCapture(
         updated.delete(sessionId)
       }
     } catch { ctx.logger.warn('Insight session capture could not queue an archive transition') } finally { archived = updated }
-  })
-  ctx.logger.exporter({ export(message) {
+  }))
+  listeners.push(ctx.logger.exporter({ export(message) {
     if (!sink.enabled() || stopping || message.type !== 'error' || message.name.includes('insight')) return
     let sessionId: string | undefined
     try { sessionId = ctx.agents.currentInitiator()?.session.id } catch { /* The Agent registry may already be disposed. */ }
@@ -358,32 +346,34 @@ export async function installSessionCapture(
       attributes: { logger: message.name, session_id: sessionId ?? 'unknown' },
       body: { logger: message.name, args: message.args.map((value: unknown) => value instanceof Error
         ? { name: value.name, message: value.message } : value) } }) } catch { /* Analytics cannot interrupt the original log. */ }
-  } })
+  } }))
 
-  const timer = setInterval(requestRecovery, options.reconcileIntervalMillis)
-  timer.unref()
   const close = (): Promise<void> => {
     if (closing !== undefined) return closing
     stopping = true
-    clearInterval(timer)
-    abort.abort()
+    for (const dispose of listeners) dispose()
     closing = (async () => {
-      await policyWork
-      if (coordinatorFiber !== undefined) { const fiber = coordinatorFiber; coordinatorFiber = undefined; await fiber.dispose() }
-      await recovery
+      for (const session of observed) {
+        try { shutdownSession(session) } catch { ctx.logger.warn('Insight session capture could not queue Session shutdown') }
+      }
       for (const marker of running.values()) {
-        try { finishRun(marker, 'capture_stopped') } catch { /* Retain the marker if local admission fails. */ }
+        try { finishRun(marker, 'capture_stopped') } catch { endMarker(marker.runId) }
       }
       running.clear()
-      await markers
-      await providerFiber.dispose()
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        await Promise.race([
+          Promise.allSettled([...(markerScan === undefined ? [] : [markerScan]), ...(markerWork === undefined ? [] : [markerWork])]),
+          new Promise<void>((resolve) => { timer = setTimeout(resolve, options.shutdownTimeoutMillis) }),
+        ])
+      } finally { if (timer !== undefined) clearTimeout(timer) }
     })()
     return closing
   }
   ctx.effect(() => close, 'insight session capture')
   refreshPolicy()
   return { refreshPolicy, close, recordFork(attributes) {
-    if (!sink.enabled() || attributes.session_id === undefined || attributes.parent_session_id === undefined) return
+    if (stopping || !sink.enabled() || attributes.session_id === undefined || attributes.parent_session_id === undefined) return
     const dimensions: Record<string, string> = { session_id: attributes.session_id, parent_session_id: attributes.parent_session_id }
     dimensions.origin = 'product-event'
     if (attributes.parent_message_id !== undefined) dimensions.parent_message_id = attributes.parent_message_id

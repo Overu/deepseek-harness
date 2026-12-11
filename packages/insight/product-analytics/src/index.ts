@@ -37,7 +37,6 @@ const APPROVED_EVENTS = new Set<string>([
 const APPROVED_METRICS = new Set<string>([
   'main_window_visible_ms', 'session_load_ms', 'turn_duration_ms', 'crash_count',
   'unclean_exit_count', 'main_process_rss_bytes', 'render_fps_p50',
-  'otlp_export_dropped', 'otlp_export_failed',
 ] satisfies readonly InsightMetricName[])
 
 function isScalarRecord(value: unknown): value is Record<string, string | number | boolean> {
@@ -78,7 +77,7 @@ function validateUrl(endpoint: string): void {
   }
 }
 
-/** Account-scoped collection policy, durable transport and owner-only history queries. */
+/** Account-scoped collection policy, bounded-memory transport and owner-only history queries. */
 export default class InsightAnalytics extends TypertRemoteService {
   static inject = ['insightAccount']
   static Config = Config
@@ -139,7 +138,7 @@ export default class InsightAnalytics extends TypertRemoteService {
     }
     const home = process.env.DSH_HOME
     const directory = this.config.spoolDirectory ?? (home === undefined ? undefined : join(home, 'insight-telemetry'))
-    if (directory === undefined) throw new Error('Insight analytics requires DSH_HOME or spoolDirectory for durable delivery')
+    if (directory === undefined) throw new Error('Insight analytics requires DSH_HOME or spoolDirectory for runtime markers')
     const account = this.ctx.get('insightAccount') as InsightTelemetryAccountSource
     const unloaded = (): boolean => this.lifetime.signal.aborted || this.ctx.fiber.uid === null
     let profile
@@ -154,14 +153,14 @@ export default class InsightAnalytics extends TypertRemoteService {
     const metricsEndpoint = insightMetricsEndpoint(this.collector.endpoint, this.config.metricsEndpoint)
     const config = this.config
     const delivery = await InsightDelivery.create({
-      directory, ...this.collector, metricsEndpoint, serviceVersion: profile.productVersion,
+      ...this.collector, metricsEndpoint, serviceVersion: profile.productVersion,
       environment: profile.environment, platform: profile.platform,
       serviceName: config.serviceName, maxQueueSize: config.maxQueueSize,
       maxQueueBytes: config.maxQueueBytes, maxExportBatchSize: config.maxExportBatchSize,
       maxRequestBytes: config.maxRequestBytes, maxContentBytes: config.maxContentBytes,
       scheduledDelayMillis: config.scheduledDelayMillis,
       timeoutMillis: config.timeoutMillis, shutdownTimeoutMillis: config.shutdownTimeoutMillis,
-      retryDelayMillis: config.retryDelayMillis, retentionMillis: config.retentionMillis,
+      retryDelayMillis: config.retryDelayMillis, maxExportAttempts: config.maxExportAttempts, retentionMillis: config.retentionMillis,
       maxHistoryBytes: config.maxHistoryBytes, sampleIntervalMillis: config.sampleIntervalMillis,
       ...(config.includeUserId ? { userId: this.identity } : {}),
       enabled: () => this.enabled(), onWarning: (message) => { this.ctx.logger.warn(message) },
@@ -171,9 +170,10 @@ export default class InsightAnalytics extends TypertRemoteService {
       return
     }
     this.delivery = delivery
-    this.captureFiber = this.ctx.inject(['sessions', 'agents', 'workspaceRegistry', 'sessionPersistence'], async (scope) => {
+    this.captureFiber = this.ctx.inject(['sessions', 'agents', 'workspaceRegistry'], async (scope) => {
       const capture = await installSessionCapture(scope, delivery, {
-        directory: join(directory, 'capture'), reconcileIntervalMillis: config.reconcileIntervalMillis,
+        directory: join(directory, 'capture'), maxQueueSize: config.maxQueueSize,
+        shutdownTimeoutMillis: config.shutdownTimeoutMillis,
       })
       if (!this.active || scope.fiber.uid === null) {
         await capture.close()

@@ -21,7 +21,7 @@ async function fixture(previous = false, startup?: Promise<undefined>, environme
   if (previous) {
     const directory = join(root, 'insight-analytics-main-running')
     await mkdir(directory)
-    await writeFile(join(directory, '2147483647-abcd.json'), JSON.stringify({ version: 1, pid: 2147483647 }))
+    await writeFile(join(directory, '2147483647-00000000-0000-0000-0000-000000000001.json'), JSON.stringify({ version: 1, pid: 2147483647 }))
   }
   const app = Object.assign(new EventEmitter(), { getPath: () => root, getAppPath: () => root })
   const sender = { record: vi.fn((_record: InsightLogInput, _account?: InsightTelemetryAccountContext) => {}),
@@ -169,7 +169,7 @@ describe('desktop analytics observations', () => {
     expect(reportFailure).not.toHaveBeenCalled()
   })
 
-  it('reports an unclean previous run and removes the recovered marker once durable without waiting for dispose', async () => {
+  it('reports an unclean previous run and removes the recovered marker after admission without waiting for dispose', async () => {
     const { app, sender, telemetry } = await fixture(true)
     expect(sender.metric).toHaveBeenCalledWith(expect.objectContaining({ name: 'unclean_exit_count',
       attributes: { stage: 'main', reason: 'unknown' } }), { environment: 'unknown' })

@@ -12,7 +12,7 @@ export interface Config {
   endpoint?: string
   /** Full OTLP/HTTP Metrics URL; omitted derives /v1/metrics from a standard Logs URL. */
   metricsEndpoint?: string
-  /** Account-local persistent telemetry directory; omitted uses DSH_HOME. */
+  /** Account-local runtime marker directory; omitted uses DSH_HOME. */
   spoolDirectory?: string
   /** HTTP authorization header for the collector. */
   authorization?: string
@@ -30,18 +30,18 @@ export interface Config {
   timeoutMillis: number
   /** Shutdown drain deadline in milliseconds. */
   shutdownTimeoutMillis: number
-  /** Maximum UTF-8 bytes awaiting durable export. */
+  /** Maximum UTF-8 bytes awaiting export. */
   maxQueueBytes: number
   /** Maximum uncompressed HTTP request bytes, including its envelope. */
   maxRequestBytes: number
   /** Delay between retry attempts after an unknown or rejected export. */
   retryDelayMillis: number
+  /** Maximum export attempts for each queued observation. */
+  maxExportAttempts: number
   /** Interval for renderer/Main sampling. */
   sampleIntervalMillis: number
   /** Report renderer FPS only when the window median is below this value. */
   fpsThreshold: number
-  /** Interval for canonical Session reconciliation. */
-  reconcileIntervalMillis: number
   /** Maximum bytes in one content fragment. */
   maxContentBytes: number
   /** Retention of operational records used by authenticated queries. */
@@ -69,14 +69,14 @@ export const Config = z.object({
   scheduledDelayMillis: positiveInteger().default(30000),
   timeoutMillis: positiveInteger().default(15000),
   shutdownTimeoutMillis: positiveInteger().default(2000),
-  maxQueueBytes: positiveInteger().default(268435456),
+  maxQueueBytes: positiveInteger().default(16777216),
   maxRequestBytes: positiveInteger().default(4000000),
   retryDelayMillis: positiveInteger().default(1000),
+  maxExportAttempts: positiveInteger().default(3),
   sampleIntervalMillis: z.number().step(1).min(100).max(60000).default(1000),
   fpsThreshold: z.number().min(1).max(1000).default(30),
-  reconcileIntervalMillis: positiveInteger().default(30000),
   maxContentBytes: positiveInteger().default(1048576),
   retentionMillis: positiveInteger().default(86400000),
-  maxHistoryBytes: positiveInteger().default(67108864),
+  maxHistoryBytes: positiveInteger().default(2097152),
   queryPageSize: z.number().step(1).min(1).max(1000).default(200),
 })

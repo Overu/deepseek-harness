@@ -59,10 +59,10 @@ it('stays inactive without collector configuration and never creates delivery', 
 })
 
 it('binds delivery to the Host account and discards Client-supplied user IDs', async () => {
-  const { ctx, home } = await setup({ ...collector, enabled: true })
+  const { ctx } = await setup({ ...collector, enabled: true })
   expect(delivery.create).toHaveBeenCalledOnce()
   expect(delivery.create.mock.calls[0]?.[0]).toMatchObject({
-    directory: join(home, 'spool'), userId: 'host-user', endpoint: collector.endpoint,
+    userId: 'host-user', endpoint: collector.endpoint,
     metricsEndpoint: 'http://127.0.0.1:4318/v1/metrics', authorization: collector.authorization,
     environment: 'test', serviceVersion: 'profile-version', platform: process.platform,
   })
@@ -134,7 +134,7 @@ it('shuts down a delivery created after analytics has already unloaded', async (
     await finishCreate.promise
     return {
       record: delivery.record, metric: delivery.metric, readRecords: delivery.readRecords,
-      shutdown: lateShutdown, whenDurable: async () => {}, enabled: () => true, userId: () => 'account-user',
+      shutdown: lateShutdown, enabled: () => true, userId: () => 'account-user',
     }
   })
   const fiber = ctx.plugin(Analytics, { ...collector, enabled: true, spoolDirectory: join(home, 'spool') })

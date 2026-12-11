@@ -133,6 +133,8 @@ describe('Insight history queries', () => {
       'account', 10, async () => [], () => true)
     const result = await service.sessionErrors('s1')
     expect(result.incomplete).toContain('runtime-history-incomplete')
+    expect(result.incomplete).toContain('runtime-history-memory-only')
+    expect(result.incomplete).toContain('runtime-history-retention-limited')
     expect(result.items[0]?.event).not.toContain('https://private/img.png')
     expect(parseJson(result.items[0]!.event)).toMatchObject({ data: { stream: [{ chunk: { block: { type: 'image', omitted: true } } }, {}] } })
   })
