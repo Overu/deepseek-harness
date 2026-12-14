@@ -22,6 +22,12 @@ it('loads the authenticated catalog through its own route without the Canvas bun
     profile: { packages: [{ dir: fileURLToPath(new URL('..', import.meta.url)), enabled: true }] },
   })
   try {
+    const localSkill = join(scaffold.harnessHome, 'skills', 'local-catalog-fixture')
+    await mkdir(localSkill, { recursive: true })
+    await writeFile(join(localSkill, 'SKILL.md'), '---\nname: local-catalog-fixture\ndescription: Local fixture\n---\n')
+    const catalogue = await scaffold.hostFetch('/insight-skill-center/api/skills?businessChannel=A&source=OFFICIAL&page=1&pageSize=50')
+    expect(catalogue.status).toBe(200)
+    expect(await catalogue.text()).toContain('Account catalog skill')
     const browser = await chromium.launch()
     try {
       const page = await newEnglishPage(browser)
@@ -49,6 +55,8 @@ it('loads the authenticated catalog through its own route without the Canvas bun
       expect(categoryResponse.status()).toBe(200)
       expect(await categoryResponse.json()).toMatchObject({ code: 'SUCCESS', data: { records: CATEGORY_FIXTURE } })
       expect(await categoryResponse.text()).not.toContain('catalog-fixture-token')
+      await page.getByRole('tab', { name: 'Custom skills', exact: true }).click()
+      await page.getByRole('button', { name: 'local-catalog-fixture, View details', exact: true }).waitFor({ timeout: 10_000 })
       const canvas = await page.request.get(new URL('/desktop-canvas/api/legacy/game-ai-editor-center/api/skills', page.url()).href)
       expect(canvas.status()).toBe(404)
     } finally {

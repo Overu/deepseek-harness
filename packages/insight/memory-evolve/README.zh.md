@@ -38,7 +38,7 @@ bundle patch 插入保留的 `dsh-memory-evolve` 插件标识符。profile 组�
 <details>
 <summary>实现细节——点击展开</summary>
 
-上游 Host 仅以 JavaScript 分发，因此固定快照位于 [`src/host/`](src/host/) 而非生成的 `lib/`。构建会复制该模块树而不将其打包，从而保留包相对运行时资源。每条浏览器路由在读取或修改本地状态前均要求 owner Peer。Peer 被撤销时关闭活动响应，认证不可用时返回 503。Client 使用 DSH 工作区导航完成会话跳转。Memory Evolve 仅随 Insight 客户端更新，不会读取或修改 DSH Git checkout。
+上游 Host 仅以 JavaScript 分发，因此固定快照位于 [`src/host/`](src/host/) 而非生成的 `lib/`。构建会复制该模块树而不将其打包，从而保留包相对运行时资源。每条浏览器路由在读取或修改本地状态前均要求 WebServer 已准入的 owner Peer。Peer 被撤销时关闭活动响应，认证不可用时返回 503。Client 使用 DSH 工作区导航完成会话跳转。Memory Evolve 仅随 Insight 客户端更新，不会读取或修改 DSH Git checkout。
 
 </details>
 

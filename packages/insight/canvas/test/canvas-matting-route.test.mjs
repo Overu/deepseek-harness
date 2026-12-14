@@ -2,7 +2,9 @@ import { admitBrowser } from './fixtures/browser-admission.mjs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createServer } from 'node:http'
-import { mattingHandler, authorizedMattingSource } from '../src/host/matting-route.ts'
+import { mattingHandler as createHandler, authorizedMattingSource } from '../src/host/matting-route.ts'
+import { withBrowserAdmission } from './fixtures/browser-admission.mjs'
+const mattingHandler = withBrowserAdmission(createHandler)
 const path='/desktop-canvas/api/legacy/game-ai-editor-center/api/desktop/matting'
 const source='https://assets.example/product.png',input={canvasId:'103334',sourceNodeId:'source',outputIndex:0,expectedSourceUrl:source}
 const envelope={code:'SUCCESS',data:{data:JSON.stringify({nodes:[{id:'source',type:'image',data:{value:source,product:[]}}]})}}

@@ -5,7 +5,9 @@ import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { pageHandler } from '../src/host/page-route.ts'
+import { pageHandler as createHandler } from '../src/host/page-route.ts'
+import { withBrowserAdmission } from './fixtures/browser-admission.mjs'
+const pageHandler = withBrowserAdmission(createHandler)
 
 function response() {
   return Object.assign(new BrowserResponseEvents(), {

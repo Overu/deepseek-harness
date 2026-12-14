@@ -2,7 +2,9 @@ import { admitBrowser } from './fixtures/browser-admission.mjs'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import test from 'node:test'
-import { snapshotHandler } from '../src/host/snapshot-route.ts'
+import { snapshotHandler as createHandler } from '../src/host/snapshot-route.ts'
+import { withBrowserAdmission } from './fixtures/browser-admission.mjs'
+const snapshotHandler = withBrowserAdmission(createHandler)
 
 function response() {
   const emitter = new EventEmitter()

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { EventEmitter } from 'node:events'
+import { EventEmitter, getEventListeners } from 'node:events'
 import test from 'node:test'
 import { authorizeMemoryRequest } from '../src/host/insight-auth.js'
 
@@ -14,58 +14,47 @@ function response() {
   })
 }
 
-function context(admission) {
-  return { get: () => ({ admit: () => admission }) }
+function owner(signal = new AbortController().signal) {
+  return { principal: { kind: 'owner' }, signal }
 }
 
-test('allows a request admitted by the DSH connection service', () => {
+test('allows the owner Peer admitted by WebServer', () => {
   const res = response()
-  const allowed = authorizeMemoryRequest(context({ peer: { principal: { kind: 'owner' }, signal: new AbortController().signal } }), {}, res)
-  assert.equal(allowed, true)
+  assert.equal(authorizeMemoryRequest(owner(), res), true)
   assert.equal(res.status, undefined)
-  assert.equal(res.ended, false)
   res.end()
 })
 
-test('writes the source or authentication rejection before ending the response', () => {
-  for (const status of [401, 403, 503]) {
+test('rejects missing, revoked, and non-owner Peers', () => {
+  const lifetime = new AbortController()
+  lifetime.abort()
+  for (const [peer, status] of [
+    [undefined, 401], [owner(lifetime.signal), 401],
+    [{ principal: { kind: 'guest' }, signal: new AbortController().signal }, 403],
+  ]) {
     const res = response()
-    assert.equal(authorizeMemoryRequest(context({ rejection: status }), {}, res), false)
+    assert.equal(authorizeMemoryRequest(peer, res), false)
     assert.equal(res.status, status)
     assert.equal(res.ended, true)
   }
 })
 
-test('rejects when the connection service is unavailable', () => {
-  const res = response()
-  assert.equal(authorizeMemoryRequest({ get: () => undefined }, {}, res), false)
-  assert.equal(res.status, 503)
-  assert.equal(res.ended, true)
-})
-
 test('revoking a Peer closes admitted responses and rejects later requests', () => {
-  const peer = new AbortController(), ctx = context({ peer: { principal: { kind: 'owner' }, signal: peer.signal } }), res = response()
-  assert.equal(authorizeMemoryRequest(ctx, {}, res), true)
-  peer.abort()
+  const lifetime = new AbortController(), peer = owner(lifetime.signal), res = response()
+  assert.equal(authorizeMemoryRequest(peer, res), true)
+  assert.equal(getEventListeners(lifetime.signal, 'abort').length, 1)
+  lifetime.abort()
   assert.equal(res.destroyed, true)
+  assert.equal(getEventListeners(lifetime.signal, 'abort').length, 0)
   const later = response()
-  assert.equal(authorizeMemoryRequest(ctx, {}, later), false)
+  assert.equal(authorizeMemoryRequest(peer, later), false)
   assert.equal(later.status, 401)
 })
 
 test('finishing a response removes its Peer listener', () => {
-  const peer = new AbortController(), res = response()
-  assert.equal(authorizeMemoryRequest(context({ peer: { principal: { kind: 'owner' }, signal: peer.signal } }), {}, res), true)
+  const lifetime = new AbortController(), res = response()
+  assert.equal(authorizeMemoryRequest(owner(lifetime.signal), res), true)
   res.end()
-  peer.abort()
+  lifetime.abort()
   assert.equal(res.destroyed, false)
-})
-
-
-test('an authenticated non-owner Peer cannot access account Memory state', () => {
-  const res = response()
-  assert.equal(authorizeMemoryRequest(context({ peer: {
-    principal: { kind: 'guest' }, signal: new AbortController().signal,
-  } }), {}, res), false)
-  assert.equal(res.status, 403)
 })

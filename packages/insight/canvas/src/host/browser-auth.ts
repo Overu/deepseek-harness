@@ -1,24 +1,18 @@
-/** Canvas HTTP admission follows Connection's Host, Origin, credential and Peer policy. */
-import type { IncomingMessage, ServerResponse } from 'node:http'
-import type { HostConnectionHandle } from '@deepseek-ai/dsh-client-connection'
-
-/** Connection's current request admission service. */
-export type BrowserConnection = Pick<HostConnectionHandle, 'admit'>
+/** Canvas HTTP access is restricted to a live owner Peer admitted by WebServer. */
+import type { ServerResponse } from 'node:http'
+import type { PeerScope } from '@deepseek-ai/dsh-client-connection'
 
 /**
- * Admit a browser request and close its response when the admitted Peer is revoked.
- * @param connection - Connection owning source checks and credential verification.
- * @param request - Current HTTP request.
- * @param response - Response retained until finish or close; omitted for later admission checks.
- * @returns rejection status, or undefined while the request represents a live Peer.
+ * Restrict a request to the owner and close its response when the Peer is revoked.
+ * @param peer - Peer already admitted by WebServer.
+ * @param response - Response retained until finish or close.
+ * @returns rejection status, or undefined while the owner Peer is live.
  */
-export function browserRejection(connection: BrowserConnection, request: IncomingMessage,
-  response?: ServerResponse): 401 | 403 | 503 | undefined {
-  const admission = connection.admit(request)
-  if ('rejection' in admission) return admission.rejection
-  if (admission.peer.principal.kind !== 'owner') return 403
-  const { signal } = admission.peer
-  if (signal.aborted) return 401
+export function browserRejection(peer: PeerScope | undefined, response?: ServerResponse): 401 | 403 | undefined {
+  if (peer === undefined || peer.signal.aborted) return 401
+  // oxlint-disable-next-line typescript/no-unnecessary-condition -- other packages can add non-owner Principal kinds.
+  if (peer.principal.kind !== 'owner') return 403
+  const { signal } = peer
   if (response !== undefined) {
     const revoke = (): void => { response.destroy() }
     const cleanup = (): void => {

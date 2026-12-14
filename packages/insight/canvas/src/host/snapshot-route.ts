@@ -1,4 +1,5 @@
-import { browserRejection, type BrowserConnection } from './browser-auth.ts'
+import { browserRejection } from './browser-auth.ts'
+import type { PeerScope } from '@deepseek-ai/dsh-client-connection'
 import { registerCanvasRoute, type CanvasActivities } from './activities.ts'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
@@ -17,11 +18,10 @@ function send(res: ServerResponse, status: number, body: object): void {
 
 /** Authenticated read-only route shared by the first embedded page. */
 export function snapshotHandler(
-  connection: BrowserConnection,
   read: (id: CanvasId, signal: AbortSignal) => Promise<CanvasSnapshot>,
 ) {
-  return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    const rejection = browserRejection(connection, req, res)
+  return async (req: IncomingMessage, res: ServerResponse, peer?: PeerScope): Promise<void> => {
+    const rejection = browserRejection(peer, res)
     if (rejection !== undefined) { send(res, rejection, { error: 'browser session required' }); return }
     if (req.method !== 'GET') { send(res, 405, { error: 'GET required' }); return }
     const id = parseCanvasId(new URL(req.url ?? '/', 'http://localhost').searchParams.get('id'))
@@ -43,7 +43,6 @@ export function snapshotHandler(
 
 export function registerSnapshotRoute(ctx: Context, tokenProvider: (signal?: AbortSignal) => Promise<string>,
   activities?: CanvasActivities): void {
-  const connection = ctx.connection
-  const handler = snapshotHandler(connection, (id, signal) => fetchCanvas(id, tokenProvider, fetch, signal))
+  const handler = snapshotHandler((id, signal) => fetchCanvas(id, tokenProvider, fetch, signal))
   ctx.effect(() => registerCanvasRoute(ctx, activities, { kind: 'exact', path: PATH, handler }), 'desktop-canvas: snapshot')
 }

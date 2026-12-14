@@ -3,7 +3,9 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { createServer, request as httpRequest } from 'node:http'
 import test from 'node:test'
-import { downloadHandler } from '../src/host/download-route.ts'
+import { downloadHandler as createHandler } from '../src/host/download-route.ts'
+import { withBrowserAdmission } from './fixtures/browser-admission.mjs'
+const downloadHandler = withBrowserAdmission(createHandler)
 
 const URL = 'https://assets.example.test/original.png?signature=private'
 const PUBLIC = [{ address: '8.8.8.8', family: 4 }]

@@ -1,7 +1,7 @@
 /** Authenticated, read-only skill catalogue forwarding owned by skill center. */
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
-import type { HostConnectionHandle } from '@deepseek-ai/dsh-client-connection'
+import type { PeerScope } from '@deepseek-ai/dsh-client-connection'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import { desktopServiceEnvironment, InsightAccountAccessError } from '@insight-ai/desktop-integration/host'
 import type { Config } from '../config.ts'
@@ -9,7 +9,6 @@ import { SKILL_CATALOG_PATH, SKILL_CATEGORIES_PATH } from '../shared/catalog-api
 
 /** Inputs needed by the authenticated read-only catalogue route. */
 interface CatalogRouteDependencies {
-  readonly connection: Pick<HostConnectionHandle, 'admit'>
   readonly token: (signal: AbortSignal) => Promise<string>
   readonly register: (route: WebRoute) => () => void
   readonly gatewayOrigin: string
@@ -95,12 +94,12 @@ export function startSkillCatalogRoute(dependencies: CatalogRouteDependencies): 
   const lifetime = new AbortController()
   const pending = new Set<Promise<void>>()
   const responses = new Set<ServerResponse>()
-  const handle = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
-    const admission = dependencies.connection.admit(request)
-    if ('rejection' in admission) { fail(response, admission.rejection, 'BROWSER_SESSION_REQUIRED'); return }
-    if (admission.peer.principal.kind !== 'owner') { fail(response, 403, 'BROWSER_SESSION_REQUIRED'); return }
-    const peer = admission.peer.signal
-    if (peer.aborted) { fail(response, 401, 'BROWSER_SESSION_REQUIRED'); return }
+  const handle = async (request: IncomingMessage, response: ServerResponse, admitted?: PeerScope): Promise<void> => {
+    if (admitted === undefined) { fail(response, 503, 'BROWSER_SESSION_REQUIRED'); return }
+    // oxlint-disable-next-line typescript/no-unnecessary-condition -- other packages merge non-owner kinds into PrincipalMap.
+    if (admitted.principal.kind !== 'owner') { fail(response, 403, 'BROWSER_SESSION_REQUIRED'); return }
+    if (admitted.signal.aborted) { fail(response, 401, 'BROWSER_SESSION_REQUIRED'); return }
+    const peer = admitted.signal
     if (request.method !== 'GET') { fail(response, 405, 'METHOD_NOT_ALLOWED'); return }
     const path = upstreamPath(request)
     if (path === undefined) { fail(response, 400, 'INVALID_CATALOG_REQUEST'); return }
@@ -149,10 +148,10 @@ export function startSkillCatalogRoute(dependencies: CatalogRouteDependencies): 
       response.removeListener('close', onClose)
     }
   }
-  const routeHandler: WebRoute['handler'] = async (request, response) => {
+  const routeHandler: WebRoute['handler'] = async (request, response, peer) => {
     if (lifetime.signal.aborted) { fail(response, 503, 'CATALOG_UNAVAILABLE'); return }
     responses.add(response)
-    const work = handle(request, response)
+    const work = handle(request, response, peer)
     pending.add(work)
     try { await work } finally { pending.delete(work); responses.delete(response) }
   }
@@ -188,7 +187,6 @@ export function registerSkillCatalogRoute(ctx: Context, config: Config): void {
   const environment = process.env.DSH_INSIGHT_SERVICE_ENVIRONMENT
   if (environment !== 'test' && environment !== 'production') throw new Error('Invalid Insight service environment')
   ctx.effect(() => startSkillCatalogRoute({
-    connection: ctx.connection,
     token: signal => ctx.insightAccount.getAccessToken(signal),
     register: route => ctx.webServer.register(route),
     gatewayOrigin: desktopServiceEnvironment(environment).gatewayOrigin,

@@ -1,4 +1,5 @@
-import { browserRejection, type BrowserConnection } from './browser-auth.ts'
+import { browserRejection } from './browser-auth.ts'
+import type { PeerScope } from '@deepseek-ai/dsh-client-connection'
 import { registerCanvasRoute, type CanvasActivities } from './activities.ts'
 import { lookup as dnsLookup } from 'node:dns/promises'
 import type { ClientRequest, IncomingMessage, ServerResponse } from 'node:http'
@@ -169,13 +170,13 @@ async function streamResource(url: URL, address: Address, deps: DownloadDependen
 }
 
 /** Download only persisted resources from a canvas authorized by the current desktop identity. */
-export function downloadHandler(connection: BrowserConnection, overrides: Pick<DownloadDependencies,
+export function downloadHandler(overrides: Pick<DownloadDependencies,
   'readCanvas'> & Partial<DownloadDependencies>) {
   const deps: DownloadDependencies = { lookup: hostname => dnsLookup(hostname, { all: true, order: 'verbatim' }),
     resolvePublic: resolvePublicImageHost,
     request: httpsRequest, maxBytes: 512 * 1024 * 1024, timeoutMs: 5 * 60 * 1000, ...overrides }
-  return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    const rejection = browserRejection(connection, req, res)
+  return async (req: IncomingMessage, res: ServerResponse, peer?: PeerScope): Promise<void> => {
+    const rejection = browserRejection(peer, res)
     if (rejection !== undefined) { req.resume(); answer(res, rejection); return }
     if (req.method !== 'POST') { req.resume(); answer(res, 405); return }
     if ((req.headers['content-type'] ?? '').split(';', 1)[0].trim().toLowerCase() !== 'application/json') {
@@ -206,8 +207,7 @@ export function downloadHandler(connection: BrowserConnection, overrides: Pick<D
 
 export function registerDownloadRoute(ctx: Context, tokenProvider: (signal?: AbortSignal) => Promise<string>,
   activities?: CanvasActivities): void {
-  const connection = ctx.connection
   ctx.effect(() => registerCanvasRoute(ctx, activities, { kind: 'exact', path: PATH,
-    handler: downloadHandler(connection, { readCanvas: (id, signal) => requestCanvasJson('get', { id }, signal, {
+    handler: downloadHandler({ readCanvas: (id, signal) => requestCanvasJson('get', { id }, signal, {
       tokenProvider }) }) }), 'desktop-canvas: download')
 }

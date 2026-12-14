@@ -86,6 +86,16 @@ describe('Insight Desktop profile composition', () => {
     },
   )
 
+  it('uses the bundle image limit step for saved profiles and respects explicit overrides', () => {
+    const saved = {
+      requestTimeoutMs: 10_000, serviceEnvironment: 'test' as const,
+      skillProxyMaxActiveRequests: 8, skillProxyMaxBufferedRequestBytes: 16_777_216, skillProxyRequestTimeoutMs: 1_250_000,
+    }
+    expect(Integration.Config(saved).imageOffloadCountQuantum).toBe(10)
+    expect(Integration.Config({ ...saved, imageOffloadCountQuantum: 4 }).imageOffloadCountQuantum).toBe(4)
+    expect(() => Integration.Config({ ...saved, imageOffloadCountQuantum: 0 })).toThrow()
+  })
+
   it('rejects an image offload step greater than the request image count limit', () => {
     expect(() => Integration.Config({
       requestTimeoutMs: 10_000, imageOffloadCountQuantum: 51, serviceEnvironment: 'test',

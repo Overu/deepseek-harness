@@ -2,7 +2,9 @@ import { admitBrowser } from './fixtures/browser-admission.mjs'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import test from 'node:test'
-import { modelParamsHandler } from '../src/host/model-params-route.ts'
+import { modelParamsHandler as createHandler } from '../src/host/model-params-route.ts'
+import { withBrowserAdmission } from './fixtures/browser-admission.mjs'
+const modelParamsHandler = withBrowserAdmission(createHandler)
 
 const path = '/desktop-canvas/api/model-params'
 

@@ -3,7 +3,9 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { createServer } from 'node:http'
 import test from 'node:test'
-import { canvasResultHandler } from '../src/host/canvas-result-route.ts'
+import { canvasResultHandler as createHandler } from '../src/host/canvas-result-route.ts'
+import { withBrowserAdmission } from './fixtures/browser-admission.mjs'
+const canvasResultHandler = withBrowserAdmission(createHandler)
 import { parseCanvasResultSource } from '../src/shared/canvas-result-source.ts'
 
 const source = parseCanvasResultSource({ schemaVersion: 1, sessionId: 'session-1', ownerId: 'owner-1', rootCallId: 'root-1', callId: 'child-1', turn: 2, rootCallSeq: 7,

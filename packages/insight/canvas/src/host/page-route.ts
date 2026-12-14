@@ -1,4 +1,5 @@
-import { browserRejection, type BrowserConnection } from './browser-auth.ts'
+import { browserRejection } from './browser-auth.ts'
+import type { PeerScope } from '@deepseek-ai/dsh-client-connection'
 import { registerCanvasRoute, type CanvasActivities } from './activities.ts'
 import { readFile, realpath } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -51,9 +52,9 @@ async function packagedAsset(dist: string, asset: string): Promise<Buffer> {
 }
 
 /** Serve the Vite bundle only after Core browser authentication. */
-export function pageHandler(connection: BrowserConnection, dist = DIST) {
-  return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    const rejection = browserRejection(connection, req, res)
+export function pageHandler(dist = DIST) {
+  return async (req: IncomingMessage, res: ServerResponse, peer?: PeerScope): Promise<void> => {
+    const rejection = browserRejection(peer, res)
     if (rejection !== undefined) { answer(res, rejection); return }
     if (req.method !== 'GET') { answer(res, 405); return }
 
@@ -92,5 +93,5 @@ export function pageHandler(connection: BrowserConnection, dist = DIST) {
 
 export function registerPageRoute(ctx: Context, activities?: CanvasActivities): void {
   ctx.effect(() => registerCanvasRoute(ctx, activities, { kind: 'prefix', path: PREFIX,
-    handler: pageHandler(ctx.connection) }), 'desktop-canvas: page')
+    handler: pageHandler() }), 'desktop-canvas: page')
 }

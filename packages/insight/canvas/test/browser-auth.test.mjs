@@ -4,7 +4,6 @@ import assert from 'node:assert/strict'
 import { EventEmitter, getEventListeners } from 'node:events'
 import test from 'node:test'
 import { browserRejection } from '../src/host/browser-auth.ts'
-import { admitBrowser } from './fixtures/browser-admission.mjs'
 
 function response() {
   return Object.assign(new EventEmitter(), {
@@ -13,31 +12,28 @@ function response() {
   })
 }
 
-test('canvas admission preserves Connection source, credential and availability rejections', () => {
-  const request = { headers: { origin: 'https://example.test' }, url: '/desktop-canvas/view?id=2873' }
-  for (const rejection of [401, 403, 503]) {
-    assert.equal(browserRejection({ admit(value) { assert.equal(value, request); return { rejection } } }, request), rejection)
-  }
-  assert.equal(browserRejection({ admit: () => ({ peer: { principal: { kind: 'guest' }, signal: new AbortController().signal } }) }, request), 403)
+test('canvas requires a live owner Peer', () => {
+  assert.equal(browserRejection(undefined), 401)
+  assert.equal(browserRejection({ principal: { kind: 'guest' }, signal: new AbortController().signal }), 403)
 })
 
 test('revoking an admitted Peer closes its canvas response and removes its listener', () => {
-  const peer = new AbortController(), connection = { admit: admitBrowser(undefined, peer.signal) }, res = response()
-  assert.equal(browserRejection(connection, {}, res), undefined)
+  const lifetime = new AbortController(), peer = { principal: { kind: 'owner' }, signal: lifetime.signal }, res = response()
+  assert.equal(browserRejection(peer, res), undefined)
   assert.equal(getEventListeners(peer.signal, 'abort').length, 1)
-  peer.abort()
+  lifetime.abort()
   assert.equal(res.destroyed, true)
   assert.equal(getEventListeners(peer.signal, 'abort').length, 0)
-  assert.equal(browserRejection(connection, {}), 401)
+  assert.equal(browserRejection(peer), 401)
 })
 
 test('finished or disconnected responses cannot retain Peer listeners', () => {
   for (const event of ['finish', 'close']) {
-    const peer = new AbortController(), res = response()
-    assert.equal(browserRejection({ admit: admitBrowser(undefined, peer.signal) }, {}, res), undefined)
+    const lifetime = new AbortController(), peer = { principal: { kind: 'owner' }, signal: lifetime.signal }, res = response()
+    assert.equal(browserRejection(peer, res), undefined)
     res.emit(event)
     assert.equal(getEventListeners(peer.signal, 'abort').length, 0)
-    peer.abort()
+    lifetime.abort()
     assert.equal(res.destroyed, false)
   }
 })
@@ -52,12 +48,12 @@ test('real Connection admission binds Canvas access to trusted sources and the c
   await authentication.register({ authenticate: request => request.headers.authorization === 'canvas-fixture' ? peer : undefined })
   const headers = { host: '127.0.0.1:3080', origin: 'http://127.0.0.1:3080', authorization: 'canvas-fixture' }
   const request = { method: 'GET', url: '/desktop-canvas/view?id=2873', headers }
-  assert.equal(browserRejection(connection, { ...request, headers: { ...headers, authorization: 'invalid' } }), 401)
-  assert.equal(browserRejection(connection, { ...request, headers: { ...headers, host: 'attacker.example' } }), 403)
-  assert.equal(browserRejection(connection, { ...request, headers: { ...headers, origin: 'https://attacker.example' } }), 403)
+  assert.equal(connection.admit({ ...request, headers: { ...headers, authorization: 'invalid' } }).rejection, 401)
+  assert.equal(connection.admit({ ...request, headers: { ...headers, host: 'attacker.example' } }).rejection, 403)
+  assert.equal(connection.admit({ ...request, headers: { ...headers, origin: 'https://attacker.example' } }).rejection, 403)
   const res = response()
-  assert.equal(browserRejection(connection, request, res), undefined)
+  assert.equal(browserRejection(connection.admit(request).peer, res), undefined)
   await peer.dispose()
   assert.equal(res.destroyed, true)
-  assert.equal(browserRejection(connection, request), 401)
+  assert.equal(browserRejection(connection.admit(request).peer), 401)
 })

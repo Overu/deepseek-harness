@@ -1,19 +1,16 @@
-/** Admit Memory HTTP work under Connection's current source and credential policy. */
-export function authorizeMemoryRequest(ctx, req, res) {
-  const connection = ctx.get('connection')
-  const admission = connection?.admit(req) ?? { rejection: 503 }
-  if ('rejection' in admission || admission.peer.signal.aborted) {
-    const status = 'rejection' in admission ? admission.rejection : 401
-    res.writeHead(status)
+/** Restrict Memory HTTP work to the live owner Peer admitted by WebServer. */
+export function authorizeMemoryRequest(peer, res) {
+  if (!peer || peer.signal.aborted) {
+    res.writeHead(401)
     res.end()
     return false
   }
-  if (admission.peer.principal.kind !== 'owner') {
+  if (peer.principal.kind !== 'owner') {
     res.writeHead(403)
     res.end()
     return false
   }
-  const signal = admission.peer.signal
+  const signal = peer.signal
   const revoke = () => { res.destroy() }
   const cleanup = () => {
     signal.removeEventListener('abort', revoke)

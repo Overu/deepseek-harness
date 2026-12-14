@@ -289,8 +289,8 @@ export function installNotifyWebApi(ctx, deps) {
     cancel = webCtx.effect(() => webCtx.webServer.register({
       kind: 'prefix',
       path: '/memory-evolve/api/notifications',
-      handler: async (req, res) => {
-        if (!authorizeMemoryRequest(webCtx, req, res)) return
+      handler: async (req, res, peer) => {
+        if (!authorizeMemoryRequest(peer, res)) return
         const url = new URL(req.url ?? '/', 'http://localhost')
         const path = url.pathname
         const base = '/memory-evolve/api/notifications'

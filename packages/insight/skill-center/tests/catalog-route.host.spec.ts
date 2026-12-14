@@ -10,6 +10,10 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { startSkillCatalogRoute } from '../src/host/catalog-route.ts'
 import { SKILL_CATALOG_PATH, SKILL_CATEGORIES_PATH } from '../src/shared/catalog-api.ts'
 
+declare module '@deepseek-ai/dsh-typert-protocol' {
+  interface PrincipalMap { catalogTestViewer: { readonly kind: 'catalog-test-viewer' } }
+}
+
 const list = `${SKILL_CATALOG_PATH}?businessChannel=A&source=OFFICIAL&page=1&pageSize=50`
 const categories = `${SKILL_CATEGORIES_PATH}?businessChannels=A`
 const json = (value: object) => Response.json(value)
@@ -22,6 +26,8 @@ function browserPeer(signal = new AbortController().signal): PeerScope {
 async function fixture(options: {
   rejection?: 401 | 403 | 503
   peer?: AbortSignal
+  omitPeer?: boolean
+  viewer?: boolean
   token?: (signal: AbortSignal) => Promise<string>
   transport?: typeof fetch
   timeoutMs?: number
@@ -30,14 +36,12 @@ async function fixture(options: {
 } = {}) {
   const routes = new Map<string, WebRoute>()
   const peer = browserPeer(options.peer)
+  const admitted: PeerScope = options.viewer ? { ...peer, principal: { kind: 'catalog-test-viewer' } } : peer
   onTestFinished(() => peer.ctx.fiber.dispose())
   const token = vi.fn(options.token ?? (() => Promise.resolve('account-token')))
   const transport = vi.fn(options.transport ?? (() => Promise.resolve(json({ code: 'SUCCESS', data: {} }))))
   const dispose = startSkillCatalogRoute({
-    connection: { admit() {
-      if (options.rejection !== undefined) return { rejection: options.rejection }
-      return { peer }
-    } }, token, transport,
+    token, transport,
     gatewayOrigin: options.gatewayOrigin ?? 'https://gapi-test.insight-aigc.com',
     timeoutMs: options.timeoutMs ?? 5000, maxResponseBytes: options.maxResponseBytes ?? 1024,
     register(value) { routes.set(value.path, value); return () => { routes.delete(value.path) } },
@@ -46,7 +50,8 @@ async function fixture(options: {
     const path = (request.url ?? '').split('?')[0] ?? ''
     const route = [...routes.values()].find(value => path.startsWith(value.path))
     if (route === undefined) { response.writeHead(404); response.end(); return }
-    void route.handler(request, response)
+    if (options.rejection !== undefined) { response.writeHead(options.rejection); response.end(); return }
+    void route.handler(request, response, options.omitPeer ? undefined : admitted)
   })
   await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve) })
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
@@ -63,7 +68,7 @@ describe('skill catalogue route', () => {
     const register = vi.fn<(route: WebRoute) => () => void>()
       .mockReturnValueOnce(release).mockImplementationOnce(() => { throw new Error('registration failed') })
     expect(() => startSkillCatalogRoute({
-      connection: { admit: () => ({ peer: browserPeer() }) }, token: () => Promise.resolve('token'),
+      token: () => Promise.resolve('token'),
       register, gatewayOrigin: 'https://example.com', timeoutMs: 1000, maxResponseBytes: 1024, transport: fetch,
     })).toThrow('registration failed')
     expect(release).toHaveBeenCalledOnce()
@@ -115,6 +120,20 @@ describe('skill catalogue route', () => {
   it.each([401, 403, 503] as const)('denies browser rejection %s before obtaining credentials', async (rejection) => {
     const { url, token, transport } = await fixture({ rejection })
     expect((await fetch(`${url}${list}`)).status).toBe(rejection)
+    expect(token).not.toHaveBeenCalled()
+    expect(transport).not.toHaveBeenCalled()
+  })
+
+  it('does not read account credentials when the server supplies no Peer', async () => {
+    const { url, token, transport } = await fixture({ omitPeer: true })
+    expect((await fetch(`${url}${list}`)).status).toBe(503)
+    expect(token).not.toHaveBeenCalled()
+    expect(transport).not.toHaveBeenCalled()
+  })
+
+  it('rejects non-owner Peers before reading account credentials', async () => {
+    const { url, token, transport } = await fixture({ viewer: true })
+    expect((await fetch(`${url}${list}`)).status).toBe(403)
     expect(token).not.toHaveBeenCalled()
     expect(transport).not.toHaveBeenCalled()
   })

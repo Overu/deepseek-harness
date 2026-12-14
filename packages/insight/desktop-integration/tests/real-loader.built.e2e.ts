@@ -1,7 +1,7 @@
 /** Built-profile evidence for the complete Insight desktop composition. */
 import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -57,6 +57,10 @@ interface CompositionObservation {
   readonly clientEntries: Array<{ readonly id: string; readonly status: number; readonly contentType: string | null }>
   readonly builtinSkillExtensions: string | undefined
   readonly remoteConfigMounted: boolean
+  readonly visibleSessions: number
+  readonly installedSkills: number
+  readonly customSkills: number
+  readonly defaultModel: { readonly provider: string; readonly model: string; readonly reasoningEffort?: string }
 }
 
 afterEach(async () => {
@@ -70,15 +74,7 @@ afterEach(async () => {
 })
 
 /** Start a built real `dsh` Web profile with every required Insight bundle and an IPC observer profile patch. */
-async function launch(): Promise<{
-  readonly child: ChildProcess
-  readonly active: Promise<undefined>
-  readonly composition: Promise<CompositionObservation>
-  readonly modelSelection: Promise<unknown>
-  readonly request: Promise<string>
-  readonly toolArgumentRetry: Promise<unknown>
-  readonly recordedCanvasFailure: Promise<unknown>
-}> {
+async function launch() {
   const root = await mkdtemp(join(tmpdir(), 'dsh-insight-real-loader-'))
   roots.push(root)
   const profile = join(root, 'home', 'profiles', 'insight-loader')
@@ -98,6 +94,11 @@ async function launch(): Promise<{
     insert: [{ id: 'insight-loader-observer', name: observer }],
   }]) + '\n')
 
+  return { ...startProfile(root), profile, root }
+}
+
+/** Start a fresh Host process against a new or previously used fixture home. */
+function startProfile(root: string) {
   const launch = resolveExampleLaunch({
     srcBin: cliSource,
     mode: 'lib',
@@ -337,7 +338,7 @@ it.skipIf(process.env.DSH_EXAMPLE_MODE !== 'lib' || !builtArtifactsAvailable)(
 )
 
 it.skipIf(process.env.DSH_EXAMPLE_MODE !== 'lib' || !builtArtifactsAvailable)(
-  'selects Qwen in the Host, applies the gateway reasoning default and completes a streamed tool conversation',
+  'streams a Qwen tool conversation and lists it with both skill inventories after restarting with a legacy profile',
   async () => {
     const loader = await launch()
     await loader.active
@@ -360,6 +361,26 @@ it.skipIf(process.env.DSH_EXAMPLE_MODE !== 'lib' || !builtArtifactsAvailable)(
       turnEnd: { kind: 'completed' },
     })
     await expect(loader.request).resolves.toMatch(/^[0-9a-f-]{36}$/iu)
+
+    await stop(loader.child)
+    const patch = join(loader.profile, 'cordis.patch.yml')
+    const legacy = JSON.stringify([{
+      id: 'insight-desktop-integration',
+      name: pathToFileURL(join(loader.profile, 'node_modules/@insight-ai/desktop-integration/lib/index.js')).href,
+      config: {
+        gatewayDefaultModel: true, modelSelection: { ...selected, reasoningEffort: 'low' },
+        serviceEnvironment: 'test', requestTimeoutMs: 10_000, skillProxyMaxActiveRequests: 8,
+        skillProxyMaxBufferedRequestBytes: 16_777_216, skillProxyRequestTimeoutMs: 1_250_000,
+      },
+    }, { insert: [{ id: 'insight-loader-observer', name: observer }] }]) + '\n'
+    await writeFile(patch, legacy)
+    const restarted = startProfile(loader.root)
+    await restarted.active
+    restarted.child.send('observe-insight-composition')
+    await expect(restarted.composition).resolves.toMatchObject({
+      visibleSessions: 1, installedSkills: 0, customSkills: 0, defaultModel: { ...selected, reasoningEffort: 'low' },
+    })
+    expect(await readFile(patch, 'utf8')).toBe(legacy)
   },
   45_000,
 )

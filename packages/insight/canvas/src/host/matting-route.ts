@@ -1,4 +1,5 @@
-import { browserRejection, type BrowserConnection } from './browser-auth.ts'
+import { browserRejection } from './browser-auth.ts'
+import type { PeerScope } from '@deepseek-ai/dsh-client-connection'
 import { registerCanvasRoute, type CanvasActivities } from './activities.ts'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isIP } from 'node:net'
@@ -48,11 +49,11 @@ export function authorizedMattingSource(envelope: unknown, nodeId: string, outpu
   if (!validUrl(selected) || selected !== expected) throw new Error('source_changed')
   return selected
 }
-export function mattingHandler(connection: BrowserConnection, deps: { read: (operation: 'get', body: unknown,
+export function mattingHandler(deps: { read: (operation: 'get', body: unknown,
   signal?: AbortSignal) => Promise<unknown>
 token: (signal?: AbortSignal) => Promise<string>
 transport: typeof fetch }) {
-  return async (req: IncomingMessage, res: ServerResponse) => {
+  return async (req: IncomingMessage, res: ServerResponse, peer?: PeerScope) => {
     const answer = (status: number, value: object) => {
       if (res.destroyed) {
         return
@@ -61,7 +62,7 @@ transport: typeof fetch }) {
         'x-content-type-options': 'nosniff' })
       res.end(JSON.stringify(value))
     }
-    const rejected = browserRejection(connection, req, res)
+    const rejected = browserRejection(peer, res)
     if (rejected) {
       answer(rejected, { code: 'AUTH_REQUIRED', msg: 'browser session required' })
       return
@@ -140,7 +141,7 @@ transport: typeof fetch }) {
 export function registerMattingRoute(ctx: Context, token: (signal?: AbortSignal) => Promise<string>,
   activities?: CanvasActivities): void {
   ctx.effect(() => registerCanvasRoute(ctx, activities, { kind: 'exact', path: PATH,
-    handler: mattingHandler(ctx.connection, { read: (operation, body,
+    handler: mattingHandler({ read: (operation, body,
       signal) => requestCanvasJson(operation, body, signal, { tokenProvider: token }), token, transport: fetch }) }),
   'desktop-canvas: fixed matting route')
 }

@@ -26,7 +26,7 @@ Open **Skill center** below **Plugins** in the Insight sidebar to browse officia
 
 **Custom skills** shows the same user installations as the Expert skills picker: skills in the account's `$DSH_HOME/skills` directory and the shared agent skills directory. Select **Details** on a card and choose **Delete skill** to remove its installed directory or standalone skill file after confirmation. Deleting a linked skill removes the link and leaves its target in place. Search filters the active tab by display name, technical name, or summary and keeps the search term when you switch tabs. A failed read displays **Retry**. The bundle supplies Chinese and English copy; other languages use the locale registry's fallback.
 
-Directory requests time out after 15 seconds, including all pages and their JSON bodies. Set `catalogRequestTimeoutMs` in the plugin configuration in `cordis.yml` to change this positive millisecond budget; the page adopts it on reload. `catalogMaxResponseBytes` limits each Host-buffered API response to 30 MiB by default.
+The Host accepts catalog and category requests only from an owner authenticated by WebServer. Revoking that peer cancels pending requests. Directory requests time out after 15 seconds, including all pages and their JSON bodies. Set `catalogRequestTimeoutMs` in the plugin configuration in `cordis.yml` to change this positive millisecond budget; the page adopts it on reload. `catalogMaxResponseBytes` limits each Host-buffered API response to 30 MiB by default.
 
 The hands behind search fill the hero and redraw as its width changes. They light up along the pointer. With reduced motion enabled, the hands stay still and only the dots near the pointer light up.
 

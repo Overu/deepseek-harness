@@ -60,7 +60,13 @@ async function observeComposition(ctx) {
     clientEntries.push({ id, status: response.status, contentType: response.headers.get('content-type') })
   }
 
+  const signal = new AbortController().signal
+  const { items } = await ctx.sessionController.list({}, signal)
   return {
+    visibleSessions: items.filter(item => !item.blank && !item.agentAvailable).length,
+    installedSkills: (await ctx.get('insightPlatformSkills').listInstalled()).skills.length,
+    customSkills: (await ctx.get('insightSkillInventory').listCustom(signal)).entries.length,
+    defaultModel: ctx.agentDefaultModel.currentSelection(),
     bundles,
     rejectedBundleChanges,
     web: {

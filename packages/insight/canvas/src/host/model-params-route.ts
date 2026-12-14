@@ -1,4 +1,5 @@
-import { browserRejection, type BrowserConnection } from './browser-auth.ts'
+import { browserRejection } from './browser-auth.ts'
+import type { PeerScope } from '@deepseek-ai/dsh-client-connection'
 import { registerCanvasRoute, type CanvasActivities } from './activities.ts'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
@@ -42,9 +43,9 @@ async function readLimited(response: Response): Promise<Buffer> {
 }
 
 /** Read the same model configuration as the published canvas, through the plugin origin. */
-export function modelParamsHandler(connection: BrowserConnection, transport: typeof fetch = fetch) {
-  return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    const rejection = browserRejection(connection, req, res)
+export function modelParamsHandler(transport: typeof fetch = fetch) {
+  return async (req: IncomingMessage, res: ServerResponse, peer?: PeerScope): Promise<void> => {
+    const rejection = browserRejection(peer, res)
     if (rejection !== undefined) { send(res, rejection, 'browser session required'); return }
     if (req.url !== PATH) { send(res, 404, 'unknown model params URL'); return }
     if (req.method !== 'GET') { send(res, 405, 'GET required'); return }
@@ -82,7 +83,6 @@ export function modelParamsHandler(connection: BrowserConnection, transport: typ
 }
 
 export function registerModelParamsRoute(ctx: Context, activities?: CanvasActivities): void {
-  const connection = ctx.connection
   ctx.effect(() => registerCanvasRoute(ctx, activities, { kind: 'exact', path: PATH,
-    handler: modelParamsHandler(connection) }), 'desktop-canvas: model params')
+    handler: modelParamsHandler() }), 'desktop-canvas: model params')
 }

@@ -1,4 +1,5 @@
-import { browserRejection, type BrowserConnection } from './browser-auth.ts'
+import { browserRejection } from './browser-auth.ts'
+import type { PeerScope } from '@deepseek-ai/dsh-client-connection'
 import { registerCanvasRoute, type CanvasActivities } from './activities.ts'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
@@ -8,7 +9,7 @@ import { assertBridgeId, OWNERSHIP_PROTOCOL, SESSION_BINDING_PROTOCOL, parseServ
   type ServiceHostEvent } from '../shared/canvas-bridge-protocol.ts'
 import type { CanvasBridgeRegistry } from './canvas-bridge.ts'
 const PREFIX = '/desktop-canvas/api/bridge'
-interface BridgeHandler { (req: IncomingMessage, res: ServerResponse): Promise<void>
+interface BridgeHandler { (req: IncomingMessage, res: ServerResponse, peer?: PeerScope): Promise<void>
   close(): void }
 function send(res: ServerResponse, status: number, body: object): void {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(body))
@@ -31,11 +32,11 @@ async function body(req: IncomingMessage): Promise<unknown> {
     if (length > MAX_MESSAGE_BYTES) throw new CanvasAgentError('BRIDGE_OVERLOADED', '桥消息过大'); chunks.push(bytes) }
   return JSON.parse(Buffer.concat(chunks).toString('utf8'))
 }
-export function bridgeHandler(connection: BrowserConnection, bridge: CanvasBridgeRegistry): BridgeHandler {
+export function bridgeHandler(bridge: CanvasBridgeRegistry): BridgeHandler {
   const streams = new Set<() => void>()
   let closed = false
-  const handler = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    const rejection = browserRejection(connection, req, res)
+  const handler = async (req: IncomingMessage, res: ServerResponse, peer?: PeerScope): Promise<void> => {
+    const rejection = browserRejection(peer, res)
     if (rejection !== undefined) { send(res, rejection, { error: 'browser session required' }); return }
     if (closed) { send(res, 503, { error: 'canvas bridge unavailable' }); return }
     const url = new URL(req.url ?? '/', 'http://localhost'), origin = originOf(req)
@@ -102,7 +103,7 @@ export function bridgeHandler(connection: BrowserConnection, bridge: CanvasBridg
   return Object.assign(handler, { close() { if (closed) return; closed = true; for (const stop of [...streams]) stop() } })
 }
 export function registerBridgeRoute(ctx: Context, bridge: CanvasBridgeRegistry, activities?: CanvasActivities): void {
-  const handler = bridgeHandler(ctx.connection, bridge)
+  const handler = bridgeHandler(bridge)
   ctx.effect(() => registerCanvasRoute(ctx, activities, { kind: 'prefix', path: PREFIX, handler }), 'desktop-canvas: bridge route')
   ctx.effect(() => () =>{  handler.close() }, 'desktop-canvas: bridge streams')
 }

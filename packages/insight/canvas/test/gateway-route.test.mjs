@@ -3,7 +3,9 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { Readable } from 'node:stream'
 import test from 'node:test'
-import { gatewayHandler } from '../src/host/gateway-route.ts'
+import { gatewayHandler as createHandler } from '../src/host/gateway-route.ts'
+import { withBrowserAdmission } from './fixtures/browser-admission.mjs'
+const gatewayHandler = withBrowserAdmission(createHandler)
 import { LoginRequiredError } from '../src/host/account-errors.ts'
 
 const prefix = '/desktop-canvas/api/legacy'

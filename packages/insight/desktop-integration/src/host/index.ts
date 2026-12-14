@@ -24,7 +24,7 @@ export interface Config {
   readonly modelSelection: Volatile<SavedModelSelection>
   /** Maximum wait for Desktop Main to return an access token. */
   readonly requestTimeoutMs: number
-  /** Maximum number of oldest images removed when the request image count overflows. */
+  /** Number of oldest images offloaded on overflow. Saved profiles without this field use 10. */
   readonly imageOffloadCountQuantum: number
   /** Fixed paired account and model service environment selected by the product build. */
   readonly serviceEnvironment: AuthEnvironment
@@ -43,7 +43,7 @@ export const Config = Schema.object({
     provider: Schema.string(), model: Schema.string(), reasoningEffort: Schema.string(),
   }).volatile(),
   requestTimeoutMs: Schema.number().min(1).max(2_147_483_647).required(),
-  imageOffloadCountQuantum: Schema.number().min(1).max(50).step(1).required(),
+  imageOffloadCountQuantum: Schema.number().min(1).max(50).step(1).default(10),
   serviceEnvironment: Schema.union(['test', 'production'] as const).required(),
   skillProxyMaxActiveRequests: Schema.number().min(1).max(64).step(1).required(),
   skillProxyMaxBufferedRequestBytes: Schema.number().min(1).max(128 * 1024 * 1024).step(1).required(),

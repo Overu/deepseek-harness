@@ -38,7 +38,7 @@ Branch and project lookups use Git when available. Without usable Git, the snaps
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-The upstream Host was distributed only as JavaScript, so its fixed snapshot lives in [`src/host/`](src/host/) instead of generated `lib/`. The build copies that module tree without bundling it, preserving its package-relative runtime resources. Every browser route requires an owner Peer before reading or changing local state. Revoking the Peer closes its active responses; unavailable authentication returns 503. The Client uses DSH workspace navigation for session jumps. Memory Evolve updates only with the Insight client; it never reads or changes a DSH Git checkout.
+The upstream Host was distributed only as JavaScript, so its fixed snapshot lives in [`src/host/`](src/host/) instead of generated `lib/`. The build copies that module tree without bundling it, preserving its package-relative runtime resources. Every browser route requires the owner Peer admitted by WebServer before reading or changing local state. Revoking the Peer closes its active responses; unavailable authentication returns 503. The Client uses DSH workspace navigation for session jumps. Memory Evolve updates only with the Insight client; it never reads or changes a DSH Git checkout.
 
 </details>
 

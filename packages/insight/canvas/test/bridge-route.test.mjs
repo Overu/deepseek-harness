@@ -4,7 +4,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
-import { bridgeHandler } from '../src/host/bridge-route.ts'
+import { bridgeHandler as createHandler } from '../src/host/bridge-route.ts'
+import { withBrowserAdmission } from './fixtures/browser-admission.mjs'
+const bridgeHandler = withBrowserAdmission(createHandler)
 import { createCanvasHostBridge } from '../src/host/canvas-bridge.ts'
 import { CanvasAgentError } from '../src/shared/canvas-agent-protocol.ts'
 test('route rejects authentication before reading request body or registry', async () => {

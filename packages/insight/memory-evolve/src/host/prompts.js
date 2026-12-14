@@ -1128,8 +1128,8 @@ export function installPrompts(ctx, config) {
 
   // 3. Web API（web-only：TUI 上无 httpServer 时自然跳过）。
   ctx.inject(['webServer'], (webCtx) => {
-    const handler = async (req, res) => {
-      if (!authorizeMemoryRequest(webCtx, req, res)) return
+    const handler = async (req, res, peer) => {
+      if (!authorizeMemoryRequest(peer, res)) return
       const url = new URL(req.url ?? '/', 'http://localhost')
       const path = url.pathname
       const base = '/memory-evolve/api/prompts'

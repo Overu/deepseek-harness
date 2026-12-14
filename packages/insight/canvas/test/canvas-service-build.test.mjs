@@ -8,7 +8,9 @@ import { auditCanvasService } from '../canvas-app/build/canvas-service-audit.ts'
 import { mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { pageHandler } from '../src/host/page-route.ts'
+import { pageHandler as createHandler } from '../src/host/page-route.ts'
+import { withBrowserAdmission } from './fixtures/browser-admission.mjs'
+const pageHandler = withBrowserAdmission(createHandler)
 
 function chunk(fileName, imports = [], moduleIds = [], exports = []) {
   return { type: 'chunk', fileName, imports, moduleIds, exports, isEntry: fileName === 'canvas-service.js' }

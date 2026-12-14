@@ -846,8 +846,8 @@ export function installSkillsManager(ctx, options = {}) {
     }
 
     skillCtx.inject(['webServer', 'workspaceRegistry'], (webCtx) => {
-      const handler = async (req, res) => {
-        if (!authorizeMemoryRequest(webCtx, req, res)) return
+      const handler = async (req, res, peer) => {
+        if (!authorizeMemoryRequest(peer, res)) return
         const url = new URL(req.url ?? '/', 'http://localhost')
         const pathname = url.pathname
         const query = url.searchParams

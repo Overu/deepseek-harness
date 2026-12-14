@@ -5,7 +5,9 @@ import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { createCanvasClientBridge } from '../src/client/canvas-bridge.ts'
 import { createCanvasHostBridge } from '../src/host/canvas-bridge.ts'
-import { bridgeHandler } from '../src/host/bridge-route.ts'
+import { bridgeHandler as createHandler } from '../src/host/bridge-route.ts'
+import { withBrowserAdmission } from './fixtures/browser-admission.mjs'
+const bridgeHandler = withBrowserAdmission(createHandler)
 import { consumeSse } from '../src/client/sse.ts'
 const waitUntil = async check => { const until = Date.now() + 2000; while (!check()) { if (Date.now() >= until) throw new Error('fixture wait timed out'); await new Promise(resolve => setTimeout(resolve, 5)) } }
 test('SSE parses UTF8/CRLF/multiple data across chunks, discards incomplete events and rejects oversized input', async () => {
