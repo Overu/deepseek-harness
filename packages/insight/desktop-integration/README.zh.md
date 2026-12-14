@@ -59,9 +59,9 @@ Desktop Main 在 Electron 读取 `userData` 前选择 Insight 产品，完成登
 
 本包既是被选中的 profile bundle，也是其 Host 插件的所有者。`cordis.patch.yml` 必须以 `./lib/index.js` 挂载该插件；bundle patch 解析会把相对路径锚定到 patch 文件旁。DSH 运行时包查找会排除被选中的 bundle 包本身，因此该条目绝不能使用自身包名 `@insight-ai/desktop-integration`。这是包解析要求，不是 Loader 排序要求。
 
-Main 选择服务环境，并在启动时传给 Host。桌面登录和 Canvas Host 从同一份[服务配置](src/shared/service-environment.ts)解析网关地址。
+Main 选择服务环境，并在启动时传给 Host。本包负责必需 bundle 清单，并在解析登录 shell 环境后准备产品专属 Host 环境；Desktop 提供原生路径和账号值。桌面登录和 Canvas Host 从同一份[服务配置](src/shared/service-environment.ts)解析网关地址。
 
-Host 服务校验请求与响应字段、限制并发令牌请求、应用截止时间，并在调用方取消或 IPC 通道关闭时取消待处理请求。Insight 凭据适配器使用上游 Desktop Host channel，只接受当前 Host 子进程的请求，关停或替换后丢弃迟到响应。退出会撤销新的账号访问、隐藏工作区、停止账号自有资源、清除认证，并且只在关停完成后重启回登录门。
+Host 服务校验请求与响应字段、限制并发令牌请求、应用截止时间，并在调用方取消或 IPC 通道关闭时取消待处理请求。Insight 凭据通道通过最小 IPC 接口实现上游 Desktop Host channel，只接受当前 Host 子进程的请求，关停或替换后丢弃迟到响应。退出会撤销新的账号访问、隐藏工作区、停止账号自有资源、清除认证，并且只在关停完成后重启回登录门。
 
 每次模型尝试都会发送一个全新随机的 `traceid` 请求头。未取消的模型失败会在可被 Session 查看的失败消息中保留同一个 `traceId`，供网关日志关联失败尝试和重试。成功请求的 trace ID 通过请求头提供给网关日志。
 
@@ -69,16 +69,20 @@ Host 服务校验请求与响应字段、限制并发令牌请求、应用截止
 
 更新发现先校验 Ed25519 签名的投放指针、release 或目标 manifest、updater 元数据、目标身份、版本、大小和 SHA-512，然后 Desktop 适配器才创建 electron-updater custom provider。Desktop Main 在登录与工作区启动期间始终拥有唯一 updater 实例。渲染器只接收状态和固定操作，不接收 feed URL、本地路径、签名密钥或可信产物身份。
 
+Bundle patch 为 Insight Desktop profile（包括 `dev:insight`）设置 4096² 像素和 50 MiB 的图片归一化上限。Host 启动前，Desktop profile 准备过程持有原有锁，由 `InsightImageConfiguration` 为 profile 和账号 Home patch 中保存的 `attachment-local` 覆盖补齐缺失的归一化字段。显式值、JavaScript 表达式、注释和别名行为保持不变，更新通过原子写入持久化；没有覆盖时继承 bundle 默认值。独立官方 Web 和 CLI profile 保留上游默认值。
+
+Insight Client 注册 `conversation.hero.headline`，提供八种语言的欢迎语且不显示预览标签。显式 `headline` 属性优先；卸载该 occupant 后恢复官方标题和标签。
+
 ### 源码地图
 
 | 文件 | 职责 |
 |---|---|
 | [`cordis.patch.yml`](cordis.patch.yml) | 仅 Insight 使用的 Host 与 Client 组合变化 |
-| [`src/desktop.ts`](src/desktop.ts) | Main 进程认证、凭据存储、账号 scope 和 Home 准备导出 |
+| [`src/desktop.ts`](src/desktop.ts) | Main 进程认证、凭据通道、账号 scope、Home 准备、必需组件清单与 Host 环境导出 |
 | [`src/protocol.ts`](src/protocol.ts) | 渲染器安全 Desktop API 与经校验的父进程/Host IPC 消息 |
 | [`src/host/`](src/host/) | 仅 Host 使用的 `ctx.insightAccount` 提供方与托管网关适配器 |
 | [`src/client/`](src/client/) | 工作区品牌与账号页脚 occupant |
-| [`src/desktop/update/`](src/desktop/update/) | 已签名投放校验、来源解析、持久化本地选择和产品更新策略 |
+| [`src/desktop/update/`](src/desktop/update/) | 已签名投放校验、候选和产物身份、串行产品更新状态、元数据与状态转换，以及持久化本地选择 |
 | [`src/client/update/`](src/client/update/) | 渲染器安全的原生更新窗口呈现 |
 
 </details>
@@ -112,7 +116,7 @@ Insight 使用产品版本 `1.0.9` 作为迁移基线。产品版本与内嵌 DS
 
 Desktop Main 提供 Electron fetch 适配，在 `redirect: error` 下仅补齐未发生重定向响应的空 URL。读取器仍拒绝非预期 URL、重定向、无效签名及不匹配的 payload 元数据。
 
-常规检查优先正式版。预发布应用只有在正式版没有更新时才检查内测版；正式版应用不会自动检查内测版。五击内测操作经原生确认后保存用户选择，但只执行这一次手动检查。跳过的可选版本在后续自动检查中会被抑制；强制正式版会阻止内测检查。Insight 适配器组合上游协调器，并绑定经过验证的更新来源与精确产物。Insight 不提供官方 Desktop 渠道选择器。
+常规检查优先正式版。预发布应用只有在正式版没有更新时才检查内测版；正式版应用不会自动检查内测版。五击内测操作经原生确认后保存用户选择，但只执行这一次手动检查。跳过的可选版本在后续自动检查中会被抑制；强制正式版会阻止内测检查。Insight 产品协调器负责串行检查、候选身份、元数据与状态转换，以及分离的下载和安装授权。Desktop 适配器将它接到上游协调器、原生更新事件和唯一 Electron updater。Insight 不提供官方 Desktop 渠道选择器。
 
 更新窗口内依次显示下载进度和“安装并重启”操作。该按钮仅授权本次安装的选定版本，尝试结束或失败后即清除授权。没有活动任务时不再弹出普通二次确认；有任务时仍需确认停止任务，直接协调器入口、目标版本变化和强制更新保留确认。任务检查、锁定、新任务出现时中止及安全关停均保留。macOS 需要确认时使用同一个仍存活的更新窗口，窗口已关闭则回退到工作区。Windows 原生标题栏遮罩适配暂缓，保留原确认宿主。仅下载完成不代表安装授权。
 

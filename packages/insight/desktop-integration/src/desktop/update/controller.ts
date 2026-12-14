@@ -308,3 +308,18 @@ function snapshot(currentVersion: string, track: 'stable' | 'candidate', state: 
     canDownloadFullInstaller: state.phase === 'available' && release !== undefined && release.payloadAsset.platform === 'darwin',
   }
 }
+
+/**
+ * Translate native channel-configuration failures to Insight discovery failures without dropping diagnostics.
+ * @param state - Native state, including any adapter-owned diagnostic fields.
+ * @returns The same state fields with configuration failure classified as check failure.
+ */
+export function insightNativeUpdateState<State extends {
+  readonly phase: InsightNativeUpdateState['phase']
+  readonly failedOperation?: 'check' | 'download' | 'install' | 'configuration'
+}>(state: State): Omit<State, 'failedOperation'> & { readonly failedOperation?: 'check' | 'download' | 'install' } {
+  const { failedOperation, ...shared } = state
+  if (failedOperation === undefined) return shared
+  if (failedOperation === 'configuration') return { ...shared, failedOperation: 'check' }
+  return { ...shared, failedOperation }
+}

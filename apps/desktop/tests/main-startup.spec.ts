@@ -1916,6 +1916,7 @@ describe('desktop main startup', () => {
     expect(harness.desktopPathCalls).toEqual(['insight-account-home'])
     expect(harness.projectManagerArguments[0]).toMatchObject([
       { profile: 'desktop-test-profile' }, expect.anything(), ['@insight-ai/desktop-integration', '@insight-ai/desktop-canvas-plugin', '@insight-ai/desktop-media-upload-plugin', 'dsh-memory-evolve', 'dsh-prompt-enhance', '@insight-ai/skill-center', '@insight-ai/builtin-skill-extensions'],
+      expect.objectContaining({ prepare: expect.any(Function) }),
     ])
     harness.prepared.resolve()
     await harness.hostStarted.promise

@@ -86,7 +86,8 @@ vi.mock('../src/update-schedule.ts', () => ({
 }))
 vi.mock('../src/insight-update-provider.ts', () => ({ insightUpdateFeed: vi.fn(() => ({ id: 'fixture', options: {}, allowPrerelease: false })) }))
 vi.mock('../src/insight-update-window.ts', () => ({ createInsightUpdateWindow: () => fixture.window }))
-vi.mock('@insight-ai/desktop-integration/desktop', () => ({
+vi.mock('@insight-ai/desktop-integration/desktop', async importOriginal => ({
+  insightNativeUpdateState: (await importOriginal<typeof import('@insight-ai/desktop-integration/desktop')>()).insightNativeUpdateState,
   InsightUpdateStateStore: class { constructor(...args: unknown[]) { void args.length } async acceptRollout() { return true } },
   readInsightUpdateDistribution: vi.fn(async () => ({ origin: 'https://updates.example.com', publicKeyPem: 'fixture' })),
   resolveInsightUpdate: vi.fn(),

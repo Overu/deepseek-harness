@@ -14,10 +14,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
  */
 export function registerEntryMenus(ctx: Context): void {
   ctx.inject(['locale', 'uiWorkspace'], (scope) => {
-    const locale = scope.get('locale') as {
-      register: (namespace: string, dictionaries: Record<string, Record<keyof typeof en, string>>) => () => void
-      bind: (namespace: string) => (key: keyof typeof en) => string
-    }
+    const locale = scope.locale
     const workspace = scope.get('uiWorkspace') as {
       startSession: (target: undefined, options: { agentPreset: string; prompt: string; whenDraftExists: 'append' }) => void
     }

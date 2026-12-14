@@ -57,17 +57,28 @@ function migrateProfileSettings(projectDir: string): void {
   }
 }
 
+/** Product preparation performed while the Desktop profile owner holds its lock. */
+export interface DesktopProfilePreparation {
+  /**
+   * Prepare the initialized profile before starting its Host; failure stops startup.
+   * @param profileDir - Locked external desktop profile directory.
+   */
+  prepare(profileDir: string): void | Promise<void>
+}
+
 /** Initializes the Desktop profile and disables third-party bundles during recovery. */
 export class DesktopProjectManager {
   /**
    * @param paths - Electron-owned package state and reserved desktop profile paths.
    * @param runtime - location of the bundled application runtime.
    * @param extraBundles - Product-owned bundles that remain enabled in every profile state.
+   * @param preparation - Optional product preparation under the profile lock; omission leaves profile patches untouched.
    */
   constructor(
     readonly paths: DesktopPaths,
     readonly runtime: { readonly dsh: string },
     private readonly extraBundles: readonly string[] = [],
+    private readonly preparation?: DesktopProfilePreparation,
   ) {}
 
   /**
@@ -85,11 +96,12 @@ export class DesktopProjectManager {
    * Load application metadata and prepare the external plugin profile without installing packages.
    */
   async applyRelease(): Promise<void> {
-    await this.withLock(() => {
+    await this.withLock(async () => {
       // Validation only: an unreadable or mismatched runtime descriptor stops preparation before the Host starts.
       readDesktopRuntime(this.runtime.dsh)
       migrateProfileSettings(this.paths.profile)
       createPluginProfile(this.paths.profile, this.extraBundles)
+      await this.preparation?.prepare(this.paths.profile)
       removeLinkProjections(this.paths.profile)
     })
   }

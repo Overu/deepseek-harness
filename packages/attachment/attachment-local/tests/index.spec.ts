@@ -27,8 +27,8 @@ describe('local attachment service', () => {
     expect(DEFAULT_MAX_MESSAGE_IMAGE_BYTES).toBe(200 * 1024 * 1024)
     expect(DEFAULT_MAX_IMAGE_PIXELS).toBe(64_000_000)
     expect(DEFAULT_MAX_IMAGE_DIMENSION).toBe(65_535)
-    expect(DEFAULT_NORMALIZED_IMAGE_MAX_PIXELS).toBe(16_777_216)
-    expect(DEFAULT_NORMALIZED_IMAGE_MAX_BYTES).toBe(50 * 1024 * 1024)
+    expect(DEFAULT_NORMALIZED_IMAGE_MAX_PIXELS).toBe(4_194_304)
+    expect(DEFAULT_NORMALIZED_IMAGE_MAX_BYTES).toBe(4 * 1024 * 1024)
     expect(service.imageLimits).toEqual({
       maxImageBytes: DEFAULT_MAX_IMAGE_BYTES,
       maxImagesPerMessage: DEFAULT_MAX_IMAGES_PER_MESSAGE,
@@ -151,10 +151,12 @@ describe('local attachment service', () => {
     }
   })
 
-  it('preserves the bytes of a 4K UHD PNG above 4 MiB with default limits', async () => {
+  it('preserves the bytes of a 4K UHD PNG above 4 MiB with explicit normalization limits', async () => {
     const dshHome = await mkdtemp(join(tmpdir(), 'dsh-attachment-4k-'))
     try {
-      const service = new LocalAttachmentStore(new Context(), { dshHome })
+      const service = new LocalAttachmentStore(new Context(), {
+        dshHome, normalizedImageMaxPixels: 4096 * 4096, normalizedImageMaxBytes: 50 * 1024 * 1024,
+      })
       const width = 3840
       const height = 2160
       const source = await sharp({

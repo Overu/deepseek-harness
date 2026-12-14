@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DESKTOP_HOST_RUNTIME_FILES, DESKTOP_PACKAGES_DIR } from '../src/core-package-set.ts'
-import { INSIGHT_REQUIRED_BUNDLES } from '../src/product.ts'
+import { INSIGHT_REQUIRED_BUNDLES } from '@insight-ai/desktop-integration/desktop'
 import { INSIGHT_PRODUCT_PACKAGES } from '../../../scripts/insight-package-policy.ts'
 import {
   assertDesktopHostPackageFiles,

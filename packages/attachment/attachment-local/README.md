@@ -43,9 +43,9 @@ Mount the plugin with no required configuration. The defaults below define what 
 | `maxMessageImageBytes` | `200 MiB` | Maximum aggregate encoded source bytes in one submitted message |
 | `maxImagePixels` | `64,000,000` | Maximum source width multiplied by height |
 | `maxImageDimension` | `65,535` | Maximum source width or height; the default leaves admission to `maxImagePixels`, and normalization downscales long sides |
-| `normalizedImageMaxPixels` | `16,777,216` (4096 × 4096) | Total-pixel budget of the stored normalized image |
+| `normalizedImageMaxPixels` | `4,194,304` (2048 × 2048) | Total-pixel budget of the stored normalized image |
 | `normalizedImageMaxDimension` | `8192` | Maximum long edge after applying the total-pixel budget |
-| `normalizedImageMaxBytes` | `50 MiB` | Encoded-byte target. The store keeps the smallest quality-ladder output when none fits. |
+| `normalizedImageMaxBytes` | `4 MiB` | Encoded-byte target. The store keeps the smallest quality-ladder output when none fits. |
 | `imageCompressionConcurrency` | `2` | FIFO limit for concurrent normalization and request transforms |
 | `requestImageMinShrinkFactor` | `1.1` | Minimum divisor of the request image long edge after a hard-byte overflow; greater than one |
 | `requestImageByteHeadroom` | `0.95` | Fraction of the hard byte limit used to estimate the next size; in `(0, 1]` |

@@ -1,7 +1,7 @@
 /** Adapt authenticated Insight metadata to electron-updater's public provider API. */
 import electronUpdater, { type AppUpdater, type UpdateInfo, type ResolvedUpdateFileInfo } from 'electron-updater'
 import type { ProviderRuntimeOptions } from 'electron-updater/out/providers/Provider.js'
-import type { ResolvedInsightUpdate } from '@insight-ai/desktop-integration/desktop'
+import { insightUpdateProviderMetadata, type ResolvedInsightUpdate } from '@insight-ai/desktop-integration/desktop'
 import type { InsightUpdateFeed } from './insight-update-coordinator.ts'
 
 const { Provider } = electronUpdater
@@ -22,20 +22,7 @@ export function insightUpdateFeed(track: 'stable' | 'candidate', resolve: () => 
 
     async getLatestVersion(): Promise<UpdateInfo> {
       const resolved = await resolve()
-      const file = Object.freeze({
-        url: resolved.payloadAsset.name,
-        sha512: resolved.payloadAsset.sha512,
-        size: resolved.payloadAsset.size,
-      })
-      const { releaseDate, releaseName, minimumSystemVersion, ...requiredMetadata } = resolved.metadata
-      const info: UpdateInfo = {
-        ...requiredMetadata, version: resolved.version, files: [file],
-        releaseDate: releaseDate ?? '1970-01-01T00:00:00.000Z',
-        ...(releaseName === undefined ? {} : { releaseName }),
-        ...(minimumSystemVersion === undefined ? {} : { minimumSystemVersion }),
-      }
-      Object.freeze(info.files)
-      Object.freeze(info)
+      const info = insightUpdateProviderMetadata(resolved)
       this.accepted = { info, resolved }
       return info
     }
