@@ -1,6 +1,6 @@
 /** Observe the built Insight composition after the real profile Loader activates it. */
 import { readFile } from 'node:fs/promises'
-export const inject = ['insightAccount', 'llm', 'pluginManager', 'web', 'clientModules', 'agents', 'tools',
+export const inject = ['attachments', 'insightAccount', 'llm', 'pluginManager', 'web', 'clientModules', 'agents', 'tools',
   'systemPrompt', 'sessionController', 'modelController', 'sessions', 'agentDefaultModel']
 
 const requiredBundleNames = [
@@ -79,6 +79,7 @@ async function observeComposition(ctx) {
     clientEntries,
     builtinSkillExtensions: prompt.contexts.find(context => context.name === 'insight-builtin-skill-extensions')?.text,
     remoteConfigMounted: ctx.get('remoteConfig') !== undefined,
+    attachmentNormalization: ctx.attachments.normalizationPolicy,
   }
 }
 

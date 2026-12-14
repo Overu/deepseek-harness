@@ -153,7 +153,12 @@ export function HeroShell({ t, renderSlot, headline, children }: HeroShellProps)
             })}
           </span>
           <span className={css.titleGroup}>
-            <span>{headline ?? t('hero.headline')}</span>
+            {headline !== undefined ? <span>{headline}</span> : renderSlot('conversation.hero.headline', {}, {
+              fallback: <>
+                <span>{t('hero.headline')}</span>
+                <span className={css.previewBadge}>{t('hero.preview')}</span>
+              </>,
+            })}
           </span>
         </div>
         <div className={css.body}>

@@ -7,8 +7,8 @@ import { fileURLToPath } from 'node:url'
 import { app, dialog, Menu, shell, type BrowserWindow } from 'electron'
 import electronUpdater from 'electron-updater'
 import {
-  createInsightUpdateController, InsightUpdateStateStore, readInsightUpdateDistribution, resolveInsightUpdate,
-  type ResolvedInsightUpdate, type InsightUpdateTrack, type InsightUpdateTarget, type InsightNativeUpdateState,
+  createInsightUpdateController, InsightUpdateStateStore, readInsightUpdateDistribution, resolveInsightUpdate, insightNativeUpdateState,
+  type ResolvedInsightUpdate, type InsightUpdateTrack, type InsightUpdateTarget,
 } from '@insight-ai/desktop-integration/desktop'
 import type { DesktopUpdateState } from './ipc.ts'
 import { InsightUpdateCoordinator } from './insight-update-coordinator.ts'
@@ -165,12 +165,4 @@ export async function createInsightDesktopUpdates(): Promise<InsightDesktopUpdat
       publish(coordinator.state)
     }, dispose,
   }
-}
-
-/** Translate native channel-configuration failures to Insight discovery failures. */
-function insightNativeUpdateState(state: DesktopUpdateState): InsightNativeUpdateState {
-  const { failedOperation, ...shared } = state
-  if (failedOperation === undefined) return shared
-  if (failedOperation === 'configuration') return { ...shared, failedOperation: 'check' }
-  return { ...shared, failedOperation }
 }

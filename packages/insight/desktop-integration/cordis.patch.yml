@@ -70,3 +70,9 @@
 
 - id: web-search-deepseek
   disabled: true
+
+# Product image normalization limits; upstream defaults remain unchanged.
+- id: attachment-local
+  config:
+    normalizedImageMaxPixels: 16777216
+    normalizedImageMaxBytes: 52428800

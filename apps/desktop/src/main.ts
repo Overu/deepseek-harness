@@ -29,9 +29,9 @@ import {
   type MenuItemConstructorOptions,
   type RelaunchOptions,
 } from 'electron'
-import { INSIGHT_REQUIRED_BUNDLES, resolveDesktopProduct } from './product.ts'
+import { resolveDesktopProduct } from './product.ts'
 import { prepareInsightDesktop, InsightLoginClosedError, type InsightDesktopContext } from './insight-startup.ts'
-import { InsightHostCredentialChannel } from './insight-host-credential.ts'
+import { InsightHostCredentialChannel, INSIGHT_REQUIRED_BUNDLES, insightHostEnvironment, InsightImageConfiguration } from '@insight-ai/desktop-integration/desktop'
 import { closeInsightAccount } from './insight-account-exit.ts'
 import { insightDeveloper, insightDeveloperEnabled } from './insight-developer.ts'
 import { insightNativeLocale, insightWindowTitle } from './insight-native-brand.ts'
@@ -438,7 +438,8 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
     ? developmentPrimaryRuntime()
     : join(process.resourcesPath, 'runtime', 'primary-runtime')
   const activeProject = paths.profile
-  const manager = new DesktopProjectManager(paths, resources, insight === undefined ? [] : INSIGHT_REQUIRED_BUNDLES)
+  const manager = new DesktopProjectManager(paths, resources, insight === undefined ? [] : INSIGHT_REQUIRED_BUNDLES,
+    insight === undefined ? undefined : new InsightImageConfiguration(insight.dshHome))
   if (insight !== undefined) recovery.setPluginRecovery(async () => { await manager.disableAllPlugins() })
   // Dock and Finder launches inherit only launchd's environment; every Host shares one login-shell read.
   const loginShellRead = new AbortController()
@@ -454,20 +455,13 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
   const prepareHostEnvironment = async (): Promise<void> => {
     const inherited = await loginShell
     if (insight !== undefined && !insight.active) throw new InsightLoginClosedError('Insight account no longer active')
-    const productEnvironment = Object.fromEntries(Object.entries(inherited)
-      .filter(([key]) => {
-        const normalized = key.toUpperCase()
-        return normalized !== 'DSH_PRODUCT_REQUIRED_BUNDLES' && normalized !== 'DSH_INSIGHT_SKILL_PROXY_NODE'
-          && !(insight !== undefined && (normalized === 'DSH_BUNDLED_SKILL_DIR' || normalized === 'DSH_INSIGHT_LEGACY_SKILL_DIR'
-            || normalized === 'DSH_INSIGHT_SERVICE_ENVIRONMENT'))
-      }))
-    const skillProxyNode = join(primaryRuntime, 'dependencies', 'node', 'bin', process.platform === 'win32' ? 'node.exe' : 'node')
-    hostEnvironment = insight === undefined ? productEnvironment : { ...productEnvironment,
-      DSH_HOME: insight.dshHome, DSH_INSIGHT_SERVICE_ENVIRONMENT: insight.info.environment,
-      DSH_PRODUCT_REQUIRED_BUNDLES: JSON.stringify(INSIGHT_REQUIRED_BUNDLES), DSH_INSIGHT_SKILL_PROXY_NODE: skillProxyNode,
-      DSH_INSIGHT_LEGACY_SKILL_DIR: development ? fileURLToPath(new URL('../../../bundled-skills', import.meta.url))
+    hostEnvironment = insightHostEnvironment(inherited, insight === undefined ? undefined : {
+      dshHome: insight.dshHome,
+      serviceEnvironment: insight.info.environment,
+      skillProxyNode: join(primaryRuntime, 'dependencies', 'node', 'bin', process.platform === 'win32' ? 'node.exe' : 'node'),
+      legacySkillDirectory: development ? fileURLToPath(new URL('../../../bundled-skills', import.meta.url))
         : join(process.resourcesPath, 'bundled-skills'),
-    }
+    })
   }
   let quitting = false
   let switchInsightEnvironment: ((options: RelaunchOptions) => Promise<void>) | undefined

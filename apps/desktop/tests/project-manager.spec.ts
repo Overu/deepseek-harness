@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { resolveDesktopPaths } from '../src/paths.ts'
 import { createPluginProfile, DesktopProjectManager } from '../src/project-manager.ts'
 import { readProfileManifest, writeProfileManifest, readProfilePlugins } from '@deepseek-ai/dsh-app-boot'
-import { INSIGHT_REQUIRED_BUNDLES } from '../src/product.ts'
+import { INSIGHT_REQUIRED_BUNDLES, InsightImageConfiguration } from '@insight-ai/desktop-integration/desktop'
 import { runtimeFixture } from './runtime-fixture.ts'
 
 const roots: string[] = []
@@ -44,6 +44,56 @@ afterEach(() => {
 })
 
 describe('desktop external plugin profile', () => {
+  it('runs product preparation after profile initialization while retaining the profile lock', async () => {
+    const { manager: original } = setup()
+    const pending = Promise.withResolvers<undefined>()
+    const entered = Promise.withResolvers<undefined>()
+    const preparation = {
+      async prepare(profileDir: string): Promise<void> {
+        expect(profileDir).toBe(original.paths.profile)
+        expect(existsSync(join(profileDir, 'package.json'))).toBe(true)
+        expect(existsSync(original.paths.lock)).toBe(true)
+        entered.resolve(undefined)
+        await pending.promise
+      },
+    }
+    const manager = new DesktopProjectManager(original.paths, original.runtime, [], preparation)
+    const applying = manager.applyRelease()
+    await entered.promise
+    await expect(original.applyRelease()).rejects.toThrow('another profile operation is active')
+    pending.resolve(undefined)
+    await applying
+    expect(existsSync(manager.paths.lock)).toBe(false)
+  })
+
+  it('stops startup and releases the profile lock when product preparation fails', async () => {
+    const { manager: original } = setup()
+    const failure = new Error('product configuration could not be prepared')
+    const manager = new DesktopProjectManager(original.paths, original.runtime, [], {
+      prepare() { throw failure },
+    })
+    await expect(manager.applyRelease()).rejects.toBe(failure)
+    expect(existsSync(manager.paths.lock)).toBe(false)
+  })
+
+  it('prepares saved Insight image overrides before returning the initialized profile', async () => {
+    const { root, manager: original } = setup()
+    const home = join(root, '.dsh')
+    const manager = new DesktopProjectManager(original.paths, original.runtime, INSIGHT_REQUIRED_BUNDLES,
+      new InsightImageConfiguration(home))
+    await manager.applyRelease()
+    const patch = join(manager.paths.profile, 'cordis.patch.yml')
+    writeFileSync(patch, '# Saved image count\n- id: attachment-local\n  config:\n    maxImagesPerMessage: 12\n')
+    await manager.applyRelease()
+    const text = readFileSync(patch, 'utf8')
+    expect(text).toContain('maxImagesPerMessage: 12')
+    expect(text).toContain('normalizedImageMaxPixels: 16777216')
+    expect(text).toContain('normalizedImageMaxBytes: 52428800')
+    expect(text).toContain('# Saved image count')
+    await manager.applyRelease()
+    expect(readFileSync(patch, 'utf8')).toBe(text)
+  })
+
   it('retains product bundles through creation, upgrade, and plugin recovery', async () => {
     const { manager: official } = setup()
     const required = '@insight-ai/desktop-integration'

@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { resolveExampleLaunch } from '@deepseek-ai/dsh-loader-smoke'
 import { afterEach, expect, it } from 'vitest'
+import { INSIGHT_REQUIRED_BUNDLES } from '../src/desktop/product-environment.ts'
 
 const repoRoot = fileURLToPath(new URL('../../../../', import.meta.url))
 const cliSource = join(repoRoot, 'apps/cli/src/bin.ts')
@@ -56,6 +57,7 @@ interface CompositionObservation {
   readonly registry: string | null
   readonly clientEntries: Array<{ readonly id: string; readonly status: number; readonly contentType: string | null }>
   readonly builtinSkillExtensions: string | undefined
+  readonly attachmentNormalization: { readonly maxPixels: number; readonly maxDimension: number; readonly maxBytes: number }
   readonly remoteConfigMounted: boolean
   readonly visibleSessions: number
   readonly installedSkills: number
@@ -221,11 +223,14 @@ function record(value: unknown): value is Record<string, unknown> {
 function compositionRecord(value: unknown): value is CompositionObservation {
   return record(value) && Array.isArray(value.bundles) && Array.isArray(value.rejectedBundleChanges)
     && record(value.web) && Array.isArray(value.clientEntries) && typeof value.remoteConfigMounted === 'boolean'
+    && record(value.attachmentNormalization) && typeof value.attachmentNormalization.maxPixels === 'number'
+    && typeof value.attachmentNormalization.maxDimension === 'number' && typeof value.attachmentNormalization.maxBytes === 'number'
 }
 
 it.skipIf(process.env.DSH_EXAMPLE_MODE !== 'lib' || !builtArtifactsAvailable)(
   'loads the built Insight composition and retries malformed tool arguments once',
   async () => {
+    expect(requiredBundleNames).toEqual(INSIGHT_REQUIRED_BUNDLES)
     const loader = await launch()
     await expect(loader.active).resolves.toBeUndefined()
     loader.child.send('observe-insight-composition')
@@ -254,6 +259,9 @@ it.skipIf(process.env.DSH_EXAMPLE_MODE !== 'lib' || !builtArtifactsAvailable)(
     expect(observation.uploadToolRegistered).toBe(true)
     expect(observation.officeToolsRegistered).toBe(true)
     expect(observation.remoteConfigMounted).toBe(false)
+    expect(observation.attachmentNormalization).toEqual({
+      maxPixels: 16_777_216, maxDimension: 8192, maxBytes: 52_428_800,
+    })
     expect(observation.registry).toBe(profileRegistry)
     expect(observation.clientEntries.map(({ contentType: _contentType, ...entry }) => entry)).toEqual(requiredBundleNames
       .filter(id => id !== '@insight-ai/desktop-media-upload-plugin' && id !== '@insight-ai/builtin-skill-extensions').map(id => ({

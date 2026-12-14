@@ -59,9 +59,9 @@ Desktop Main selects the Insight product before Electron reads `userData`, compl
 
 This package is both the selected profile bundle and the owner of its Host plugin. Its `cordis.patch.yml` must mount that plugin as `./lib/index.js`; bundle patch parsing anchors the relative path beside the patch file. DSH runtime package lookup excludes a selected bundle package itself, so the row must never use the self-package name `@insight-ai/desktop-integration`. This is a package-resolution requirement, not a Loader ordering requirement.
 
-Main selects the service environment and passes it to the Host at startup. Desktop login and Canvas Host resolve their gateway origin from the same [service configuration](src/shared/service-environment.ts).
+Main selects the service environment and passes it to the Host at startup. This package owns the required bundle roster and prepares the product-specific Host environment after login-shell resolution; Desktop supplies the native paths and account values. Desktop login and Canvas Host resolve their gateway origin from the same [service configuration](src/shared/service-environment.ts).
 
-The Host service validates request and response fields, limits concurrent token requests, applies a deadline, and cancels pending requests when the caller aborts or the IPC channel closes. The Insight credential adapter uses the upstream Desktop Host channel and accepts requests only from the current Host child; shutdown or replacement discards late responses. Sign-out revokes new account access, hides the workspace, stops account-owned resources, clears authentication, and relaunches into the login gate only after shutdown completes.
+The Host service validates request and response fields, limits concurrent token requests, applies a deadline, and cancels pending requests when the caller aborts or the IPC channel closes. The Insight credential channel implements the upstream Desktop Host channel through a minimal IPC interface and accepts requests only from the current Host child; shutdown or replacement discards late responses. Sign-out revokes new account access, hides the workspace, stops account-owned resources, clears authentication, and relaunches into the login gate only after shutdown completes.
 
 Each model attempt sends a fresh random `traceid` request header. Non-cancelled model failures retain the same `traceId` in their Session-visible failure message so gateway logs can correlate failed attempts and retries. Successful trace IDs are available to gateway logs through the request header.
 
@@ -69,16 +69,20 @@ Non-cancelled Gateway failures retain a redacted diagnostic in their existing Se
 
 Update discovery verifies an Ed25519-signed rollout, release or target manifest, updater metadata, target identity, version, size, and SHA-512 before the Desktop adapter creates an electron-updater custom provider. Desktop Main owns the only updater instance across login and workspace startup. The renderer receives status and fixed actions, but no feed URL, local path, signing key, or trusted artifact identity.
 
+The bundle patch sets image normalization limits to 4096² pixels and 50 MiB for the Insight Desktop profile, including `dev:insight`. Before Host startup, Desktop profile preparation holds its existing lock while `InsightImageConfiguration` fills missing normalization fields in saved `attachment-local` overrides in the profile and account Home patches. Explicit values, JavaScript expressions, comments, and alias behavior are preserved, and updates are written atomically; absent overrides inherit the bundle defaults. Independent official Web and CLI profiles retain upstream defaults.
+
+The Insight client registers `conversation.hero.headline` with eight localized headlines and no preview badge. An explicit `headline` prop takes precedence; unloading the occupant restores the official headline and badge.
+
 ### Source map
 
 | File | Role |
 |---|---|
 | [`cordis.patch.yml`](cordis.patch.yml) | Insight-only Host and Client composition changes |
-| [`src/desktop.ts`](src/desktop.ts) | Main-process authentication, credential storage, account scope, and Home preparation exports |
+| [`src/desktop.ts`](src/desktop.ts) | Main-process authentication, credential channel, account scope, Home preparation, required bundles, and Host environment exports |
 | [`src/protocol.ts`](src/protocol.ts) | Renderer-safe Desktop APIs and validated parent/Host IPC messages |
 | [`src/host/`](src/host/) | Host-only `ctx.insightAccount` provider and managed Gateway adapter |
 | [`src/client/`](src/client/) | Workspace brand and account-footer occupants |
-| [`src/desktop/update/`](src/desktop/update/) | Signed rollout verification, source resolution, durable local choices, and product update policy |
+| [`src/desktop/update/`](src/desktop/update/) | Signed rollout verification, candidate and asset identity, serialized product update state, metadata and state conversion, and durable local choices |
 | [`src/client/update/`](src/client/update/) | Renderer-safe native update-window presentation |
 
 </details>
@@ -114,7 +118,7 @@ The packaged application contains a fixed HTTPS distribution origin and an Ed255
 
 Desktop Main supplies an Electron fetch adapter that fills only a missing, nonredirected response URL under `redirect: error`. The resolver still rejects unexpected URLs, redirects, invalid signatures, and mismatched payload metadata.
 
-Regular checks prefer a stable release. A prerelease application checks candidates only after the stable check reports no update; stable applications do not check candidates automatically. The five-click candidate action stores the user's opt-in after native confirmation but performs only that one manual check. A skipped optional version is suppressed during later automatic checks. A required stable release prevents candidate checks. The Insight adapter composes the upstream coordinator with the verified update source and exact asset identity. The official Desktop channel selector is unavailable in Insight.
+Regular checks prefer a stable release. A prerelease application checks candidates only after the stable check reports no update; stable applications do not check candidates automatically. The five-click candidate action stores the user's opt-in after native confirmation but performs only that one manual check. A skipped optional version is suppressed during later automatic checks. A required stable release prevents candidate checks. The Insight product coordinator owns serialized checks, candidate identity, metadata and state conversion, and separate download and install authorization. The Desktop adapter binds it to the upstream coordinator, native update events, and the sole Electron updater. The official Desktop channel selector is unavailable in Insight.
 
 The update window keeps download progress and the explicit install-and-restart action in one place. That click approves only the selected target for the current installation attempt; approval clears on every completion or failure. With no active tasks, installation proceeds without a second ordinary confirmation. Active tasks still require approval to stop; direct coordinator entries, target changes, and mandatory policy retain their confirmations. Task inspection, locking, rejection of newly started tasks, and clean shutdown remain in force. On macOS, any required confirmation uses the same live update window, falling back to the workspace if it has closed. Windows retains the original confirmation owner while native-frame overlay adaptation is deferred. Download completion alone never authorizes installation.
 

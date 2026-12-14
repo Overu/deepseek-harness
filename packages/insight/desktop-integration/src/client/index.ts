@@ -12,7 +12,9 @@ import { InsightAccountSettings, type InsightAccountSettingsInjected } from './A
 import { InsightAccountSource } from './account-source.ts'
 import { InsightBrandMark, InsightBrandName, InsightHeroBrandMark } from './Brand.tsx'
 import { InsightSettingsLauncher, type InsightSettingsLauncherInjected } from './SettingsLauncher.tsx'
-import { learningCenter } from './locales.ts'
+import { HERO_NS, heroDictionaries, learningCenter } from './locales.ts'
+import { InsightHeroHeadline } from './HeroHeadline.tsx'
+import type {} from '@deepseek-ai/dsh-client-locale/client'
 
 /** Required service: the generic browser slot registry. */
 export const inject = ['slots']
@@ -73,6 +75,10 @@ function registerProductUi(ctx: Context): void {
     name: 'conversation.hero.brand.mark',
   }, InsightHeroBrandMark))
   ctx.inject(['locale'], (scope) => {
+    scope.effect(() => scope.locale.register(HERO_NS, heroDictionaries), 'insight hero dictionaries')
+    scope.slots.inject('conversation.hero.headline', () => scope.slots.register({
+      name: 'conversation.hero.headline', locale: HERO_NS,
+    }, InsightHeroHeadline))
     const locale = scope.get('locale') as { resolveText(text: typeof learningCenter): string }
     scope.slots.inject('sidebar.footer.action', () => scope.slots.register({
       name: 'sidebar.footer.action', id: 'insight-account', order: -100,

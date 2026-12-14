@@ -1,5 +1,11 @@
 /** Main-owned account credentials carried only over the current Insight Host channel. */
-import type { DesktopHostChannel, DesktopHostChild } from './host-process.ts'
+import type { Serializable } from 'node:child_process'
+
+/** The connected Host IPC endpoint used by the credential channel. */
+export interface InsightCredentialChild {
+  readonly connected: boolean
+  send(message: Serializable, callback?: (error: Error | null) => void): boolean
+}
 import {
   INSIGHT_ACCOUNT_MAX_PENDING_REQUESTS,
   insightAccountRequestId,
@@ -7,11 +13,11 @@ import {
   parseInsightAccountMainMessage,
   type InsightAccountRequestId,
   type InsightAccountResult,
-} from '@insight-ai/desktop-integration/protocol'
+} from '../shared/account-protocol.ts'
 
 /** One Host generation's bounded, cancelable account credential exchange. */
-export class InsightHostCredentialChannel implements DesktopHostChannel {
-  private child: DesktopHostChild | undefined
+export class InsightHostCredentialChannel {
+  private child: InsightCredentialChild | undefined
   private host: { stopping(): boolean } | undefined
   private disposed = false
   private readonly credentialRequests = new Map<InsightAccountRequestId, AbortController>()
@@ -20,11 +26,12 @@ export class InsightHostCredentialChannel implements DesktopHostChannel {
   constructor(private readonly requestCredential?: (signal: AbortSignal) => Promise<string>) {}
 
   /**
+   * Bind one Host generation to its credential-message receiver.
    * @param child - The current Host child.
    * @param host - Its teardown status.
    * @returns Receiver for Insight account messages only.
    */
-  attach(child: DesktopHostChild, host: { stopping(): boolean }): (message: unknown) => boolean {
+  attach(child: InsightCredentialChild, host: { stopping(): boolean }): (message: unknown) => boolean {
     if (this.child !== undefined || this.disposed) throw new Error('Insight credential channel already attached or disposed')
     this.child = child
     this.host = host
@@ -32,7 +39,7 @@ export class InsightHostCredentialChannel implements DesktopHostChannel {
   }
 
   /** Route only valid current-child Insight account messages before normal Host event parsing. */
-  private handleInsightAccountMessage(child: DesktopHostChild, value: unknown): boolean {
+  private handleInsightAccountMessage(child: InsightCredentialChild, value: unknown): boolean {
     const message = parseInsightAccountHostMessage(value)
     if (message !== undefined) {
       if (message.kind === 'insight-account-cancel') {
@@ -55,7 +62,7 @@ export class InsightHostCredentialChannel implements DesktopHostChannel {
   }
 
   /** Start one Main-owned credential read without retaining provider errors or tokens in diagnostics. */
-  private startInsightCredentialRequest(child: DesktopHostChild, requestId: InsightAccountRequestId): void {
+  private startInsightCredentialRequest(child: InsightCredentialChild, requestId: InsightAccountRequestId): void {
     if (!this.isCurrentCredentialChild(child)) {
       return
     }
@@ -79,19 +86,21 @@ export class InsightHostCredentialChannel implements DesktopHostChannel {
   }
 
   /** Remove one request only while the child generation and admission state remain current. */
-  private finishCredentialRequest(child: DesktopHostChild, requestId: InsightAccountRequestId, controller: AbortController): boolean {
+  private finishCredentialRequest(child: InsightCredentialChild, requestId: InsightAccountRequestId, controller: AbortController): boolean {
     if (this.credentialRequests.get(requestId) !== controller) return false
     this.credentialRequests.delete(requestId)
     return this.isCurrentCredentialChild(child)
   }
 
   /** Reject responses after a closing, failed, disconnected, or replaced child. */
-  private isCurrentCredentialChild(child: DesktopHostChild): boolean {
+  private isCurrentCredentialChild(child: InsightCredentialChild): boolean {
     return this.child === child && child.connected && !this.disposed && this.host?.stopping() === false
   }
 
   /** Send a parser-validated response without exposing a credential in diagnostic state. */
-  private sendInsightAccountResponse(child: DesktopHostChild, requestId: InsightAccountRequestId, result: InsightAccountResult): void {
+  private sendInsightAccountResponse(
+    child: InsightCredentialChild, requestId: InsightAccountRequestId, result: InsightAccountResult,
+  ): void {
     if (!child.connected) return
     const response = parseInsightAccountMainMessage({ kind: 'insight-account-response', requestId, result })
       ?? parseInsightAccountMainMessage({ kind: 'insight-account-response', requestId, result: { ok: false, reason: 'failed' } })

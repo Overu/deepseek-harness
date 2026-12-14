@@ -118,6 +118,22 @@ describe('Insight Desktop profile composition', () => {
     expect(upstream.find(entry => entry.id === 'remote-config')?.disabled).toBe(false)
   })
 
+  it('applies product image limits to new and saved profiles while allowing explicit overrides', () => {
+    const entries = composedInsightEntries()
+    expect(entries.find(entry => entry.id === 'attachment-local')?.config).toEqual({
+      normalizedImageMaxPixels: 16_777_216, normalizedImageMaxBytes: 52_428_800,
+    })
+    const savedProfile = composeEntries([
+      [{ insert: entries }],
+      [{ id: 'attachment-local', config: { normalizedImageMaxPixels: 1024, normalizedImageMaxBytes: 4096 } }],
+    ])
+    expect(savedProfile.find(entry => entry.id === 'attachment-local')?.config).toEqual({
+      normalizedImageMaxPixels: 1024, normalizedImageMaxBytes: 4096,
+    })
+    const upstream = composeEntries([loadOverlayPatches('upstream-images', basePatch)])
+    expect(upstream.find(entry => entry.id === 'attachment-local')?.config).toBeUndefined()
+  })
+
   it('loads Insight while leaving every upstream account, brand, and telemetry row disabled', async () => {
     const entries = composedInsightEntries()
     const integration = entries.find(entry => entry.id === 'insight-desktop-integration')

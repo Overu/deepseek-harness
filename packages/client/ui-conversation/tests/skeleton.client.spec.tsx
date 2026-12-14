@@ -217,6 +217,7 @@ function mount(
       seatOwners.push({ key, owner })
     }
     if (key === 'conversation.hero.workspace') { pickerOwner = owner; return null }
+    if (key === 'conversation.hero.headline') return opts?.fallback ?? null
     if (key === 'conversation.hero.frame') {
       // A hoc slot with no layers renders its content unchanged.
       frameOwners.push(owner as HeroFrameOwnerProps)
@@ -435,19 +436,19 @@ function mount(
 }
 
 describe('Hero chrome', () => {
-  it('renders the Insight Chinese welcome text without a preview badge', async () => {
-    const renderSlot = vi.fn((..._args: unknown[]) => null)
+  it('renders the upstream Chinese welcome and preview badge without a product occupant', async () => {
+    const renderSlot = vi.fn((_key: string, _owner: object, options?: { fallback?: ReactNode }) => options?.fallback ?? null)
     const view = await act(async () => render(<HeroShell t={makeTranslate(zh, commonZh)} renderSlot={renderSlot} />))
-    expect(view.getByText('以专业为引擎，让团队与 AI 共成长')).toBeTruthy()
-    expect(view.queryByText('预览版')).toBeNull()
+    expect(view.getByText('探索未至之境')).toBeTruthy()
+    expect(view.getByText('预览版')).toBeTruthy()
   })
 
-  it('renders the English headline without a preview badge', async () => {
-    const renderSlot = vi.fn((..._args: unknown[]) => null)
+  it('renders the upstream English welcome and preview badge without a product occupant', async () => {
+    const renderSlot = vi.fn((_key: string, _owner: object, options?: { fallback?: ReactNode }) => options?.fallback ?? null)
     const view = await act(async () => render(<HeroShell t={makeTranslate(en, commonEn)} renderSlot={renderSlot} />))
     expect(view.getByText('Into the Unknown')).toBeTruthy()
-    expect(view.queryByText('Preview')).toBeNull()
-    expect(renderSlot).toHaveBeenCalledOnce()
+    expect(view.getByText('Preview')).toBeTruthy()
+    expect(renderSlot).toHaveBeenCalledTimes(2)
     expect(renderSlot.mock.calls[0]?.[0]).toBe('conversation.hero.brand.mark')
     // The occupant receives only the requested edge; it styles its own mark.
     expect(renderSlot.mock.calls[0]?.[1]).toEqual({ size: 34 })
@@ -626,8 +627,8 @@ describe('ConversationRoot resident composer', () => {
     expect(b.slotCalls).not.toContain('conversation.session.header.utilities')
     expect(b.headerFactory).not.toHaveBeenCalled()
     expect(b.slotCalls).not.toContain('conversation.session.header.actions')
-    expect(b.view.getByText('以专业为引擎，让团队与 AI 共成长')).toBeTruthy()
-    expect(b.view.queryByText('预览版')).toBeNull()
+    expect(b.view.getByText('探索未至之境')).toBeTruthy()
+    expect(b.view.getByText('预览版')).toBeTruthy()
     expect(b.view.queryByTestId('view-chat')).toBeNull()
     // The same machine-backed textarea is live in the hero, and the
     // persistence mirror stays bound (ConversationSession mounts chrome-hidden
@@ -660,7 +661,7 @@ describe('ConversationRoot resident composer', () => {
     expect(conversationPhase(failed, EMPTY_CONVERSATION_SNAPSHOT)).toBe('engaging')
     const b = mount(failed, undefined, undefined, { summaryBlank: true })
     expect(b.view.container.querySelector('[data-phase]')?.getAttribute('data-phase')).toBe('active')
-    expect(b.view.queryByText('以专业为引擎，让团队与 AI 共成长')).toBeNull()
+    expect(b.view.queryByText('探索未至之境')).toBeNull()
   })
 
   it('settling phase: a summary that does not prove the session blank hides the composer while it opens', () => {
@@ -692,7 +693,7 @@ describe('ConversationRoot resident composer', () => {
     // blank the column for the history round-trip.
     const root = b.view.container.querySelector('[data-phase]')
     expect(root?.getAttribute('data-phase')).toBe('hero')
-    expect(b.view.getByText('以专业为引擎，让团队与 AI 共成长')).toBeTruthy()
+    expect(b.view.getByText('探索未至之境')).toBeTruthy()
     expect(b.view.getByRole('textbox')).toBeTruthy()
   })
 
