@@ -1,8 +1,8 @@
 /** Shared feedback for actions started from the skill center page. */
 import type { ReactNode } from 'react'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
-import { IconWarningOutlineRegular, Toast } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import { IconWarningOutlineRegular, Toast } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 
 type NoticeKind = 'installSuccess' | 'updateSuccess' | 'removeSuccess' | 'installFailure' | 'removeFailure'

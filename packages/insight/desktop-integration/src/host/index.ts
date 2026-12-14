@@ -24,6 +24,8 @@ export interface Config {
   readonly modelSelection: Volatile<SavedModelSelection>
   /** Maximum wait for Desktop Main to return an access token. */
   readonly requestTimeoutMs: number
+  /** Maximum number of oldest images removed when the request image count overflows. */
+  readonly imageOffloadCountQuantum: number
   /** Fixed paired account and model service environment selected by the product build. */
   readonly serviceEnvironment: AuthEnvironment
   /** Maximum concurrent skill operations; overflow is rejected before upstream dispatch. */
@@ -41,6 +43,7 @@ export const Config = Schema.object({
     provider: Schema.string(), model: Schema.string(), reasoningEffort: Schema.string(),
   }).volatile(),
   requestTimeoutMs: Schema.number().min(1).max(2_147_483_647).required(),
+  imageOffloadCountQuantum: Schema.number().min(1).max(50).step(1).required(),
   serviceEnvironment: Schema.union(['test', 'production'] as const).required(),
   skillProxyMaxActiveRequests: Schema.number().min(1).max(64).step(1).required(),
   skillProxyMaxBufferedRequestBytes: Schema.number().min(1).max(128 * 1024 * 1024).step(1).required(),
@@ -71,7 +74,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     yield accountFiber.dispose
 
     gatewayFiber = ctx.inject(['insightAccount', 'llm'], async (gatewayCtx) => {
-      const adapter = createInsightModelGatewayAdapter(gatewayCtx, config.serviceEnvironment)
+      const adapter = createInsightModelGatewayAdapter(gatewayCtx, config.serviceEnvironment, config.imageOffloadCountQuantum)
       gateway = adapter
       const unregister = gatewayCtx.llm.registerAdapter([INSIGHT_MODEL_PROVIDER], adapter)
       gatewayCtx.effect(() => async () => {
@@ -97,13 +100,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         })
         retryCtx.on('agent/request-error', ({ agent, provider, failure, signal }, next) => {
           // On this route pi-ai uses this code for invalid completed tool arguments.
-          if (provider !== INSIGHT_MODEL_PROVIDER || failure.code !== 'MALFORMED_RESPONSE') return next()
+          if (provider !== INSIGHT_MODEL_PROVIDER || failure.code !== 'INVALID_TOOL_ARGUMENTS') return next()
           if (signal.aborted || retrying.has(agent.session)) return Promise.resolve(undefined)
           const diagnostic = diagnostics.get(agent.session)
           const detail = diagnostic === undefined ? '' : ` Tool call "${diagnostic.name}": ${diagnostic.detail}.`
           retrying.set(agent.session, `The previous tool call arguments could not be parsed as JSON.${detail} No tools ran in that attempt. Regenerate valid JSON according to the tool schema.`)
           return Promise.resolve({ kind: 'retry' })
-        }, { global: true })
+        }, { global: true, prepend: true })
         retryCtx.on('session/event', (session, event) => {
           if (event.type === 'assistant/attempt') diagnostics.set(session, toolArgumentFailure(event.data.stream))
           if (event.type === 'step/end') {

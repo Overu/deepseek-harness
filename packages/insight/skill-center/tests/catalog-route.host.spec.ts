@@ -1,4 +1,7 @@
 /** Authentication, forwarding, and lifecycle of the skill-center catalogue route. */
+import { Context } from '@deepseek-ai/cordis'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type { PeerScope } from '@deepseek-ai/dsh-client-connection'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
@@ -11,8 +14,14 @@ const list = `${SKILL_CATALOG_PATH}?businessChannel=A&source=OFFICIAL&page=1&pag
 const categories = `${SKILL_CATEGORIES_PATH}?businessChannels=A`
 const json = (value: object) => Response.json(value)
 
+function browserPeer(signal = new AbortController().signal): PeerScope {
+  return { id: brandString<PeerScope['id']>('catalogue-peer'), ctx: new Context(), principal: { kind: 'owner' },
+    interactions: 'answer', signal, dispose: () => Promise.resolve() }
+}
+
 async function fixture(options: {
-  rejection?: 401 | 403
+  rejection?: 401 | 403 | 503
+  peer?: AbortSignal
   token?: (signal: AbortSignal) => Promise<string>
   transport?: typeof fetch
   timeoutMs?: number
@@ -20,10 +29,15 @@ async function fixture(options: {
   gatewayOrigin?: string
 } = {}) {
   const routes = new Map<string, WebRoute>()
+  const peer = browserPeer(options.peer)
+  onTestFinished(() => peer.ctx.fiber.dispose())
   const token = vi.fn(options.token ?? (() => Promise.resolve('account-token')))
   const transport = vi.fn(options.transport ?? (() => Promise.resolve(json({ code: 'SUCCESS', data: {} }))))
   const dispose = startSkillCatalogRoute({
-    connection: { requestRejection: () => options.rejection }, token, transport,
+    connection: { admit() {
+      if (options.rejection !== undefined) return { rejection: options.rejection }
+      return { peer }
+    } }, token, transport,
     gatewayOrigin: options.gatewayOrigin ?? 'https://gapi-test.insight-aigc.com',
     timeoutMs: options.timeoutMs ?? 5000, maxResponseBytes: options.maxResponseBytes ?? 1024,
     register(value) { routes.set(value.path, value); return () => { routes.delete(value.path) } },
@@ -49,7 +63,7 @@ describe('skill catalogue route', () => {
     const register = vi.fn<(route: WebRoute) => () => void>()
       .mockReturnValueOnce(release).mockImplementationOnce(() => { throw new Error('registration failed') })
     expect(() => startSkillCatalogRoute({
-      connection: { requestRejection: () => undefined }, token: () => Promise.resolve('token'),
+      connection: { admit: () => ({ peer: browserPeer() }) }, token: () => Promise.resolve('token'),
       register, gatewayOrigin: 'https://example.com', timeoutMs: 1000, maxResponseBytes: 1024, transport: fetch,
     })).toThrow('registration failed')
     expect(release).toHaveBeenCalledOnce()
@@ -98,7 +112,7 @@ describe('skill catalogue route', () => {
     expect([...new Headers(transport.mock.calls[0]?.[1]?.headers).keys()].sort()).toEqual(['accept', 'token'])
   })
 
-  it.each([401, 403] as const)('denies browser rejection %s before obtaining credentials', async (rejection) => {
+  it.each([401, 403, 503] as const)('denies browser rejection %s before obtaining credentials', async (rejection) => {
     const { url, token, transport } = await fixture({ rejection })
     expect((await fetch(`${url}${list}`)).status).toBe(rejection)
     expect(token).not.toHaveBeenCalled()
@@ -208,5 +222,27 @@ describe('skill catalogue route', () => {
     await disposal
     await request
     expect(disposed).toHaveBeenCalledOnce()
+  })
+
+  it('revoking a Peer cancels the upstream request and refuses later account reads', async () => {
+    const peer = new AbortController()
+    const started = Promise.withResolvers<undefined>()
+    const stopped = Promise.withResolvers<undefined>()
+    const { url, token } = await fixture({ peer: peer.signal,
+      transport: (_input, init) => new Promise((_resolve, reject) => {
+        started.resolve(undefined)
+        init?.signal?.addEventListener('abort', () => {
+          stopped.resolve(undefined)
+          reject(new Error('peer revoked'))
+        }, { once: true })
+      }),
+    })
+    const request = fetch(`${url}${list}`).catch(() => undefined)
+    await started.promise
+    peer.abort()
+    await stopped.promise
+    expect(await request).toBeUndefined()
+    expect((await fetch(`${url}${list}`)).status).toBe(401)
+    expect(token).toHaveBeenCalledOnce()
   })
 })

@@ -17,7 +17,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { JSX } from 'react'
 import type { ConvViewProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
+import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { MemoryQueueView } from './MemoryQueueView.tsx'
 import { TodoView } from './TodoView.tsx'
 import { TabGuideView, type GuideSection } from './TabGuideView.tsx'
@@ -127,6 +127,13 @@ export function TodosTabView(props: ConvViewProps & TodosTabViewProps): JSX.Elem
     }
   }, [pollBadge])
 
+  const notifyQueueChanged = useCallback(() => {
+    // 队列变更后：刷新本组件徽标，并通知宿主层（index.ts）立即重查
+    // badge，让会话页标签的小红点即时更新（不等 30s 轮询）。
+    pollBadge()
+    window.dispatchEvent(new CustomEvent('dsh-memory-evolve:badge-change'))
+  }, [pollBadge])
+
   return (
     <div className="mt-panel">
       {/* 子 tab 条：指南 / 待确认待办管理 / 待办 */}
@@ -168,12 +175,7 @@ export function TodosTabView(props: ConvViewProps & TodosTabViewProps): JSX.Elem
         <MemoryQueueView
           t={t}
           feature="todo-suggestions"
-          onChanged={() => {
-            // 队列变更后：刷新本组件徽标，并通知宿主层（index.ts）立即重查
-            // badge，让会话页标签的小红点即时更新（不等 30s 轮询）。
-            pollBadge()
-            window.dispatchEvent(new CustomEvent('dsh-memory-evolve:badge-change'))
-          }}
+          onChanged={notifyQueueChanged}
         />
       )}
     </div>

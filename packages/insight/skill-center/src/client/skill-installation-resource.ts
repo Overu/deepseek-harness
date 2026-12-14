@@ -3,7 +3,7 @@ import type { ResourceProvider } from '@deepseek-ai/dsh-client-resources/client'
 import { RemoteError, type RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { PlatformSkillSnapshot } from '../shared/skill-installation.ts'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface ResourceProtocolMap {
     /** Account-local platform skill records committed by the Host. */
     'insight-platform-skills': PlatformSkillSnapshot

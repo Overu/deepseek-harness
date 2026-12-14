@@ -1,3 +1,4 @@
+import { admitBrowser } from './fixtures/browser-admission.mjs'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { createServer, request as httpRequest } from 'node:http'
@@ -12,7 +13,7 @@ async function fixture(t, options = {}) {
   let canvasReads = 0, lookups = 0, fallbackReads = 0, remoteReads = 0
   const captured = []
   const upstream = createServer(options.upstream ?? ((_req, res) => { res.writeHead(200, { 'content-type': 'image/png' }); res.end(Buffer.from([137,80,78,71,0,255])) }))
-  const downstream = createServer(downloadHandler({ requestRejection: () => options.rejection }, {
+  const downstream = createServer(downloadHandler({ admit: admitBrowser(() => options.rejection) }, {
     readCanvas: async (id, signal) => { canvasReads++; assert.equal(id, '103161'); assert.equal(signal.aborted, false); return options.canvas ?? graph() },
     lookup: async hostname => { lookups++; assert.equal(hostname, 'assets.example.test'); return options.addresses ?? PUBLIC },
     resolvePublic: async (hostname, signal) => { fallbackReads++; assert.equal(hostname, 'assets.example.test'); assert.equal(signal.aborted, false); return options.fallback ?? PUBLIC },

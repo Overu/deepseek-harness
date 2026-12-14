@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { ResolvedInsightUpdate } from '@insight-ai/desktop-integration/desktop'
 import type { UpdateInfo } from 'electron-updater'
-import type { DesktopUpdateFeed } from '../src/update-coordinator.ts'
+import type { InsightUpdateFeed } from '../src/insight-update-coordinator.ts'
 
 vi.mock('electron-updater', () => ({
   default: { Provider: class { constructor(readonly runtime: object) {} } },
@@ -16,7 +16,7 @@ interface InsightProviderUnderTest {
 
 type InsightProviderConstructor = new (options: object, updater: object, runtime: object) => InsightProviderUnderTest
 
-function providerFor(feed: DesktopUpdateFeed): InsightProviderUnderTest {
+function providerFor(feed: InsightUpdateFeed): InsightProviderUnderTest {
   const updateProvider = feed.options.updateProvider
   if (typeof updateProvider !== 'function') throw new Error('Missing custom provider')
   return new (updateProvider as InsightProviderConstructor)(feed.options, {}, {})

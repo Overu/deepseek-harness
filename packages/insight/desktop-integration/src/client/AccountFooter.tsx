@@ -1,7 +1,7 @@
 /** Compact authenticated-account entry for the DSH sidebar footer. */
-import { useState } from 'react'
-import { Menu, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { InjectFace, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import { useCallback, useState } from 'react'
+import { Menu, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { InjectFace, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { InsightAccountSnapshot } from './account-source.ts'
 import css from './AccountFooter.module.css'
 
@@ -26,17 +26,26 @@ export function InsightAccountFooter({ wide, signOut, openSettings, learningCent
   const [signingOut, setSigningOut] = useState(false)
   const [signOutFailed, setSignOutFailed] = useState(false)
   const [open, setOpen] = useState(false)
-  if (summary === null) return null
-  const label = summary.displayName || summary.maskedPhone
-  const requestSignOut = async (): Promise<void> => {
+  const requestSignOut = useCallback(async (): Promise<void> => {
     if (signingOut) return
     setSigningOut(true)
     setSignOutFailed(false)
     try { await signOut() } catch { setSignOutFailed(true) } finally { setSigningOut(false) }
-  }
+  }, [signOut, signingOut])
+  const toggleOpen = useCallback(() => { setOpen(value => !value) }, [])
+  const close = useCallback(() => { setOpen(false) }, [])
+  const select = useCallback((id: string) => {
+    setOpen(false)
+    if (id === 'learning-center') window.open(LEARNING_CENTER_URL, '_blank', 'noopener,noreferrer')
+    if (id === 'handbook') window.open(HANDBOOK_URL, '_blank', 'noopener,noreferrer')
+    if (id === 'settings') openSettings()
+    if (id === 'sign-out') void requestSignOut()
+  }, [openSettings, requestSignOut])
+  if (summary === null) return null
+  const label = summary.displayName || summary.maskedPhone
   const control = (
     <button type="button" className={css.trigger} aria-haspopup="menu" aria-expanded={open}
-      aria-label={label} onClick={() => { setOpen(value => !value) }}>
+      aria-label={label} onClick={toggleOpen}>
       <span className={css.avatar} data-insight-account-avatar aria-hidden="true">
         {summary.avatarUrl ? <img src={summary.avatarUrl} alt="" /> : summary.displayName.trim().slice(0, 1) || '因'}
       </span>
@@ -44,19 +53,13 @@ export function InsightAccountFooter({ wide, signOut, openSettings, learningCent
     </button>
   )
   const menu = <Menu open={open} anchor={wide ? control : <Tooltip label={label} delayMs={500}>{control}</Tooltip>}
-    onClose={() => { setOpen(false) }} side="top" align="start" portal autoFocus selection="fill"
+    onClose={close} side="top" align="start" portal autoFocus selection="fill"
     items={[
       { id: 'learning-center', label: learningCenterLabel },
       { id: 'handbook', label: '使用手册' },
       { id: 'settings', label: '设置' },
       { id: 'sign-out', label: signingOut ? '正在退出…' : '退出', disabled: signingOut, danger: true },
     ]}
-    onSelect={(id) => {
-      setOpen(false)
-      if (id === 'learning-center') window.open(LEARNING_CENTER_URL, '_blank', 'noopener,noreferrer')
-      if (id === 'handbook') window.open(HANDBOOK_URL, '_blank', 'noopener,noreferrer')
-      if (id === 'settings') openSettings()
-      if (id === 'sign-out') void requestSignOut()
-    }} />
+    onSelect={select} />
   return <div className={css.root} data-wide={wide}>{menu}</div>
 }

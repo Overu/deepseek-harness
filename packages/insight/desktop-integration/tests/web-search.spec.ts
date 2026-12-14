@@ -21,6 +21,8 @@ it.each([
   }] }))
   vi.stubGlobal('fetch', fetch)
   try {
+    expect(service.provider.available()).toBe(true)
+    expect(token).not.toHaveBeenCalled()
     for (const expectedToken of ['first-user-token', 'second-user-token']) {
       await expect(service.provider.search({ query: 'native search' })).resolves.toEqual({
         sources: [{ url: 'https://search.example/result', title: 'Search result' }],

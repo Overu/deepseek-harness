@@ -59,6 +59,9 @@
     },
     {
       "path": "../desktop-integration/tsconfig.host.json"
+    },
+    {
+      "path": "../../client/connection/tsconfig.host.json"
     }
   ]
 }

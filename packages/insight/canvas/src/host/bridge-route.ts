@@ -1,3 +1,4 @@
+import { browserRejection, type BrowserConnection } from './browser-auth.ts'
 import { registerCanvasRoute, type CanvasActivities } from './activities.ts'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
@@ -7,7 +8,6 @@ import { assertBridgeId, OWNERSHIP_PROTOCOL, SESSION_BINDING_PROTOCOL, parseServ
   type ServiceHostEvent } from '../shared/canvas-bridge-protocol.ts'
 import type { CanvasBridgeRegistry } from './canvas-bridge.ts'
 const PREFIX = '/desktop-canvas/api/bridge'
-interface BrowserConnection { requestRejection(request: IncomingMessage): 401 | 403 | undefined }
 interface BridgeHandler { (req: IncomingMessage, res: ServerResponse): Promise<void>
   close(): void }
 function send(res: ServerResponse, status: number, body: object): void {
@@ -35,7 +35,7 @@ export function bridgeHandler(connection: BrowserConnection, bridge: CanvasBridg
   const streams = new Set<() => void>()
   let closed = false
   const handler = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    const rejection = connection.requestRejection(req)
+    const rejection = browserRejection(connection, req, res)
     if (rejection !== undefined) { send(res, rejection, { error: 'browser session required' }); return }
     if (closed) { send(res, 503, { error: 'canvas bridge unavailable' }); return }
     const url = new URL(req.url ?? '/', 'http://localhost'), origin = originOf(req)
@@ -102,7 +102,7 @@ export function bridgeHandler(connection: BrowserConnection, bridge: CanvasBridg
   return Object.assign(handler, { close() { if (closed) return; closed = true; for (const stop of [...streams]) stop() } })
 }
 export function registerBridgeRoute(ctx: Context, bridge: CanvasBridgeRegistry, activities?: CanvasActivities): void {
-  const handler = bridgeHandler(Reflect.get(ctx, 'connection') as BrowserConnection, bridge)
+  const handler = bridgeHandler(ctx.connection, bridge)
   ctx.effect(() => registerCanvasRoute(ctx, activities, { kind: 'prefix', path: PREFIX, handler }), 'desktop-canvas: bridge route')
   ctx.effect(() => () =>{  handler.close() }, 'desktop-canvas: bridge streams')
 }

@@ -12,6 +12,7 @@ import {
 } from '../scripts/package-macos.ts'
 import { desktopElectronBuilderArguments, resolveDesktopPackageTarget } from '../scripts/package-target.ts'
 import { writeMacOSAppUpdateConfig } from '../scripts/macos-app-update-config.mjs'
+import { writeInsightMacOSUpdateConfig } from '../scripts/insight-macos-app-update-config.mjs'
 
 const environment = {
   DSH_DESKTOP_MACOS_SIGNING_IDENTITY: 'Example Company (TEAMID1234)',
@@ -26,22 +27,26 @@ function barrier() {
   return { promise, release }
 }
 
-async function fixture(arch: 'arm64' | 'x64' = 'arm64', product = {
-  name: 'DeepSeek Harness', prefix: 'deepseek-harness',
-  update: { channel: 'nightly' as const, publicUrl: `https://desktop-updates.example.com/dsh-desk/0123456789abcdef0123456789abcdef/feeds/mac-${arch}/` },
+async function fixture(arch: 'arm64' | 'x64' = 'arm64', product?: {
+  name: string
+  prefix: string
+  update: { channel: 'nightly' | 'latest'; publicUrl: string }
 }) {
+  const name = product?.name ?? 'DeepSeek Harness'
+  const prefix = product?.prefix ?? 'deepseek-harness'
+  const publicUrl = product?.update.publicUrl ?? `https://desktop-updates.example.com/dsh-desk/0123456789abcdef0123456789abcdef/feeds/mac-${arch}/`
   const root = await mkdtemp(join(tmpdir(), 'desktop-parallel-notarization-'))
   const artifactsRoot = join(root, 'artifacts')
-  const appPath = join(artifactsRoot, arch === 'arm64' ? 'mac-arm64' : 'mac', `${product.name}.app`)
+  const appPath = join(artifactsRoot, arch === 'arm64' ? 'mac-arm64' : 'mac', `${name}.app`)
   await mkdir(join(appPath, 'Contents', 'Resources'), { recursive: true })
   await writeFile(join(appPath, 'payload'), 'signed content')
-  await writeMacOSAppUpdateConfig(join(appPath, 'Contents', 'Resources'), {
-    publicUrl: product.update.publicUrl,
-  }, 'deepseek-harness-updater')
+  const resources = join(appPath, 'Contents', 'Resources')
+  if (product === undefined) await writeMacOSAppUpdateConfig(resources, { publicUrl }, 'deepseek-harness-updater')
+  else await writeInsightMacOSUpdateConfig(resources, product.update, 'deepseek-harness-updater')
   const version = '1.2.3-alpha.1'
-  const base = `${product.prefix}-${version}-mac-${arch}`
+  const base = `${prefix}-${version}-mac-${arch}`
   const request = { arch, artifactsRoot, version, environment,
-    productName: product.name, artifactPrefix: product.prefix, update: product.update }
+    productName: name, artifactPrefix: prefix, ...(product === undefined ? {} : { update: product.update }) }
   const apple: MacOSArtifactOperations = {
     copyApp: async (source, destination) => {
       await cp(source, destination, { recursive: true, verbatimSymlinks: true })
@@ -61,7 +66,7 @@ async function fixture(arch: 'arm64' | 'x64' = 'arm64', product = {
     await writeFile(join(artifact.output, `${base}.${artifact.format}`), contents)
     if (artifact.format === 'zip') {
       await writeFile(join(artifact.output, `${base}.zip.blockmap`), 'blockmap')
-      await writeFile(join(artifact.output, 'nightly-mac.yml'), 'update metadata')
+      await writeFile(join(artifact.output, `${product?.update.channel ?? 'stable'}-mac.yml`), 'update metadata')
     }
   }
   return { root, appPath, request, apple, build, base }
@@ -186,7 +191,7 @@ describe('parallel macOS artifacts', () => {
       await expect(packageMacOSArtifacts(f.request, async (artifact) => {
         await f.build(artifact)
         if (failure === 'metadata' && artifact.format === 'zip') {
-          await writeFile(join(artifact.output, 'nightly-mac.yml'), '')
+          await writeFile(join(artifact.output, 'stable-mac.yml'), '')
         }
         if (failure === 'post-update-config' && artifact.format === 'zip') {
           await writeFile(join(artifact.appPath, 'Contents', 'Resources', 'app-update.yml'), '{}')
@@ -211,16 +216,17 @@ describe('parallel macOS artifacts', () => {
     }
   })
 
-  it('uses Insight bundle and artifact names while retaining the shared notarization lanes', async () => {
+  it.each(['nightly', 'latest'] as const)('preserves the Insight %s feed in signed artifacts', async (channel) => {
     const f = await fixture('arm64', {
       name: '因赛AI', prefix: 'insight',
-      update: { channel: 'nightly', publicUrl: 'https://updates.insight-aigc.com/desktop/native/releases/v1.0.10-rc.1/targets/darwin-arm64/' },
+      update: { channel, publicUrl: 'https://updates.insight-aigc.com/desktop/native/releases/v1.0.10-rc.1/targets/darwin-arm64/' },
     })
     try {
       await packageMacOSArtifacts(f.request, f.build, f.apple)
       expect(await readFile(join(f.request.artifactsRoot, 'insight-1.2.3-alpha.1-mac-arm64.dmg'), 'utf8')).toContain('signed content')
       expect(await readFile(join(f.request.artifactsRoot, 'insight-1.2.3-alpha.1-mac-arm64.zip'), 'utf8')).toContain('signed content')
       expect(f.appPath).toMatch(/因赛AI\.app$/u)
+      expect(await readFile(join(f.request.artifactsRoot, `${channel}-mac.yml`), 'utf8')).toBe('update metadata')
     } finally { await rm(f.root, { recursive: true, force: true }) }
   })
 })

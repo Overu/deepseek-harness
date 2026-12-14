@@ -1,5 +1,5 @@
 /** Read-only bundled agreements inside the Insight sign-in window. */
-import { Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import css from './legal-dialog.module.css'
 
 interface Props {

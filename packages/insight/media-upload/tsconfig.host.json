@@ -6,6 +6,7 @@
     { "path": "../../../vendor/schemastery" },
     { "path": "../../util/brand" },
     { "path": "../../core/agent" },
+    { "path": "../../subagent/subagent" },
     { "path": "../../attachment/attachment" },
     { "path": "../../jobs/jobs" },
     { "path": "../../core/session" },

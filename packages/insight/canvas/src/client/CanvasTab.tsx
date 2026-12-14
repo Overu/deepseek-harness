@@ -1,6 +1,6 @@
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import { useEffect, useRef, useMemo, useCallback, useState } from 'react'
-import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { canvasIdFromAddress } from '../shared/protocol.ts'
 import { attachCanvasReferenceReceiver, type CanvasNodeReferences } from './canvas-node-references.ts'
 import type { CanvasOpenReceipt } from '../shared/canvas-process-protocol.ts'
@@ -23,8 +23,8 @@ export function CanvasTab({ useTabInfo, references, referenceSessionId, onCanvas
   const id = canvasIdFromAddress(tab.contentId)
   const frame = useRef<HTMLIFrameElement | null>(null)
   const viewId = useMemo(() => randomUUID(), [id])
-  const navigation = useRef<ReturnType<typeof createCanvasViewNavigation>>()
-  const referenceReceiver = useRef<ReturnType<typeof attachCanvasReferenceReceiver>>()
+  const navigation = useRef<ReturnType<typeof createCanvasViewNavigation> | undefined>(undefined)
+  const referenceReceiver = useRef<ReturnType<typeof attachCanvasReferenceReceiver> | undefined>(undefined)
   const navigationId = (tab.navigation.params as { navigationId?: string } | undefined)?.navigationId
   const navigationCallback = useRef({ navigationId, onCanvasNavigation }); navigationCallback.current = {
     navigationId, onCanvasNavigation }
@@ -32,7 +32,7 @@ export function CanvasTab({ useTabInfo, references, referenceSessionId, onCanvas
   const nodeId = canvasNavigationNodeId(tab.navigation.params)
   const selectNode = (tab.navigation.params as { selectNode?: boolean
     navigationId?: string } | undefined)?.selectNode === true
-  const releaseView = useRef<(() => void) | undefined>()
+  const releaseView = useRef<(() => void) | undefined>(undefined)
   const registerFrame = useCallback((node: HTMLIFrameElement | null) => {
     releaseView.current?.(); releaseView.current = undefined; frame.current = node
     if (id && node) releaseView.current = window.__INSIGHT_CANVAS_RUNTIME_V1__?.registerView({ canvasId: id, viewId, frame: node })

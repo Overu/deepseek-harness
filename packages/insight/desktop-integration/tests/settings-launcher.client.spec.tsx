@@ -2,7 +2,7 @@
 /** Account-menu requests reach Settings without a second sidebar entry. */
 import { afterEach, expect, it, vi } from 'vitest'
 import { cleanup, render } from '@testing-library/react'
-import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { InsightSettingsLauncher } from '../src/client/SettingsLauncher.tsx'
 
 afterEach(cleanup)

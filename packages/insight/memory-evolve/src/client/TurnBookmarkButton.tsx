@@ -20,7 +20,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { JSX } from 'react'
-import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
+import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { errorText } from './error-utils.ts'
 
 /** 单条书签（与宿主 API 对齐的最小字段）。 */

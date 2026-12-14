@@ -1,6 +1,6 @@
 /** Root overlay retaining platform-skill installation progress across navigation. */
 import type { ReactNode } from 'react'
-import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import { SkillInstallProgressModal } from './SkillInstallProgressModal.tsx'
 import type { SkillInstallationController } from './skill-installation-controller.ts'

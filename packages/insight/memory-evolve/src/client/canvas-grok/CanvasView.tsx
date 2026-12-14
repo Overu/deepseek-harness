@@ -8,11 +8,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { JSX } from 'react'
 import type { ConvViewProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
+import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import {
   IconPlusOutlineMedium,
   IconSearchOutlineMedium,
-} from '@deepseek-ai/dsh-client-ui-primitives'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { CanvasBoard } from './CanvasBoard.tsx'
 import { CanvasDialogs } from './CanvasDialogs.tsx'
 import type { NoteSubmit, PathSubmit } from './CanvasDialogs.tsx'
@@ -622,6 +622,12 @@ export function CanvasView(props: ConvViewProps & CanvasViewProps): JSX.Element 
     setFocusId(null)
   }, [])
 
+  const onOpenRequest = useCallback((id: string) => { void onOpen(id) }, [onOpen])
+  const onOpenFolderRequest = useCallback((id: string) => { void onOpenFolder(id) }, [onOpenFolder])
+  const onSaveRequest = useCallback((id: string) => { void onSave(id) }, [onSave])
+  const onCopyRequest = useCallback((id: string, kind: 'id' | 'title' | 'path' | 'ref') => { void onCopy(id, kind) }, [onCopy])
+  const onMigrateRequest = useCallback((id: string, scope: 'session' | 'project' | 'global') => { void onMigrate(id, scope) }, [onMigrate])
+
   return (
     <div className="cg-root" ref={rootRef}>
       <div className="cg-toolbar">
@@ -704,11 +710,11 @@ export function CanvasView(props: ConvViewProps & CanvasViewProps): JSX.Element 
         onMoveNode={onMoveNode}
         onResizeNode={onResizeNode}
         onPreview={onPreview}
-        onOpen={(id) => { void onOpen(id) }}
-        onOpenFolder={(id) => { void onOpenFolder(id) }}
-        onSave={(id) => { void onSave(id) }}
+        onOpen={onOpenRequest}
+        onOpenFolder={onOpenFolderRequest}
+        onSave={onSaveRequest}
         onMigrate={onMigrateClick}
-        onCopy={(id, kind) => { void onCopy(id, kind) }}
+        onCopy={onCopyRequest}
         onAskRemove={onAskRemove}
         onChangeContent={onChangeContent}
       />
@@ -726,8 +732,8 @@ export function CanvasView(props: ConvViewProps & CanvasViewProps): JSX.Element 
         onCatalog={onCatalog}
         onConfirmRemove={onConfirmRemove}
         onToast={showToast}
-        onOpen={(id) => { void onOpen(id) }}
-        onMigrate={(id, scope) => { void onMigrate(id, scope) }}
+        onOpen={onOpenRequest}
+        onMigrate={onMigrateRequest}
       />
 
       {toast ? <div className="cg-toast" role="status">{toast}</div> : null}

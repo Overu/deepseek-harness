@@ -37,11 +37,11 @@ export class CanvasActivities {
    * @returns the exact registration disposer.
    */
   route(ctx: Context, route: WebRoute): () => void {
-    const release = ctx.webServer.register({ ...route, handler: (req, res) => {
+    const release = ctx.webServer.register({ ...route, handler: (req, res, peer) => {
       if (this.lifetime.signal.aborted) { res.writeHead(503); res.end(); return }
       this.responses.set(res, req)
       res.once('close', () => this.responses.delete(res))
-      return this.run(() => route.handler(req, res))
+      return this.run(() => route.handler(req, res, peer))
     } })
     this.registrations.add(release)
     return release

@@ -1,6 +1,6 @@
 /** Insight's standalone desktop sign-in surface. */
-import { useEffect, useState, type FormEvent } from 'react'
-import { Button, Checkbox, Input } from '@deepseek-ai/dsh-client-ui-primitives'
+import { useCallback, useEffect, useState, type ChangeEvent, type SubmitEvent } from 'react'
+import { Button, Checkbox, Input } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { CaptchaView } from '../shared/auth-contracts.ts'
 import type { InsightLoginApi, InsightLoginState } from '../shared/desktop-api.ts'
 import css from './login.module.css'
@@ -68,7 +68,7 @@ export function LoginPage({ api, logoUrl, legalDocuments }: LoginPageProps) {
     return () => { window.clearInterval(timer) }
   }, [countdown])
 
-  const loadCaptcha = async (): Promise<void> => {
+  const loadCaptcha = useCallback(async (): Promise<void> => {
     setCaptchaLoading(true)
     setNotice(undefined)
     try {
@@ -84,7 +84,7 @@ export function LoginPage({ api, logoUrl, legalDocuments }: LoginPageProps) {
     } finally {
       setCaptchaLoading(false)
     }
-  }
+  }, [api])
 
   useEffect(() => {
     if (method === 'password' && captcha === undefined) void loadCaptcha()
@@ -94,7 +94,7 @@ export function LoginPage({ api, logoUrl, legalDocuments }: LoginPageProps) {
   const busy = state.session.kind === 'restoring' || state.session.kind === 'authenticating' || state.workspace.kind === 'preparing'
   const message = notice ?? sessionMessage(state)
 
-  const sendCode = async (): Promise<void> => {
+  const sendCode = useCallback(async (): Promise<void> => {
     if (!validPhone(phone) || countdown > 0 || busy) return
     setNotice(undefined)
     try {
@@ -104,9 +104,9 @@ export function LoginPage({ api, logoUrl, legalDocuments }: LoginPageProps) {
     } catch {
       setNotice('验证码发送失败，请重试')
     }
-  }
+  }, [api, phone, countdown, busy])
 
-  const submitSms = async (event: FormEvent): Promise<void> => {
+  const submitSms = useCallback(async (event: SubmitEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
     if (!validPhone(phone) || !code || !agreed || busy) return
     setNotice(undefined)
@@ -116,9 +116,9 @@ export function LoginPage({ api, logoUrl, legalDocuments }: LoginPageProps) {
     } catch {
       setNotice('登录失败，请重试')
     }
-  }
+  }, [api, phone, code, agreed, busy])
 
-  const submitPassword = async (event: FormEvent): Promise<void> => {
+  const submitPassword = useCallback(async (event: SubmitEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
     if (!validPhone(phone) || !password || !imageCode || !captcha || !agreed || busy) return
     setNotice(undefined)
@@ -132,15 +132,27 @@ export function LoginPage({ api, logoUrl, legalDocuments }: LoginPageProps) {
       setNotice('登录失败，请重试')
       void loadCaptcha()
     }
-  }
+  }, [api, phone, password, imageCode, captcha, agreed, busy, loadCaptcha])
 
-  const resetLocal = async (): Promise<void> => {
+  const resetLocal = useCallback(async (): Promise<void> => {
     try {
       await api.resetLocal()
     } catch {
       setNotice('无法清除本地登录状态，请稍后重试')
     }
-  }
+  }, [api])
+  const showSms = useCallback(() => { setMethod('sms') }, [])
+  const showPassword = useCallback(() => { setMethod('password') }, [])
+  const changePhone = useCallback((event: ChangeEvent<HTMLInputElement>) => { setPhone(event.target.value.replace(/\D/gu, '')) }, [])
+  const changeCode = useCallback((event: ChangeEvent<HTMLInputElement>) => { setCode(event.target.value.replace(/\D/gu, '')) }, [])
+  const changePassword = useCallback((event: ChangeEvent<HTMLInputElement>) => { setPassword(event.target.value) }, [])
+  const changeImageCode = useCallback((event: ChangeEvent<HTMLInputElement>) => { setImageCode(event.target.value) }, [])
+  const closeLegal = useCallback(() => { setLegalDocument(undefined) }, [])
+  const onSubmitSms = useCallback((event: SubmitEvent<HTMLFormElement>) => { void submitSms(event) }, [submitSms])
+  const onSubmitPassword = useCallback((event: SubmitEvent<HTMLFormElement>) => { void submitPassword(event) }, [submitPassword])
+  const onSendCode = useCallback(() => { void sendCode() }, [sendCode])
+  const onLoadCaptcha = useCallback(() => { void loadCaptcha() }, [loadCaptcha])
+  const onResetLocal = useCallback(() => { void resetLocal() }, [resetLocal])
 
   if (state.workspace.kind === 'pre-release-data') {
     return <AccountHomeGate api={api} logoUrl={logoUrl} title="预发布数据需要处理"
@@ -168,44 +180,44 @@ export function LoginPage({ api, logoUrl, legalDocuments }: LoginPageProps) {
           <header className={css.formHeader}><h1>欢迎登录</h1></header>
           <div className={css.tabs} role="tablist" aria-label="登录方式">
             <Button role="tab" size="sm" variant={method === 'sms' ? 'outline' : 'ghost'} aria-selected={method === 'sms'}
-              onClick={() =>{  setMethod('sms') }}>验证码登录</Button>
+              onClick={showSms}>验证码登录</Button>
             <Button role="tab" size="sm" variant={method === 'password' ? 'outline' : 'ghost'} aria-selected={method === 'password'}
-              onClick={() =>{  setMethod('password') }}>密码登录</Button>
+              onClick={showPassword}>密码登录</Button>
           </div>
           {method === 'sms' ? (
-            <form className={css.form} onSubmit={event => void submitSms(event)}>
+            <form className={css.form} onSubmit={onSubmitSms}>
               <label>手机号<Input className={css.textField as string} inputMode="numeric" autoComplete="tel" maxLength={11} value={phone}
-                onChange={(event) =>{  setPhone(event.target.value.replace(/\D/gu, '')) }} placeholder="请输入手机号" /></label>
+                onChange={changePhone} placeholder="请输入手机号" /></label>
               <label>验证码<span className={css.codeField}><Input className={css.textField as string} inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code}
-                onChange={(event) =>{  setCode(event.target.value.replace(/\D/gu, '')) }} placeholder="请输入验证码" />
-              <Button size="sm" variant="ghost" disabled={!validPhone(phone) || countdown > 0 || busy} onClick={() => void sendCode()}>
+                onChange={changeCode} placeholder="请输入验证码" />
+              <Button size="sm" variant="ghost" disabled={!validPhone(phone) || countdown > 0 || busy} onClick={onSendCode}>
                 {countdown > 0 ? `${countdown} 秒后重试` : '获取验证码'}
               </Button></span></label>
               <Agreement agreed={agreed} setAgreed={setAgreed} onOpen={setLegalDocument} disabled={busy} />
               <Button type="submit" variant="primary" disabled={!validPhone(phone) || !code || !agreed || busy}>{busy ? '正在登录…' : '登录'}</Button>
             </form>
           ) : (
-            <form className={css.form} onSubmit={event => void submitPassword(event)}>
+            <form className={css.form} onSubmit={onSubmitPassword}>
               <label>手机号<Input className={css.textField as string} inputMode="numeric" autoComplete="tel" maxLength={11} value={phone}
-                onChange={(event) =>{  setPhone(event.target.value.replace(/\D/gu, '')) }} placeholder="请输入手机号" /></label>
+                onChange={changePhone} placeholder="请输入手机号" /></label>
               <label>密码<Input className={css.textField as string} type="password" autoComplete="current-password" value={password}
-                onChange={(event) =>{  setPassword(event.target.value) }} placeholder="请输入密码" /></label>
+                onChange={changePassword} placeholder="请输入密码" /></label>
               <label>图形验证码<span className={css.captchaField}><Input className={css.textField as string} value={imageCode}
-                onChange={(event) =>{  setImageCode(event.target.value) }} placeholder="请输入图形验证码" />
-              {captcha ? <button className={css.captcha} type="button" onClick={() => void loadCaptcha()} aria-label="刷新图形验证码"><img src={captcha.image} alt="图形验证码" /></button>
-                : <Button size="sm" variant="ghost" disabled={captchaLoading} onClick={() => void loadCaptcha()}>{captchaLoading ? '加载中…' : '重新加载'}</Button>}
+                onChange={changeImageCode} placeholder="请输入图形验证码" />
+              {captcha ? <button className={css.captcha} type="button" onClick={onLoadCaptcha} aria-label="刷新图形验证码"><img src={captcha.image} alt="图形验证码" /></button>
+                : <Button size="sm" variant="ghost" disabled={captchaLoading} onClick={onLoadCaptcha}>{captchaLoading ? '加载中…' : '重新加载'}</Button>}
               </span></label>
               <Agreement agreed={agreed} setAgreed={setAgreed} onOpen={setLegalDocument} disabled={busy} />
               <Button type="submit" variant="primary" disabled={!validPhone(phone) || !password || !imageCode || !captcha || !agreed || busy}>{busy ? '正在登录…' : '登录'}</Button>
             </form>
           )}
           <p className={css.notice} role="status">{message}</p>
-          {state.session.kind === 'offline' && <Button size="sm" variant="ghost" onClick={() => void resetLocal()}>清除本地登录状态</Button>}
+          {state.session.kind === 'offline' && <Button size="sm" variant="ghost" onClick={onResetLocal}>清除本地登录状态</Button>}
         </div>
       </section>
       {legalDocument === undefined ? null : <LegalDocumentDialog
         title={legalDocument === 'service' ? '软件许可及服务协议' : '隐私政策'}
-        html={legalDocuments[legalDocument]} onClose={() => { setLegalDocument(undefined) }} />}
+        html={legalDocuments[legalDocument]} onClose={closeLegal} />}
     </main>
   )
 }
@@ -216,11 +228,13 @@ function Agreement({ agreed, setAgreed, onOpen, disabled }: {
   onOpen: (kind: 'service' | 'privacy') => void
   disabled: boolean
 }) {
+  const openService = useCallback(() => { onOpen('service') }, [onOpen])
+  const openPrivacy = useCallback(() => { onOpen('privacy') }, [onOpen])
   return <div className={css.agreement}>
     <Checkbox checked={agreed} onChange={setAgreed} disabled={disabled} label="我已阅读" />
-    <Button size="sm" variant="ghost" disabled={disabled} aria-haspopup="dialog" onClick={() => { onOpen('service') }}>软件许可及服务协议</Button>
+    <Button size="sm" variant="ghost" disabled={disabled} aria-haspopup="dialog" onClick={openService}>软件许可及服务协议</Button>
     <span>和</span>
-    <Button size="sm" variant="ghost" disabled={disabled} aria-haspopup="dialog" onClick={() => { onOpen('privacy') }}>隐私政策</Button>
+    <Button size="sm" variant="ghost" disabled={disabled} aria-haspopup="dialog" onClick={openPrivacy}>隐私政策</Button>
   </div>
 }
 
@@ -231,17 +245,18 @@ function AccountHomeGate({ api, logoUrl, title, message, detail }: Pick<LoginPag
 }) {
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<string>()
-  const signOut = async (): Promise<void> => {
+  const signOut = useCallback(async (): Promise<void> => {
     setBusy(true)
     try { await api.signOut() } catch { setNotice('退出失败，请稍后重试') } finally { setBusy(false) }
-  }
+  }, [api])
+  const onSignOut = useCallback(() => { void signOut() }, [signOut])
   return <main className={css.page} data-platform={navigator.platform.toLowerCase().includes('mac') ? 'darwin' : undefined}>
     <LoginDotGrid />
     <section className={css.gateCard} aria-labelledby="account-home-title">
       <header className={css.brand}><img className={css.logo} src={logoUrl} alt="因赛AI" /><div><h1 id="account-home-title">{title}</h1></div></header>
       <p className={css.migrationCopy}>{message}</p>
       <p className={css.migrationCopy}>{detail}</p>
-      <Button variant="outline" disabled={busy} onClick={() => void signOut()}>{busy ? '正在退出…' : '退出并重新登录'}</Button>
+      <Button variant="outline" disabled={busy} onClick={onSignOut}>{busy ? '正在退出…' : '退出并重新登录'}</Button>
       {notice && <p className={css.notice} role="status">{notice}</p>}
     </section>
   </main>

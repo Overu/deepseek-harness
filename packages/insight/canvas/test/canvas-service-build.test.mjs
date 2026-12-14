@@ -1,3 +1,5 @@
+import { EventEmitter as BrowserResponseEvents } from 'node:events'
+import { admitBrowser } from './fixtures/browser-admission.mjs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import vm from 'node:vm'
@@ -82,8 +84,8 @@ test('existing authenticated page handler serves the fixed service script withou
   const dist = await mkdtemp(join(tmpdir(), 'canvas-service-route-')); t.after(() => rm(dist, { recursive: true, force: true }))
   await writeFile(join(dist, 'canvas-service.js'), 'export function createCanvasServiceRuntime() {}')
   for (const rejected of [undefined, 401, 403]) {
-    const res = { status: 0, headers: {}, body: null, writeHead(status, headers) { this.status = status; this.headers = headers }, end(body) { this.body = body } }
-    await pageHandler({ requestRejection: () => rejected }, dist)({ method: 'GET', url: '/desktop-canvas/canvas-service.js' }, res)
+    const res = Object.assign(new BrowserResponseEvents(), { status: 0, headers: {}, body: null, writeHead(status, headers) { this.status = status; this.headers = headers }, end(body) { this.body = body } })
+    await pageHandler({ admit: admitBrowser(() => rejected) }, dist)({ method: 'GET', url: '/desktop-canvas/canvas-service.js' }, res)
     assert.equal(res.status, rejected ?? 200)
     if (!rejected) { assert.match(res.headers['content-type'], /^text\/javascript/); assert.match(res.headers['content-security-policy'], /script-src 'self'/) }
   }

@@ -1,7 +1,7 @@
 /** Skill detail dialog using the shared modal behavior. */
-import { useState, type ReactNode } from 'react'
+import { useCallback, useState, type ReactNode } from 'react'
 import clsx from 'clsx'
-import { Button, IconCloseOutlineRegular, Modal, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconCloseOutlineRegular, Modal, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { SkillPresentation } from './skill-presentation.ts'
 import type { SkillCenterLocaleKey } from './types.ts'
 import cardStyles from './SkillCard.module.css'
@@ -31,13 +31,15 @@ export function SkillDetailModal({
   const official = source === undefined
   const removeAction = official ? 'remove' : 'deleteCustom'
   const removing = confirmation === 'removing'
-  const requestRemoval = (): void => { setConfirmation('confirm') }
-  const cancel = (): void => { if (!removing) setConfirmation('closed') }
-  const confirm = async (): Promise<void> => {
+  const requestRemoval = useCallback((): void => { setConfirmation('confirm') }, [])
+  const cancel = useCallback((): void => { if (!removing) setConfirmation('closed') }, [removing])
+  const confirm = useCallback(async (): Promise<void> => {
     setConfirmation('removing')
     const removed = await onRemove()
     setConfirmation(removed || official ? 'closed' : 'failed')
-  }
+  }, [official, onRemove])
+  const install = useCallback((): void => { onInstall(skill) }, [onInstall, skill])
+  const confirmRemoval = useCallback((): void => { void confirm() }, [confirm])
   const paragraphs = descriptionParagraphs(skill.descriptionMarkdown)
   const { name, version } = skill
   return (<>
@@ -63,7 +65,7 @@ export function SkillDetailModal({
       </div>
       {official && <div className={styles.actions}>
         {(state === 'installed' || state === 'update') && <Button variant="outline" onClick={requestRemoval}>{t(removeAction)}</Button>}
-        {(state === 'install' || state === 'update') && <Button variant="primary" onClick={() => { onInstall(skill) }}>{t(state)}</Button>}
+        {(state === 'install' || state === 'update') && <Button variant="primary" onClick={install}>{t(state)}</Button>}
         {(state === 'loading' || state === 'conflict') && <Tag tone="neutral">{t(state === 'loading' ? 'installStateLoading' : 'identityConflict')}</Tag>}
       </div>}
       {!official && customRemovable && <div className={styles.actions}>
@@ -74,7 +76,7 @@ export function SkillDetailModal({
       description={t(official ? 'removeOfficialDescription' : 'deleteCustomDescription').replace('{name}', () => name)}
       footer={<>
         <Button variant="outline" data-modal-autofocus disabled={removing} onClick={cancel}>{t('installCancel')}</Button>
-        <Button variant="primary" disabled={removing} onClick={() => { void confirm() }}>
+        <Button variant="primary" disabled={removing} onClick={confirmRemoval}>
           {removing ? t(official ? 'removingOfficial' : 'deletingCustom') : t(removeAction)}
         </Button>
       </>}>

@@ -24,7 +24,7 @@ import { platformSkillInstallationResourceProvider } from './skill-installation-
 import type { PlatformSkillInstallRequest, PlatformSkillOperationId, PlatformSkillRemovalRequest, SkillIdentity } from '../shared/skill-installation.ts'
 import type { InsightCustomSkillId } from '../shared/skill-inventory.ts'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** Skill center navigation and overview copy. */
     'insight.skillCenter': keyof typeof zh

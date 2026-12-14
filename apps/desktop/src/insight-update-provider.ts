@@ -2,7 +2,7 @@
 import electronUpdater, { type AppUpdater, type UpdateInfo, type ResolvedUpdateFileInfo } from 'electron-updater'
 import type { ProviderRuntimeOptions } from 'electron-updater/out/providers/Provider.js'
 import type { ResolvedInsightUpdate } from '@insight-ai/desktop-integration/desktop'
-import type { DesktopUpdateFeed } from './update-coordinator.ts'
+import type { InsightUpdateFeed } from './insight-update-coordinator.ts'
 
 const { Provider } = electronUpdater
 
@@ -12,11 +12,11 @@ const { Provider } = electronUpdater
  * @param resolve - Verifies the pointer, manifests and metadata before returning any file information.
  * @returns A trusted custom feed; no URL or provider configuration comes from a renderer.
  */
-export function insightUpdateFeed(track: 'stable' | 'candidate', resolve: () => Promise<ResolvedInsightUpdate>): DesktopUpdateFeed {
+export function insightUpdateFeed(track: 'stable' | 'candidate', resolve: () => Promise<ResolvedInsightUpdate>): InsightUpdateFeed {
   class InsightProvider extends Provider<UpdateInfo> {
     private accepted: { info: UpdateInfo; resolved: ResolvedInsightUpdate } | undefined
 
-    constructor(_options: DesktopUpdateFeed['options'], _updater: AppUpdater, runtime: ProviderRuntimeOptions) {
+    constructor(_options: InsightUpdateFeed['options'], _updater: AppUpdater, runtime: ProviderRuntimeOptions) {
       super({ ...runtime, isUseMultipleRangeRequest: false })
     }
 

@@ -1,7 +1,7 @@
 /** Remote file cards with one-click download and per-file failure feedback. */
-import { useState } from 'react'
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import { Button, FileTypeIcon } from '@deepseek-ai/dsh-client-ui-primitives'
+import { useCallback, useState } from 'react'
+import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { Button, FileTypeIcon } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { LayeringCard } from './layering-results.ts'
 import { RESULT_DOWNLOAD_PATH } from '../shared/layering-files.ts'
 import css from './LayeringResultCards.module.css'
@@ -12,7 +12,7 @@ export const zh = { title: '{image} 的处理结果', incomplete: '结果不完�
 export const en = { title: 'Results for {image}', incomplete: 'Incomplete result',
   download: 'Download', downloading: 'Downloading…', downloadFailed: 'Download failed. Try again' }
 export type LayeringResultKey = keyof typeof zh
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap { 'insight-layering-results': LayeringResultKey }
 }
 
@@ -20,9 +20,8 @@ function ResultFile({ sessionId, card, index, t }: { sessionId: string; card: La
   & PropsLocale<typeof NS>) {
   const [phase, setPhase] = useState<'idle' | 'downloading' | 'error'>('idle')
   const file = card.files[index]
-  if (!file) return null
-  const download = async () => {
-    if (phase === 'downloading') return
+  const download = useCallback(async () => {
+    if (!file || phase === 'downloading') return
     setPhase('downloading')
     try {
       const query = new URLSearchParams({ sessionId, seq: String(card.seq), index: String(index) })
@@ -36,13 +35,14 @@ function ResultFile({ sessionId, card, index, t }: { sessionId: string; card: La
       window.setTimeout(() => URL.revokeObjectURL(url), 60_000)
       setPhase('idle')
     } catch { setPhase('error') }
-  }
+  }, [card.seq, file, index, phase, sessionId])
+  if (!file) return null
   return <div className={css.file} data-layering-result-file>
     <span className={css.icon}><FileTypeIcon path={file.name} size={20} /></span>
     <div className={css.details}><span className={css.name}>{file.name}</span>
       {phase === 'error' && <span role="alert" className={css.error}>{t('downloadFailed')}</span>}
     </div>
-    <Button size="sm" disabled={phase === 'downloading'} onClick={() => { void download() }}>
+    <Button size="sm" disabled={phase === 'downloading'} onClick={download}>
       {t(phase === 'downloading' ? 'downloading' : 'download')}
     </Button>
   </div>

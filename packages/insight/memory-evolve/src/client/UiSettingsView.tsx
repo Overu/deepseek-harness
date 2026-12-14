@@ -13,10 +13,10 @@
  * 注意：功能注入是全局 DOM 增强（session-filter.ts / wide-chat.ts），
  * 开关在「综合」里切换后即时生效。
  */
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { JSX } from 'react'
 import type { ConvViewProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
+import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { TabGuideView } from './TabGuideView.tsx'
 import { readFeatures, writeFeatures, type UiSettingsFeatures } from './ui-settings-features.ts'
 
@@ -68,13 +68,19 @@ export function UiSettingsTabView(props: ConvViewProps & UiSettingsTabViewProps)
   useEffect(() => { persistedUiSettingsFeature = feature }, [feature])
 
   /** 切换单个功能开关：更新本地状态 + 持久化 + 广播（注入立即跟随）。 */
-  const toggleFeature = (key: keyof UiSettingsFeatures, checked: boolean): void => {
+  const toggleFeature = useCallback((key: keyof UiSettingsFeatures, checked: boolean): void => {
     setFeatures((prev) => {
       const next = { ...prev, [key]: checked }
       writeFeatures(next)
       return next
     })
-  }
+  }, [])
+
+  const changeSessionFilter = useCallback((checked: boolean) => { toggleFeature('sessionFilter', checked) }, [toggleFeature])
+  const changeWideChat = useCallback((checked: boolean) => { toggleFeature('wideChat', checked) }, [toggleFeature])
+  const changeWideBubble = useCallback((checked: boolean) => { toggleFeature('wideBubble', checked) }, [toggleFeature])
+  const changeContextWarn = useCallback((checked: boolean) => { toggleFeature('contextWarn', checked) }, [toggleFeature])
+  const changeMermaidRender = useCallback((checked: boolean) => { toggleFeature('mermaidRender', checked) }, [toggleFeature])
 
   /** 「综合」子 tab：功能开关列表（每个功能独立小开关）。 */
   const renderMixed = (): JSX.Element => (
@@ -89,31 +95,31 @@ export function UiSettingsTabView(props: ConvViewProps & UiSettingsTabViewProps)
             label={t('uiSettings.feature.sessionFilter')}
             hint={t('uiSettings.feature.sessionFilter.hint')}
             checked={features.sessionFilter}
-            onChange={(checked) =>{  toggleFeature('sessionFilter', checked) }}
+            onChange={changeSessionFilter}
           />
           <FeatureSwitchRow
             label={t('uiSettings.feature.wideChat')}
             hint={t('uiSettings.feature.wideChat.hint')}
             checked={features.wideChat}
-            onChange={(checked) =>{  toggleFeature('wideChat', checked) }}
+            onChange={changeWideChat}
           />
           <FeatureSwitchRow
             label={t('uiSettings.feature.wideBubble')}
             hint={t('uiSettings.feature.wideBubble.hint')}
             checked={features.wideBubble}
-            onChange={(checked) =>{  toggleFeature('wideBubble', checked) }}
+            onChange={changeWideBubble}
           />
           <FeatureSwitchRow
             label={t('uiSettings.feature.contextWarn')}
             hint={t('uiSettings.feature.contextWarn.hint')}
             checked={features.contextWarn}
-            onChange={(checked) =>{  toggleFeature('contextWarn', checked) }}
+            onChange={changeContextWarn}
           />
           <FeatureSwitchRow
             label={t('uiSettings.feature.mermaidRender')}
             hint={t('uiSettings.feature.mermaidRender.hint')}
             checked={features.mermaidRender}
-            onChange={(checked) =>{  toggleFeature('mermaidRender', checked) }}
+            onChange={changeMermaidRender}
           />
         </div>
       </div>

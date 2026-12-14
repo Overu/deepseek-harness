@@ -1,3 +1,4 @@
+import { admitBrowser } from './fixtures/browser-admission.mjs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { once } from 'node:events'
@@ -15,7 +16,7 @@ test('SSE parses UTF8/CRLF/multiple data across chunks, discards incomplete even
   await assert.rejects(consumeSse(new ReadableStream({ start(controller) { controller.enqueue(new TextEncoder().encode('data: ' + 'x'.repeat(2 * 1024 * 1024 + 200))); controller.close() } }), () => {}), { code: 'BRIDGE_OVERLOADED' })
 })
 test('Client real SSE/POST binds session without canvas, executes once, and preserves accepted write across reconnect', async t => {
-  const host = createCanvasHostBridge(); const server = createServer(bridgeHandler({ requestRejection: () => undefined }, host))
+  const host = createCanvasHostBridge(); const server = createServer(bridgeHandler({ admit: admitBrowser(() => undefined) }, host))
   server.listen(0, '127.0.0.1'); await once(server, 'listening'); const origin = 'http://127.0.0.1:' + server.address().port
   let bound = false, calls = 0, releaseWrite, gets = 0
   const receipt = new Promise(resolve => { releaseWrite = resolve })
@@ -40,7 +41,7 @@ test('Client real SSE/POST binds session without canvas, executes once, and pres
 test('real SSE/POST keeps canvas_get available after the UI switches away until the owning Agent is idle', async t => {
   let active = true
   const host = createCanvasHostBridge({ isSessionActive: () => active })
-  const server = createServer(bridgeHandler({ requestRejection: () => undefined }, host))
+  const server = createServer(bridgeHandler({ admit: admitBrowser(() => undefined) }, host))
   server.listen(0, '127.0.0.1'); await once(server, 'listening'); const origin = 'http://127.0.0.1:' + server.address().port
   const ready = { phase: 'ready', capabilities: { read: true, edit: true, run: false }, version: '18' }
   let desired = false, reads = 0, stopped = 0
@@ -179,7 +180,7 @@ test('a terminal run receipt bypasses an overloaded Session sync and lets that r
 })
 
 test('real SSE/POST keeps a switched-away pending run available, then releases it after its terminal receipt', async t => {
-  const host = createCanvasHostBridge(); const server = createServer(bridgeHandler({ requestRejection: () => undefined }, host))
+  const host = createCanvasHostBridge(); const server = createServer(bridgeHandler({ admit: admitBrowser(() => undefined) }, host))
   server.listen(0, '127.0.0.1'); await once(server, 'listening'); const origin = 'http://127.0.0.1:' + server.address().port
   const ready = { phase: 'ready', capabilities: { read: true, edit: true, run: true }, version: '18' }
   let bound = false, listener, calls = 0, releaseRun; const submitted = new Promise(resolve => { releaseRun = resolve })
@@ -202,7 +203,7 @@ test('real SSE/POST keeps a switched-away pending run available, then releases i
 })
 
 test('terminal receipt POST retries after 503 without another task event or SSE reconnect, and never repeats run', async t => {
-  const host = createCanvasHostBridge(); const server = createServer(bridgeHandler({ requestRejection: () => undefined }, host))
+  const host = createCanvasHostBridge(); const server = createServer(bridgeHandler({ admit: admitBrowser(() => undefined) }, host))
   server.listen(0, '127.0.0.1'); await once(server, 'listening'); const origin = 'http://127.0.0.1:' + server.address().port
   const ready = { phase: 'ready', capabilities: { read: true, edit: true, run: true }, version: '18' }
   let bound = false, listener, invokes = 0, terminalPosts = 0, streams = 0
@@ -227,7 +228,7 @@ test('terminal receipt POST retries after 503 without another task event or SSE 
 })
 
 test('eight disposed run contexts release both bridge reservations; a ninth canvas runs and unknown remains accurate', async t => {
-  const host = createCanvasHostBridge(); const server = createServer(bridgeHandler({ requestRejection: () => undefined }, host))
+  const host = createCanvasHostBridge(); const server = createServer(bridgeHandler({ admit: admitBrowser(() => undefined) }, host))
   server.listen(0, '127.0.0.1'); await once(server, 'listening'); const origin = 'http://127.0.0.1:' + server.address().port
   const ready = { phase: 'ready', capabilities: { read: true, edit: true, run: true }, version: '18' }
   const listeners = new Map(), seen = []; let bound = false, invokes = 0, stoppedObservers = 0
@@ -256,7 +257,7 @@ test('eight disposed run contexts release both bridge reservations; a ninth canv
 })
 
 for (const path of ['attach', 'events', 'client-event']) test(`temporary 401/403 on ${path} recovers without remounting or repeating a native run`, async t => {
-  const host = createCanvasHostBridge(); const server = createServer(bridgeHandler({ requestRejection: () => undefined }, host))
+  const host = createCanvasHostBridge(); const server = createServer(bridgeHandler({ admit: admitBrowser(() => undefined) }, host))
   server.listen(0, '127.0.0.1'); await once(server, 'listening'); const origin = 'http://127.0.0.1:' + server.address().port
   const ready = { phase: 'ready', capabilities: { read: true, edit: true, run: true }, version: '18' }
   let bound = false, invokes = 0, denied = 0, listener
@@ -295,7 +296,7 @@ for (const path of ['attach', 'events', 'client-event']) test(`temporary 401/403
 })
 
 for (const lostAt of ['events', 'client-event']) test(`lost Host registration at ${lostAt} reattaches sessions and never replays an old generation`, async t => {
-  let host = createCanvasHostBridge(), handler = bridgeHandler({ requestRejection: () => undefined }, host)
+  let host = createCanvasHostBridge(), handler = bridgeHandler({ admit: admitBrowser(() => undefined) }, host)
   const handlers = [handler]
   const server = createServer((req, res) => handler(req, res))
   server.listen(0, '127.0.0.1'); await once(server, 'listening'); const origin = 'http://127.0.0.1:' + server.address().port
@@ -323,7 +324,7 @@ for (const lostAt of ['events', 'client-event']) test(`lost Host registration at
   assert.equal((await host.dispatch(oldTarget, 'old-run', operation)).status, 'submitted')
   if (lostAt === 'events') { handler.close(); server.closeAllConnections() }
   host.dispose()
-  host = createCanvasHostBridge(); handler = bridgeHandler({ requestRejection: () => undefined }, host); handlers.push(handler)
+  host = createCanvasHostBridge(); handler = bridgeHandler({ admit: admitBrowser(() => undefined) }, host); handlers.push(handler)
   if (lostAt === 'client-event') listeners.get('old-run')({ requestId: 'old-run', canvasId: '2873', nodeId: 'image', sequence: 1, phase: 'running', version: '19', workflowTaskId: 'workflow-old-run', generation: { images: 1, videos: 0 }, outputs: [] })
   await waitUntil(() => bound.some(id => id !== oldTarget.connectionId))
   assert.equal(attaches, 2); assert.equal(stopped, 1); assert.deepEqual(calls, ['old-run'])

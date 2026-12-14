@@ -1,6 +1,6 @@
 import { useRef, useState, useSyncExternalStore } from 'react'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
-import { HoverCard } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { HoverCard } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { referenceNodeTitle, referenceProducts, type ReferenceProduct } from '../shared/canvas-node-references.ts'
 import type { CanvasNodeReference, CanvasNodeReferences } from './canvas-node-references.ts'
 
@@ -16,7 +16,7 @@ export const referencesEn: Record<CanvasReferencesKey, string> = {
   preview: 'Node outputs',
   too_large: 'The selected node data is too large to reference.', unserializable: 'The selected node data could not be serialized.',
 }
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap { 'desktop-canvas-references': CanvasReferencesKey }
 }
 export interface CanvasReferencesInjected {
@@ -71,14 +71,15 @@ export function ReferencePreview({ title, products, label }: { title: string
   </div>
 }
 
-export function ReferenceThumbnail({ title, label = title, type, product, onClick }: {
+export function ReferenceThumbnail<T>({ title, label = title, type, product, target, onOpen }: {
   title: string
   label?: string
   type?: string
   product?: ReferenceProduct
-  onClick: () => void
+  target: T
+  onOpen: (target: T) => void
 }) {
-  return <button type="button" title={title} aria-label={label} onClick={onClick}
+  return <button type="button" title={title} aria-label={label} onClick={() => { onOpen(target) }}
     style={{ display: 'grid', placeItems: 'center', boxSizing: 'border-box', width: 40, height: 40, flexShrink: 0,
       padding: 5, overflow: 'hidden', borderRadius: 8, color: 'inherit', cursor: 'pointer',
       border: '1px solid color-mix(in srgb, currentColor 20%, transparent)',
@@ -111,7 +112,7 @@ export function CanvasReferenceDock({ references, referenceSessionId, openRefere
           const products = referenceProducts(reference.node)
           const tile = <div className="canvas-ref-item" style={{ position: 'relative' }}>
             <ReferenceThumbnail title={name} label={t('focus', { name })} type={reference.node.type}
-              product={products[0]} onClick={() =>{  openReference(reference) }} />
+              product={products[0]} target={reference} onOpen={openReference} />
             <button className="canvas-ref-remove" type="button" aria-label={t('remove', { name })}
               onClick={(event) => { event.stopPropagation(); references.remove(referenceSessionId, reference) }}
               style={{ position: 'absolute', top: -5, right: -5, width: 18, height: 18, padding: 0, borderRadius: '50%',

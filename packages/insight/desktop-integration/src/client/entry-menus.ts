@@ -4,7 +4,7 @@ import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { EntryMenus, type EntryMenusInjected } from './EntryMenus.tsx'
 import { en, zh, ja, es, fr, de, ru, pt } from './entry-menu-locales.ts'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap { insightEntryMenus: keyof typeof en }
 }
 

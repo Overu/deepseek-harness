@@ -1,3 +1,4 @@
+import { admitBrowser } from './fixtures/browser-admission.mjs'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { Readable } from 'node:stream'
@@ -35,7 +36,7 @@ test('gateway authenticates before reading a request or obtaining credentials', 
   req[Symbol.asyncIterator] = async function* () { read = true; yield '{}' }
   const res = response()
   await gatewayHandler(
-    { requestRejection: () => 401 },
+    { admit: admitBrowser(() => 401) },
     async () => { token = true; return 'token' },
     async () => { upstream = true; return new Response('{}') }
   )(req, res)
@@ -48,7 +49,7 @@ test('gateway authenticates before reading a request or obtaining credentials', 
 test('gateway rejects unsupported methods and unsafe paths before obtaining a token', async () => {
   let token = false
   const handler = gatewayHandler(
-    { requestRejection: () => undefined },
+    { admit: admitBrowser(() => undefined) },
     async () => { token = true; return 'token' },
     async () => { throw new Error('unexpected upstream request') }
   )
@@ -74,7 +75,7 @@ test('gateway forwards exact JSON and query with the current desktop Token', asy
   const calls = []
   const raw = JSON.stringify({ code: 'SUCCESS', data: { data: JSON.stringify({ nodes: [], edges: [] }) } })
   const handler = gatewayHandler(
-    { requestRejection: () => undefined },
+    { admit: admitBrowser(() => undefined) },
     async () => 'current-token',
     async (url, init) => {
       calls.push({ url, init })
@@ -102,7 +103,7 @@ test('gateway forwards canvas business APIs without per-endpoint registration', 
   let tokenLookups = 0
   const raw = '{"code":"SUCCESS","data":{"dataList":[],"total":0}}'
   const handler = gatewayHandler(
-    { requestRejection: () => undefined },
+    { admit: admitBrowser(() => undefined) },
     async () => { tokenLookups += 1; return 'current-token' },
     async (url, init) => {
       calls.push({ url, init })
@@ -149,7 +150,7 @@ test('gateway uses the fixed production host and preserves a JSON conflict respo
   try {
     const raw = '{"code":"VERSION_CONFLICT","msg":"版本冲突"}'
     const handler = gatewayHandler(
-      { requestRejection: () => undefined },
+      { admit: admitBrowser(() => undefined) },
       async () => 'current-token',
       async (url, init) => {
         calls.push({ url, init })
@@ -173,7 +174,7 @@ test('gateway maps missing desktop login, timeout and non-JSON upstream errors',
   let upstream = false
   const missing = response()
   await gatewayHandler(
-    { requestRejection: () => undefined },
+    { admit: admitBrowser(() => undefined) },
     async () => { throw new LoginRequiredError('login required') },
     async () => { upstream = true; return new Response('{}') }
   )(request('POST', url), missing)
@@ -182,7 +183,7 @@ test('gateway maps missing desktop login, timeout and non-JSON upstream errors',
 
   const timedOut = response()
   await gatewayHandler(
-    { requestRejection: () => undefined },
+    { admit: admitBrowser(() => undefined) },
     async () => 'token',
     async () => { throw new DOMException('timed out', 'TimeoutError') }
   )(request('POST', url), timedOut)
@@ -190,7 +191,7 @@ test('gateway maps missing desktop login, timeout and non-JSON upstream errors',
 
   const nonJson = response()
   await gatewayHandler(
-    { requestRejection: () => undefined },
+    { admit: admitBrowser(() => undefined) },
     async () => 'token',
     async () => new Response('<html>upstream error</html>', { status: 403, headers: { 'content-type': 'text/html' } })
   )(request('POST', url), nonJson)
@@ -201,7 +202,7 @@ test('gateway maps missing desktop login, timeout and non-JSON upstream errors',
 test('gateway rejects an oversized upstream response before reading its body', async () => {
   const res = response()
   await gatewayHandler(
-    { requestRejection: () => undefined },
+    { admit: admitBrowser(() => undefined) },
     async () => 'token',
     async () => new Response('{}', {
       status: 200,
@@ -216,7 +217,7 @@ test('gateway aborts the upstream request when the browser closes', async () => 
   const res = response()
   let signal
   const pending = gatewayHandler(
-    { requestRejection: () => undefined },
+    { admit: admitBrowser(() => undefined) },
     async () => 'token',
     async (_url, init) => {
       signal = init.signal
@@ -236,7 +237,7 @@ test('manual upload resolves each desktop account and replaces iframe user IDs w
   let tokenLookups = 0
   const ids = { 'account-1': '9223372036854775807', 'account-2': '104' }
   const handler = gatewayHandler(
-    { requestRejection: () => undefined },
+    { admit: admitBrowser(() => undefined) },
     async () => `account-${++tokenLookups}`,
     async (url, init) => {
       calls.push({ url, init })
@@ -269,7 +270,7 @@ test('manual upload resolves each desktop account and replaces iframe user IDs w
 
 test('manual upload rejects malformed payloads and alternative methods before resolving identity', async () => {
   let tokens = 0
-  const handler = gatewayHandler({ requestRejection: () => undefined }, async () => { tokens++; return 'token' },
+  const handler = gatewayHandler({ admit: admitBrowser(() => undefined) }, async () => { tokens++; return 'token' },
     async () => { throw new Error('unexpected request') })
   for (const [method, query, body, status] of [
     ['GET', '', '', 405], ['PUT', '', '{}', 405], ['POST', '?userId=999', '{}', 400],
@@ -288,7 +289,7 @@ test('manual upload rejects missing login, identity failure and foreign STS cred
   for (const scenario of ['missing-token', 'expired-identity', 'invalid-identity', 'foreign-sts', 'expired-sts']) {
     let calls = 0
     const res = response()
-    const handler = gatewayHandler({ requestRejection: () => undefined }, async () => {
+    const handler = gatewayHandler({ admit: admitBrowser(() => undefined) }, async () => {
       if (scenario === 'missing-token') throw new LoginRequiredError('private-token')
       return 'private-token'
     }, async url => {

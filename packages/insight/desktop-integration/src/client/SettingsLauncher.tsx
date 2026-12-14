@@ -1,6 +1,6 @@
 /** Insight account menu's bridge into the shell-owned Settings panel. */
 import { useEffect, useRef } from 'react'
-import type { InjectFace, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 
 /** Injected event counter that carries explicit account-menu Settings requests. */

@@ -13,10 +13,10 @@
  * 从原「记忆技能待办」Tab 抽取而来：记忆 Tab 不再承载整体指南与运行时
  * 配置，专心做记忆文件浏览与待确认记忆建议。
  */
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { JSX } from 'react'
 import type { ConvViewProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
+import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { MemoryQueueView } from './MemoryQueueView.tsx'
 
 /** 设置 Tab 的两个子功能：指南（整体简介）/ 配置（运行时配置）。 */
@@ -38,6 +38,12 @@ export function SettingsTabView(props: ConvViewProps & SettingsTabViewProps): JS
 
   // 同步子 tab 选择到模块级：重挂后恢复。
   useEffect(() => { persistedSettingsFeature = feature }, [feature])
+
+  const notifyQueueChanged = useCallback(() => {
+    // 配置变更后通知宿主层（index.ts）重查 badge（配置开关变化会影响
+    // 各 Tab 的可用性，红点计数不变，但保持事件一致性）。
+    window.dispatchEvent(new CustomEvent('dsh-memory-evolve:badge-change'))
+  }, [])
 
   return (
     <div className="mt-panel">
@@ -65,11 +71,7 @@ export function SettingsTabView(props: ConvViewProps & SettingsTabViewProps): JS
       <MemoryQueueView
         t={t}
         feature={feature}
-        onChanged={() => {
-          // 配置变更后通知宿主层（index.ts）重查 badge（配置开关变化会影响
-          // 各 Tab 的可用性，红点计数不变，但保持事件一致性）。
-          window.dispatchEvent(new CustomEvent('dsh-memory-evolve:badge-change'))
-        }}
+        onChanged={notifyQueueChanged}
       />
     </div>
   )

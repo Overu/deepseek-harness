@@ -1,3 +1,4 @@
+import { admitBrowser } from './fixtures/browser-admission.mjs'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { createServer } from 'node:http'
@@ -10,9 +11,9 @@ const source = parseCanvasResultSource({ schemaVersion: 1, sessionId: 'session-1
   phase: 'completed', version: '12', generation: { images: 1, videos: 0 }, outputs: ['https://assets.example/actual.png'], createdAt: 100 })
 
 function fixture() {
-  const records = [source], listeners = new Set()
-  const f = { rejects: undefined, queries: 0, disposals: 0, birth: 10, roots: [{ type: 'tool/call', seq: 7, data: { callId: 'root-1', turn: 2 } }],
-    connection: { requestRejection() { return f.rejects } },
+  const records = [source], listeners = new Set(), peer = new AbortController()
+  const f = { peer, rejects: undefined, queries: 0, disposals: 0, birth: 10, roots: [{ type: 'tool/call', seq: 7, data: { callId: 'root-1', turn: 2 } }],
+    connection: { admit: admitBrowser(() => { return f.rejects }, peer.signal) },
     reader: { async observeSession(id, options) {
       f.queries++; assert.equal(options.projectionMode, 'none')
       if (id !== 'session-1') throw Object.assign(new Error('absent'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' })
@@ -132,4 +133,17 @@ test('shutdown during history authorization returns unavailable and releases its
   assert.equal(res.status, 503)
   assert.equal(f.disposals, 1)
   assert.equal(f.listeners, 0)
+})
+
+
+test('Peer revocation immediately closes a result SSE stream and releases its store subscription', async () => {
+  const f = fixture(), res = response()
+  await f.handler({ method: 'GET', url: '/desktop-canvas/api/results/events?s=session-1', headers: {} }, res)
+  assert.equal(f.listeners, 1)
+  assert.equal(res.destroyed, false)
+  f.peer.abort()
+  assert.equal(res.destroyed, true)
+  assert.equal(f.listeners, 0)
+  assert.equal((await request(f, '/desktop-canvas/api/results?s=session-1')).status, 401)
+  f.handler.close()
 })

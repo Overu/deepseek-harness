@@ -1,9 +1,9 @@
-import { useRef } from 'react'
+import { useCallback, useRef } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ChatNodeViewProps, UserContentAttachment } from '@deepseek-ai/dsh-client-ui-chat/client'
 import { splitNodeRefs } from '../shared/canvas-node-references.ts'
 import { parseCanvasId, canvasAddress } from '../shared/protocol.ts'
-import { HoverCard } from '@deepseek-ai/dsh-client-ui-primitives'
+import { HoverCard } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { ReferencePreview, ReferenceThumbnail } from './CanvasReferenceDock.tsx'
 
 type MessageProps = ChatNodeViewProps<'user' | 'steering'>
@@ -17,6 +17,9 @@ function isAttachment(block: MessageBlock): block is Extract<MessageBlock, { typ
 /** Render Canvas references beside the complete native message Factory. */
 export function createCanvasReferenceMessageView(openNode: (canvasId: string, nodeId: string) => void) {
   return function CanvasReferenceMessage(props: MessageProps) {
+    const open = useCallback((target: { canvasId: string; nodeId: string }) => {
+      openNode(target.canvasId, target.nodeId)
+    }, [])
     const anchor = useRef<HTMLDivElement>(null)
     const { content, nodes } = splitNodeRefs(props.node.data.content)
     if (!nodes.length) return props.renderFactorySlot('conversation.chat.user.message', { node: props.node, loadImage: props.loadImage })
@@ -38,8 +41,7 @@ export function createCanvasReferenceMessageView(openNode: (canvasId: string, no
         {nodes.map((ref, index) => {
           const products = ref.products.filter(product => product.kind === 'text' || /^https?:\/\//i.test(product.value))
           return <HoverCard key={`${ref.canvasId}:${ref.nodeId}:${index}`} variant="preview" widthAnchorRef={anchor} openDelayMs={250}
-            anchor={<ReferenceThumbnail title={ref.title} type={ref.type} product={products[0]} onClick={() =>{
-              openNode(ref.canvasId, ref.nodeId) }} />}
+            anchor={<ReferenceThumbnail title={ref.title} type={ref.type} product={products[0]} target={ref} onOpen={open} />}
             content={<ReferencePreview title={ref.title} products={products} />} />
         })}
       </div>

@@ -1,6 +1,6 @@
 /** A compact horizontal overview card for one skill. */
 import type { ReactNode } from 'react'
-import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { SkillPresentation } from './skill-presentation.ts'
 import type { SkillCenterLocaleKey } from './types.ts'
 import styles from './SkillCard.module.css'

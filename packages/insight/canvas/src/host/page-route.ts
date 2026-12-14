@@ -1,3 +1,4 @@
+import { browserRejection, type BrowserConnection } from './browser-auth.ts'
 import { registerCanvasRoute, type CanvasActivities } from './activities.ts'
 import { readFile, realpath } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -22,13 +23,6 @@ const MIME: Record<string, string> = {
   webp: 'image/webp', woff: 'font/woff', woff2: 'font/woff2',
 }
 
-interface BrowserConnection {
-  requestRejection(request: IncomingMessage): 401 | 403 | undefined
-}
-
-function connectionOf(ctx: Context): BrowserConnection {
-  return Reflect.get(ctx, 'connection') as BrowserConnection
-}
 
 function answer(res: ServerResponse, status: number): void {
   res.writeHead(status, { 'cache-control': 'no-store' })
@@ -59,7 +53,7 @@ async function packagedAsset(dist: string, asset: string): Promise<Buffer> {
 /** Serve the Vite bundle only after Core browser authentication. */
 export function pageHandler(connection: BrowserConnection, dist = DIST) {
   return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    const rejection = connection.requestRejection(req)
+    const rejection = browserRejection(connection, req, res)
     if (rejection !== undefined) { answer(res, rejection); return }
     if (req.method !== 'GET') { answer(res, 405); return }
 
@@ -98,5 +92,5 @@ export function pageHandler(connection: BrowserConnection, dist = DIST) {
 
 export function registerPageRoute(ctx: Context, activities?: CanvasActivities): void {
   ctx.effect(() => registerCanvasRoute(ctx, activities, { kind: 'prefix', path: PREFIX,
-    handler: pageHandler(connectionOf(ctx)) }), 'desktop-canvas: page')
+    handler: pageHandler(ctx.connection) }), 'desktop-canvas: page')
 }

@@ -1,6 +1,6 @@
 import { useMemo, useSyncExternalStore } from 'react'
 import type { ChatSnapshot, ToolChatData, TurnTailOwnerProps } from '@deepseek-ai/dsh-client-ui-chat/client'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { CANVAS_RESULTS_NS } from './CanvasResults.tsx'
 import { canvasResultsClosingSeq } from './canvas-results.ts'
 import { createdCanvasLinks } from './canvas-created-links.ts'

@@ -22,6 +22,7 @@ const requiredBundles = [
   ['@insight-ai/builtin-skill-extensions', 'packages/insight/builtin-skill-extensions'],
 ] as const
 const requiredBundleNames = requiredBundles.map(([name]) => name)
+const desktopHostBundle = ['@deepseek-ai/dsh-desktop-host', 'apps/desktop-host'] as const
 const requiredBundlesEnvironment = JSON.stringify(requiredBundleNames)
 const profileRegistry = 'https://registry.insight.example/'
 const builtArtifactsAvailable = requiredBundles.every(([, directory]) =>
@@ -55,6 +56,7 @@ interface CompositionObservation {
   readonly registry: string | null
   readonly clientEntries: Array<{ readonly id: string; readonly status: number; readonly contentType: string | null }>
   readonly builtinSkillExtensions: string | undefined
+  readonly remoteConfigMounted: boolean
 }
 
 afterEach(async () => {
@@ -80,15 +82,15 @@ async function launch(): Promise<{
   const root = await mkdtemp(join(tmpdir(), 'dsh-insight-real-loader-'))
   roots.push(root)
   const profile = join(root, 'home', 'profiles', 'insight-loader')
-  await Promise.all(requiredBundles.map(async ([name, directory]) => {
+  await Promise.all([desktopHostBundle, ...requiredBundles].map(async ([name, directory]) => {
     const destination = join(profile, 'node_modules', ...name.split('/'))
     await mkdir(join(destination, '..'), { recursive: true })
     await symlink(join(repoRoot, directory), destination, process.platform === 'win32' ? 'junction' : 'dir')
   }))
   await writeFile(join(profile, 'package.json'), JSON.stringify({
     name: 'insight-loader-profile', private: true,
-    dependencies: Object.fromEntries(requiredBundles.map(([name, directory]) => [name, `file:${join(repoRoot, directory)}`])),
-    dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', ...requiredBundleNames] } },
+    dependencies: Object.fromEntries([desktopHostBundle, ...requiredBundles].map(([name, directory]) => [name, `file:${join(repoRoot, directory)}`])),
+    dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', desktopHostBundle[0], ...requiredBundleNames] } },
   }) + '\n')
   await writeFile(join(profile, 'cordis.patch.yml'), JSON.stringify([{
     id: 'plugin-manager', config: { registry: profileRegistry },
@@ -217,7 +219,7 @@ function record(value: unknown): value is Record<string, unknown> {
 /** Narrow the one IPC result this test consumes, before allowing it into assertions. */
 function compositionRecord(value: unknown): value is CompositionObservation {
   return record(value) && Array.isArray(value.bundles) && Array.isArray(value.rejectedBundleChanges)
-    && record(value.web) && Array.isArray(value.clientEntries)
+    && record(value.web) && Array.isArray(value.clientEntries) && typeof value.remoteConfigMounted === 'boolean'
 }
 
 it.skipIf(process.env.DSH_EXAMPLE_MODE !== 'lib' || !builtArtifactsAvailable)(
@@ -250,6 +252,7 @@ it.skipIf(process.env.DSH_EXAMPLE_MODE !== 'lib' || !builtArtifactsAvailable)(
     expect(observation.web).toEqual({ configuredProvider: 'insight-enterprise-search', registeredProvider: true })
     expect(observation.uploadToolRegistered).toBe(true)
     expect(observation.officeToolsRegistered).toBe(true)
+    expect(observation.remoteConfigMounted).toBe(false)
     expect(observation.registry).toBe(profileRegistry)
     expect(observation.clientEntries.map(({ contentType: _contentType, ...entry }) => entry)).toEqual(requiredBundleNames
       .filter(id => id !== '@insight-ai/desktop-media-upload-plugin' && id !== '@insight-ai/builtin-skill-extensions').map(id => ({
@@ -286,7 +289,7 @@ it.skipIf(process.env.DSH_EXAMPLE_MODE !== 'lib' || !builtArtifactsAvailable)(
         calls: [],
         attempts: 2,
         context: [feedback],
-        turnEnd: { kind: 'error', error: { code: 'MALFORMED_RESPONSE' } },
+        turnEnd: { kind: 'error', error: { code: 'INVALID_TOOL_ARGUMENTS' } },
       },
     ])
 
@@ -305,7 +308,7 @@ it.skipIf(process.env.DSH_EXAMPLE_MODE !== 'lib' || !builtArtifactsAvailable)(
       const calls: unknown[] = entry.calls
       const contexts: unknown[] = entry.contexts
       for (const failure of failures) {
-        expect(failure).toMatchObject({ reason: { kind: 'error', failure: { code: 'MALFORMED_RESPONSE',
+        expect(failure).toMatchObject({ reason: { kind: 'error', failure: { code: 'INVALID_TOOL_ARGUMENTS',
           message: parserPosition } } })
       }
       for (const request of requests) expect(request).toMatchObject({ strict: true })
@@ -323,11 +326,11 @@ it.skipIf(process.env.DSH_EXAMPLE_MODE !== 'lib' || !builtArtifactsAvailable)(
       { scenario: 'failed', requests: [{ writes: 0 }, { writes: 1 }, { writes: 2 }, { writes: 2, feedback: true }],
         writes: [{ expectedVersion: '0' }, { expectedVersion: '1' }],
         calls: [{ id: 'canvas_call_0' }, { id: 'canvas_call_1' }], failures: [{}, {}], contexts: [{}],
-        endings: [{ kind: 'error', error: { code: 'MALFORMED_RESPONSE' } }] },
+        endings: [{ kind: 'error', error: { code: 'INVALID_TOOL_ARGUMENTS' } }] },
       { scenario: 'next-turn', requests: secondTurnRequests,
         writes: [{ expectedVersion: '0' }, { expectedVersion: '1' }, { expectedVersion: '2' }],
         calls: [{ id: 'canvas_call_0' }, { id: 'canvas_call_1' }, { id: 'canvas_call_5' }], failures: [{}, {}, {}],
-        contexts: [{}, {}], endings: [{ kind: 'error', error: { code: 'MALFORMED_RESPONSE' } }, { kind: 'completed' }] },
+        contexts: [{}, {}], endings: [{ kind: 'error', error: { code: 'INVALID_TOOL_ARGUMENTS' } }, { kind: 'completed' }] },
     ])
   },
   45_000,

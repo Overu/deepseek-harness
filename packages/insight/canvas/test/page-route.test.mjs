@@ -1,3 +1,5 @@
+import { EventEmitter as BrowserResponseEvents } from 'node:events'
+import { admitBrowser } from './fixtures/browser-admission.mjs'
 import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -6,13 +8,13 @@ import test from 'node:test'
 import { pageHandler } from '../src/host/page-route.ts'
 
 function response() {
-  return {
+  return Object.assign(new BrowserResponseEvents(), {
     status: undefined,
     headers: undefined,
     body: undefined,
     writeHead(status, headers) { this.status = status; this.headers = headers },
     end(body) { this.body = body }
-  }
+  })
 }
 
 async function fixture(t) {
@@ -30,14 +32,14 @@ async function fixture(t) {
 }
 
 test('page route authenticates before touching the bundle', async () => {
-  const handler = pageHandler({ requestRejection: () => 401 }, '/bundle/does/not/exist')
+  const handler = pageHandler({ admit: admitBrowser(() => 401) }, '/bundle/does/not/exist')
   const res = response()
   await handler({ method: 'GET', url: '/desktop-canvas/view?id=2873' }, res)
   assert.equal(res.status, 401)
 })
 
 test('page route serves Vite HTML and asset types with a restrictive CSP', async t => {
-  const handler = pageHandler({ requestRejection: () => undefined }, await fixture(t))
+  const handler = pageHandler({ admit: admitBrowser(() => undefined) }, await fixture(t))
   for (const [url, mime] of [
     ['/desktop-canvas/view?id=2873', 'text/html'],
     ['/desktop-canvas/assets/app-12345678.js', 'text/javascript'],
@@ -63,7 +65,7 @@ test('page route serves Vite HTML and asset types with a restrictive CSP', async
 })
 
 test('canvas page exposes the current public share origin, not the local server', async t => {
-  const handler = pageHandler({ requestRejection: () => undefined }, await fixture(t))
+  const handler = pageHandler({ admit: admitBrowser(() => undefined) }, await fixture(t))
   const previous = process.env.DSH_INSIGHT_SERVICE_ENVIRONMENT
   try {
     for (const [environment, origin] of [
@@ -83,7 +85,7 @@ test('canvas page exposes the current public share origin, not the local server'
 })
 
 test('page route rejects invalid IDs, methods, missing files, traversal and escaped assets', async t => {
-  const handler = pageHandler({ requestRejection: () => undefined }, await fixture(t))
+  const handler = pageHandler({ admit: admitBrowser(() => undefined) }, await fixture(t))
   for (const [url, method, status] of [
     ['/desktop-canvas/view?id=0', 'GET', 400],
     ['/desktop-canvas/view?id=2873', 'POST', 405],
@@ -106,7 +108,7 @@ test('invalid desktop environment cannot silently inject the test share origin',
   try {
     process.env.DSH_INSIGHT_SERVICE_ENVIRONMENT = 'invalid'
     const res = response()
-    await pageHandler({ requestRejection: () => undefined }, await fixture(t))({ method: 'GET', url: '/desktop-canvas/view?id=2873' }, res)
+    await pageHandler({ admit: admitBrowser(() => undefined) }, await fixture(t))({ method: 'GET', url: '/desktop-canvas/view?id=2873' }, res)
     assert.equal(res.status, 500)
   } finally {
     if (previous === undefined) delete process.env.DSH_INSIGHT_SERVICE_ENVIRONMENT

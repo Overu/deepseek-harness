@@ -1,3 +1,4 @@
+import { admitBrowser } from './fixtures/browser-admission.mjs'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import test from 'node:test'
@@ -16,7 +17,7 @@ function response() {
 
 test('snapshot route checks browser session before fetching remote canvas', async () => {
   let called = false
-  const handler = snapshotHandler({ requestRejection: () => 401 }, async () => { called = true })
+  const handler = snapshotHandler({ admit: admitBrowser(() => 401) }, async () => { called = true })
   const res = response()
   await handler({ method: 'GET', url: '/desktop-canvas/api/snapshot?id=2873' }, res)
   assert.equal(res.status, 401)
@@ -24,7 +25,7 @@ test('snapshot route checks browser session before fetching remote canvas', asyn
 })
 
 test('snapshot route validates ID and returns only adapter data', async () => {
-  const handler = snapshotHandler({ requestRejection: () => undefined }, async id => ({ canvasId: id, name: 'A', nodeCount: 0, nodes: [] }))
+  const handler = snapshotHandler({ admit: admitBrowser(() => undefined) }, async id => ({ canvasId: id, name: 'A', nodeCount: 0, nodes: [] }))
   const bad = response()
   await handler({ method: 'GET', url: '/desktop-canvas/api/snapshot?id=0' }, bad)
   assert.equal(bad.status, 400)

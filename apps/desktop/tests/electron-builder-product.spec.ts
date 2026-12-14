@@ -22,13 +22,18 @@ describe('Insight electron-builder product', () => {
         version: '1.3.0-beta.2',
         dshDesktopProduct: 'insight',
         dshDesktopProductVersion: '1.3.0-beta.2',
+        dshDesktopUpdateChannel: 'stable',
       },
       publish: null,
     })
-    expect(config.extraMetadata.dshDesktopRuntimeVersion).toMatch(/^0\.2\./u)
+    expect(config.extraMetadata.dshDesktopRuntimeVersion).toBe('0.3.0-rc.1')
     expect(config.extraResources).toContainEqual(expect.objectContaining({ to: 'branding' }))
     expect(config.extraResources).not.toContainEqual(expect.objectContaining({ to: 'bundled-skills' }))
-    expect(config.files).toEqual(expect.arrayContaining(['lib/preload-insight-login.cjs', 'lib/insight-login/**/*', 'renderer/**/*']))
+    expect(config.files).toEqual(expect.arrayContaining([
+      'lib/preload-insight-login.cjs', 'lib/insight-login/**/*', 'lib/preload-insight-update.cjs',
+      'lib/insight-update/**/*', 'lib/native/darwin-arm64/frame-forwarding.node',
+      'lib/native/darwin-arm64/frame-forwarding.json', 'renderer/**/*',
+    ]))
     expect(config.mac.icon).toMatch(/packages[\\/]insight[\\/]desktop-integration[\\/]resources[\\/]branding[\\/]icon\.icns$/u)
     expect(config.win.icon).toMatch(/packages[\\/]insight[\\/]desktop-integration[\\/]resources[\\/]branding[\\/]icon\.ico$/u)
     expect(config.mac.extendInfo.NSMicrophoneUsageDescription).toBe('因赛AI 使用您的麦克风将语音转录为消息草稿。')

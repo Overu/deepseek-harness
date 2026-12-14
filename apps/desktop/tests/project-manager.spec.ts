@@ -3,8 +3,9 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { resolveDesktopPaths } from '../src/paths.ts'
-import { DesktopProjectManager } from '../src/project-manager.ts'
-import { readProfilePlugins } from '@deepseek-ai/dsh-app-boot'
+import { createPluginProfile, DesktopProjectManager } from '../src/project-manager.ts'
+import { readProfileManifest, writeProfileManifest, readProfilePlugins } from '@deepseek-ai/dsh-app-boot'
+import { INSIGHT_REQUIRED_BUNDLES } from '../src/product.ts'
 import { runtimeFixture } from './runtime-fixture.ts'
 
 const roots: string[] = []
@@ -356,4 +357,39 @@ describe('desktop link-backend projections', () => {
     expect(lstatSync(join(profile, 'node_modules', 'bridge'), { throwIfNoEntry: false })).toBeUndefined()
     expect(existsSync(join(target, 'package.json'))).toBe(true)
   })
+})
+
+
+it('adds the Desktop bundle to an existing profile before third-party overrides only once', () => {
+  const root = temporaryRoot()
+  createPluginProfile(root)
+  const manifest = readProfileManifest('test', root)
+  writeProfileManifest(root, { ...manifest, dsh: { profile: { bundles: ['@deepseek-ai/dsh-web-app', 'third-party'] } } })
+  createPluginProfile(root)
+  createPluginProfile(root)
+  expect(readProfileManifest('test', root).dsh?.profile?.bundles).toEqual([
+    '@deepseek-ai/dsh-web-app', '@deepseek-ai/dsh-desktop-host', 'third-party',
+  ])
+})
+
+
+it('inserts the Desktop Host before existing Insight bundles and retains every product bundle through recovery', async () => {
+  const { manager: official } = setup()
+  const manager = new DesktopProjectManager(official.paths, official.runtime, INSIGHT_REQUIRED_BUNDLES)
+  await manager.applyRelease()
+  const manifest = readProfileManifest('test', manager.paths.profile)
+  writeProfileManifest(manager.paths.profile, { ...manifest, dsh: { profile: {
+    bundles: ['@deepseek-ai/dsh-web-app', ...INSIGHT_REQUIRED_BUNDLES, 'third-party'],
+  } } })
+  await manager.applyRelease()
+  const expected = ['@deepseek-ai/dsh-web-app', '@deepseek-ai/dsh-desktop-host', ...INSIGHT_REQUIRED_BUNDLES, 'third-party']
+  expect(readProfileManifest('test', manager.paths.profile).dsh?.profile?.bundles).toEqual(expected)
+  await manager.applyRelease()
+  expect(readProfileManifest('test', manager.paths.profile).dsh?.profile?.bundles).toEqual(expected)
+  await manager.disableAllPlugins()
+  const restored = readProfileManifest('test', manager.paths.profile).dsh?.profile?.bundles ?? []
+  expect(restored).toContain('@deepseek-ai/dsh-desktop-host')
+  expect(restored.indexOf('@deepseek-ai/dsh-desktop-host')).toBeLessThan(restored.indexOf(INSIGHT_REQUIRED_BUNDLES[0]!))
+  for (const bundle of INSIGHT_REQUIRED_BUNDLES) expect(restored).toContain(bundle)
+  expect(restored).not.toContain('third-party')
 })

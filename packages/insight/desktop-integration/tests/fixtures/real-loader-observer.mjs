@@ -1,7 +1,7 @@
 /** Observe the built Insight composition after the real profile Loader activates it. */
 import { readFile } from 'node:fs/promises'
 export const inject = ['insightAccount', 'llm', 'pluginManager', 'web', 'clientModules', 'agents', 'tools',
-  'systemPrompt', 'sessionController', 'sessions', 'agentDefaultModel']
+  'systemPrompt', 'sessionController', 'modelController', 'sessions', 'agentDefaultModel']
 
 const requiredBundleNames = [
   '@insight-ai/desktop-integration',
@@ -72,6 +72,7 @@ async function observeComposition(ctx) {
     registry: registries.registry,
     clientEntries,
     builtinSkillExtensions: prompt.contexts.find(context => context.name === 'insight-builtin-skill-extensions')?.text,
+    remoteConfigMounted: ctx.get('remoteConfig') !== undefined,
   }
 }
 
@@ -89,7 +90,7 @@ async function observeModelSelection(ctx) {
   const provider = 'yinsai-gateway'
   const sessionId = crypto.randomUUID()
   const initialDefault = ctx.agentDefaultModel.currentSelection()
-  const group = (await ctx.sessionController.modelCatalog()).groups.find(group => group.id === provider)
+  const group = (await ctx.modelController.catalog()).groups.find(group => group.id === provider)
   if (group === undefined) throw new Error('Insight Gateway is missing from the browser model catalog')
   const catalog = group.models.map(model => model.id).sort()
   const reasoningDefaults = Object.fromEntries(group.models.map(model => [model.id, model.reasoning?.defaultEffort]))
@@ -234,8 +235,11 @@ async function observeToolArgumentRetry(ctx) {
         results.push({
           traceIds,
           canvasToolsAtRequest: requests.map(request => request.tools?.find(tool => tool.function?.name === 'canvas_node_edit')?.function),
-          feedbackAtRequest: requests.map(request => request.messages.map(message => JSON.stringify(message.content))
-            .findLast(content => content?.includes('Current runtime context'))?.includes(`Tool call \\"${name}\\": Expected`) ?? false),
+          feedbackAtRequest: requests.map(request => {
+            const content = request.messages.map(message => JSON.stringify(message.content)).findLast(value =>
+              value?.includes('describes your current session') || value?.includes('Current runtime context'))
+            return content?.includes(name) && content.includes('No tools ran in that attempt') || false
+          }),
           countAtRequest,
           executions,
           calls: events.filter(event => event.type === 'tool/call').map(event => event.data.callId),
@@ -295,7 +299,11 @@ async function observeRecordedCanvasFailure(ctx) {
           }
           const index = requests.length
           requests.push({ strict: request.tools?.find(tool => tool.function?.name === 'canvas_node_edit')?.function?.strict,
-            feedback: JSON.stringify(request.messages).includes('Tool call \\\"canvas_node_edit\\\": Expected'),
+            feedback: (() => {
+              const content = request.messages.map(message => JSON.stringify(message.content)).findLast(value =>
+                value?.includes('describes your current session') || value?.includes('Current runtime context'))
+              return content?.includes('canvas_node_edit') && content.includes('No tools ran in that attempt') || false
+            })(),
             writes: writes.length })
           const responses = [makeAdd('0', 'T1'), makeAdd('1', 'T3'), bad,
             scenario === 'recovered' ? corrected : bad,

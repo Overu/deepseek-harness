@@ -8,7 +8,7 @@
  */
 import { useState } from 'react'
 import type { JSX } from 'react'
-import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
+import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 
 const ALIAS_API = '/memory-evolve/api/aliases'
 

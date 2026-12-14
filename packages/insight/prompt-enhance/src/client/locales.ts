@@ -107,7 +107,7 @@ export const dictionaries: Record<'zh', typeof zh> & Record<'en', Record<PromptE
 /** Locale namespace of the browser half. */
 export const NS = 'prompt-enhance' as const
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** The prompt-enhance button/panel copy. */
     'prompt-enhance': PromptEnhanceKey

@@ -2,7 +2,7 @@
 /** Account footer keeps product actions in the sidebar without exposing credentials. */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import type { GlobalStandardProps } from '@deepseek-ai/dsh-client-ui-slots'
+import type { GlobalStandardProps } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { InsightAccountFooter } from '../src/client/AccountFooter.tsx'
 import { learningCenter } from '../src/client/locales.ts'
 

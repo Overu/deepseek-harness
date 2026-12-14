@@ -1,3 +1,4 @@
+import { browserRejection, type BrowserConnection } from './browser-auth.ts'
 import { registerCanvasRoute, type CanvasActivities } from './activities.ts'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isIP } from 'node:net'
@@ -8,9 +9,6 @@ import { requestCanvasJson } from './canvas-api.ts'
 import { desktopServiceProfile } from './service-environment.ts'
 import { isPublicAddress } from './remote-image-reader.ts'
 const PATH = '/desktop-canvas/api/legacy/game-ai-editor-center/api/desktop/matting'
-interface Connection {
-  requestRejection(request: IncomingMessage): 401 | 403 | undefined
-}
 const validUrl = (value: unknown): value is string => {
   if (typeof value !== 'string' || value.length > 4096) {
     return false
@@ -50,7 +48,7 @@ export function authorizedMattingSource(envelope: unknown, nodeId: string, outpu
   if (!validUrl(selected) || selected !== expected) throw new Error('source_changed')
   return selected
 }
-export function mattingHandler(connection: Connection, deps: { read: (operation: 'get', body: unknown,
+export function mattingHandler(connection: BrowserConnection, deps: { read: (operation: 'get', body: unknown,
   signal?: AbortSignal) => Promise<unknown>
 token: (signal?: AbortSignal) => Promise<string>
 transport: typeof fetch }) {
@@ -63,7 +61,7 @@ transport: typeof fetch }) {
         'x-content-type-options': 'nosniff' })
       res.end(JSON.stringify(value))
     }
-    const rejected = connection.requestRejection(req)
+    const rejected = browserRejection(connection, req, res)
     if (rejected) {
       answer(rejected, { code: 'AUTH_REQUIRED', msg: 'browser session required' })
       return
@@ -142,7 +140,7 @@ transport: typeof fetch }) {
 export function registerMattingRoute(ctx: Context, token: (signal?: AbortSignal) => Promise<string>,
   activities?: CanvasActivities): void {
   ctx.effect(() => registerCanvasRoute(ctx, activities, { kind: 'exact', path: PATH,
-    handler: mattingHandler(Reflect.get(ctx, 'connection') as Connection, { read: (operation, body,
+    handler: mattingHandler(ctx.connection, { read: (operation, body,
       signal) => requestCanvasJson(operation, body, signal, { tokenProvider: token }), token, transport: fetch }) }),
   'desktop-canvas: fixed matting route')
 }

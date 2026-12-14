@@ -1,6 +1,8 @@
 import { Context } from '@deepseek-ai/cordis'
+import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import * as NativeExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as NativeRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import Tools from '@deepseek-ai/dsh-tools'
 import { expect, it } from 'vitest'
 import * as BuiltinSkillExtensions from '../src/index.ts'
@@ -17,9 +19,11 @@ const config = {
 it('registers Office tools and guidance until the plugin unloads', async () => {
   const ctx = new Context()
   try {
+    await ctx.plugin(MemorySessionDataService)
+    await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(Tools)
-    await ctx.plugin(NativeExecutor)
+    await ctx.plugin(NativeRegistry)
     const plugin = await ctx.plugin({
       inject: ['systemPrompt', 'tools'],
       apply: scope => BuiltinSkillExtensions.apply(scope, config),

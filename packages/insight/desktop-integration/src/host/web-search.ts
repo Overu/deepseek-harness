@@ -2,7 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-web'
-import { DeepSeekSearchProvider } from '@deepseek-ai/dsh-web-search-deepseek'
+import { DeepSeekSearchProvider, type DeepSeekSearchProviderOptions } from '@deepseek-ai/dsh-web-search-deepseek'
 import type { WebSearchProvider, WebSearchRequest, WebSearchResult } from '@deepseek-ai/dsh-web'
 import type { AuthEnvironment } from '../shared/auth-contracts.ts'
 import { desktopServiceEnvironment } from '../shared/service-environment.ts'
@@ -29,9 +29,8 @@ export interface InsightWebSearchService {
  *
  * The upstream provider owns the Anthropic request protocol and cancellation
  * handling. Insight Gateway receives the user token as Bearer and `x-api-key`
- * authentication. A provider instance is created for each search so its credential
- * closure captures that search's signal; the token is never retained between
- * requests.
+ * authentication. The provider passes each search's signal to the authorization
+ * callback and never retains the token between requests.
  * @param ctx - Context that records the model-visible auxiliary request.
  * @param environment - Product-selected backend environment.
  * @param account - Host-only Main account capability.
@@ -61,9 +60,15 @@ export function createInsightWebSearchService(
   const lifetime = new AbortController()
   const operations = new Set<Promise<void>>()
   let closed = false
-  const create = (signal?: AbortSignal) => new DeepSeekSearchProvider(() => ({
-    baseURL: service.modelBaseUrl.replace(/\/$/u, ''),
-    resolveApiKey: async () => await account.getAccessToken(signal),
+  const baseURL = service.modelBaseUrl.replace(/\/$/u, '')
+  const search = new DeepSeekSearchProvider((): DeepSeekSearchProviderOptions => ({
+    baseURL,
+    authorize: async (endpoint, signal) => {
+      if (endpoint !== `${baseURL}/messages`) return undefined
+      const token = await account.getAccessToken(signal)
+      if (!token) return undefined
+      return { kind: 'api-key', headers: { authorization: `Bearer ${token}`, 'x-api-key': token } }
+    },
     model: 'enterprise-search',
     apiVersion: '2023-06-01',
     maxTokens: 4096,
@@ -74,12 +79,12 @@ export function createInsightWebSearchService(
   }))
   const provider: WebSearchProvider = {
     id: INSIGHT_WEB_SEARCH_PROVIDER,
-    available: () => create().available(),
+    available: () => search.available(),
     ready: () => Promise.resolve(true),
     search: async (request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearchResult> => {
       if (closed) throw new Error('Insight enterprise search is stopping')
       const requestSignal = signal === undefined ? lifetime.signal : AbortSignal.any([signal, lifetime.signal])
-      const operation = create(requestSignal).search(request, requestSignal)
+      const operation = search.search(request, requestSignal)
       const settled = operation.then(() => undefined, () => undefined)
       operations.add(settled)
       void settled.finally(() => { operations.delete(settled) })

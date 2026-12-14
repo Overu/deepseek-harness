@@ -1,3 +1,4 @@
+import { browserRejection, type BrowserConnection } from './browser-auth.ts'
 import { registerCanvasRoute, type CanvasActivities } from './activities.ts'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
@@ -20,9 +21,6 @@ const CANVAS_SERVICE_PREFIXES = [
   '/account-service/api/account/',
 ] as const
 
-interface BrowserConnection {
-  requestRejection(request: IncomingMessage): 401 | 403 | undefined
-}
 
 class RequestTooLargeError extends Error {}
 class ResponseTooLargeError extends Error {}
@@ -80,7 +78,7 @@ export function gatewayHandler(
   transport: typeof fetch = fetch,
 ) {
   return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    const rejection = connection.requestRejection(req)
+    const rejection = browserRejection(connection, req, res)
     if (rejection !== undefined) { send(res, rejection, 'browser session required'); return }
 
     const rawPath = (req.url ?? '/').split(/[?#]/u, 1)[0]
@@ -196,7 +194,7 @@ export function gatewayHandler(
 
 export function registerGatewayRoute(ctx: Context, tokenProvider: (signal?: AbortSignal) => Promise<string>,
   activities?: CanvasActivities): void {
-  const connection = Reflect.get(ctx, 'connection') as BrowserConnection
+  const connection = ctx.connection
   ctx.effect(() => registerCanvasRoute(ctx, activities, { kind: 'prefix', path: PREFIX,
     handler: gatewayHandler(connection, tokenProvider) }), 'desktop-canvas: gateway')
 }

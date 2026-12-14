@@ -10,7 +10,7 @@ import { toolArgumentFailure } from '../shared/tool-argument-failure.ts'
 import { InsightAccountFooter, type InsightAccountFooterInjected } from './AccountFooter.tsx'
 import { InsightAccountSettings, type InsightAccountSettingsInjected } from './AccountSettings.tsx'
 import { InsightAccountSource } from './account-source.ts'
-import { InsightBrandMark, InsightBrandName } from './Brand.tsx'
+import { InsightBrandMark, InsightBrandName, InsightHeroBrandMark } from './Brand.tsx'
 import { InsightSettingsLauncher, type InsightSettingsLauncherInjected } from './SettingsLauncher.tsx'
 import { learningCenter } from './locales.ts'
 
@@ -32,7 +32,8 @@ export function apply(ctx: Context): void {
       target: 'trajectory',
       match: (event) => {
         if (event.type === 'assistant/attempt') return { id: String(event.data.turn), role: 'start' }
-        if (event.type === 'turn/end' && event.data.reason.kind === 'error' && event.data.reason.error.code === 'MALFORMED_RESPONSE') {
+        if (event.type === 'turn/end' && event.data.reason.kind === 'error'
+          && (event.data.reason.error.code === 'INVALID_TOOL_ARGUMENTS' || event.data.reason.error.code === 'MALFORMED_RESPONSE')) {
           return { id: String(event.data.turn), role: 'update' }
         }
         return null
@@ -70,7 +71,7 @@ function registerProductUi(ctx: Context): void {
     }))
   ctx.slots.inject('conversation.hero.brand.mark', () => ctx.slots.register({
     name: 'conversation.hero.brand.mark',
-  }, InsightBrandMark))
+  }, InsightHeroBrandMark))
   ctx.inject(['locale'], (scope) => {
     const locale = scope.get('locale') as { resolveText(text: typeof learningCenter): string }
     scope.slots.inject('sidebar.footer.action', () => scope.slots.register({

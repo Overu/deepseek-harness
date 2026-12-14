@@ -45,7 +45,7 @@ try {
   const entries = [...ctx.loader.entries()].filter(entry => modules.includes(entry.options.name))
   assert.equal(entries.length, 3)
   assert(entries.every(entry => entry.fiber !== undefined), 'Every Insight Host entry must mount')
-  const names = new Set(ctx.tools.definitions().map(tool => tool.name))
+  const names = new Set(ctx.tools.getAll().map(tool => tool.name))
   assert(names.has('canvas_get'))
   assert(names.has('canvas_process'))
   assert(names.has('memory'))

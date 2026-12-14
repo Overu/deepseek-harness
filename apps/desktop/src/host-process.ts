@@ -1,19 +1,33 @@
 /** Electron Node-mode child lifecycle for the shared Web application. */
 
-import { spawn, type ChildProcess } from 'node:child_process'
+import { spawn, type ChildProcess, type Serializable } from 'node:child_process'
+import { DesktopParentAuthentication } from './parent-authentication.ts'
 import { join } from 'node:path'
 import { z } from 'zod'
 import type { PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
-import {
-  INSIGHT_ACCOUNT_MAX_PENDING_REQUESTS,
-  insightAccountRequestId,
-  parseInsightAccountHostMessage,
-  parseInsightAccountMainMessage,
-  type InsightAccountRequestId,
-  type InsightAccountResult,
-} from '@insight-ai/desktop-integration/protocol'
 import { desktopNodeEnvironment } from './node-environment.ts'
 import { parsePluginOperationRecord, type PluginOperationRecord, type PluginOperationRunId } from '@deepseek-ai/dsh-plugin-manager/diagnostic'
+
+/** The parts of a spawned Host process a {@link DesktopHostChannel} uses; a `ChildProcess` satisfies it. */
+export interface DesktopHostChild {
+  readonly pid?: number | undefined
+  readonly connected: boolean
+  send(message: Serializable, callback?: (error: Error | null) => void): boolean
+  kill(signal?: NodeJS.Signals): boolean
+}
+
+/**
+ * An additional message exchange over one Host process's IPC channel, owned by a Main feature.
+ * `attach` runs once per spawned Host before any message arrives.
+ */
+export interface DesktopHostChannel {
+  /**
+   * @param child - The spawned Host process; the channel sends on it only while it is connected.
+   * @param host - `fail` reports an unexpected Host failure; `stopping` is true once Main requested teardown.
+   * @returns Receiver offered every Host message first; true claims the message, false leaves it to the shell events.
+   */
+  attach(child: DesktopHostChild, host: { fail(error: Error): void; stopping(): boolean }): (message: unknown) => boolean
+}
 
 interface ReadyEvent {
   readonly type: 'ready'
@@ -69,6 +83,18 @@ export const QUIT_INSPECTION_DEADLINE_MS = 2_000
 const MAX_HOST_DIAGNOSTIC_CHARS = 64 * 1024
 const runIdSchema = z.uuid()
 
+function isOwnedHostUrl(value: unknown): value is string {
+  if (typeof value !== 'string') return false
+  try {
+    const url = new URL(value)
+    return (url.protocol === 'http:' || url.protocol === 'https:')
+      && url.hostname === '127.0.0.1' && url.username === '' && url.password === ''
+      && url.pathname === '/' && url.search === '' && url.hash === ''
+  } catch (_invalidUrl) {
+    return false
+  }
+}
+
 function isDesktopHostEvent(message: unknown): message is DesktopHostEvent {
   if (typeof message !== 'object' || message === null || !('type' in message)) return false
   const candidate = message as Record<string, unknown>
@@ -78,7 +104,7 @@ function isDesktopHostEvent(message: unknown): message is DesktopHostEvent {
     case 'shutdown-complete':
       return true
     case 'ready':
-      return typeof candidate.url === 'string'
+      return isOwnedHostUrl(candidate.url)
     case 'platform-session': {
       const session = candidate.session
       if (session === null) return true
@@ -131,10 +157,12 @@ async function exitsWithin(exit: Promise<void>, milliseconds: number): Promise<b
   }
 }
 
-/** Browser authentication URL reported by the running Web application. */
+/** Host readiness plus the parent-owned credential used only by the main process. */
 export interface DesktopHostReady {
   readonly url: string
   readonly injections?: readonly unknown[] | undefined
+  /** Cookie header for the owned Host; synthesized locally and never received from the renderer. */
+  readonly authenticationCookie: string
 }
 
 /** The child has exited, but task teardown did not finish successfully. */
@@ -162,8 +190,31 @@ export class DesktopHostFatalError extends Error {
   get diagnostic(): string | undefined { return this.#diagnostic }
 }
 
+/** Launch configuration and Main-process listeners for one Desktop Host. */
+export interface DesktopHostProcessOptions {
+  /** Loopback inspector port for workspace development. */
+  readonly inspectPort?: number | undefined
+  /** Environment inherited by the Host and its plugin subprocesses. Defaults to the current process environment. */
+  readonly environment?: NodeJS.ProcessEnv
+  /** Dependency payload exposed to the profile as `DSH_PRIMARY_RUNTIME`. */
+  readonly primaryRuntime?: string
+  /** Bundled pnpm entry and Node launcher directory, scoped to package operations. */
+  readonly packageManager?: { readonly pnpm: string; readonly nodeBin: string }
+  /** Absolute path of the receiver preinstalled by Desktop. */
+  readonly frameReceiverPath?: string
+  /** Receives the first unexpected child failure, including after readiness. */
+  readonly onFailure?: ((error: Error) => void) | undefined
+  /** Private credential updates for embedded Platform views. */
+  readonly onPlatformSession?: (session: PlatformSession | null) => void
+  /** Diagnostic sink; malformed records are ignored without failing the Host. */
+  readonly onPluginOperation?: (record: PluginOperationRecord) => void
+  /** Feature exchanges attached before the spawned Host sends its first message. */
+  readonly channels?: readonly DesktopHostChannel[]
+}
+
 /** One Web backend running under the Electron executable in Node mode. */
 export class DesktopHostProcess {
+  readonly #authentication = new DesktopParentAuthentication()
   private runId: PluginOperationRunId | undefined
   private child: ChildProcess | undefined
   private readyResolve!: (ready: DesktopHostReady) => void
@@ -182,35 +233,18 @@ export class DesktopHostProcess {
     resolve: (response: DesktopHostControlResponse) => void
     reject: (error: Error) => void
   }>()
-  private readonly credentialRequests = new Map<InsightAccountRequestId, AbortController>()
 
   /**
    * @param node - Absolute Electron executable in Node mode.
    * @param runtimeDir - Immutable packages carried by the current application.
    * @param projectDir - Desktop plugin profile and child working directory.
-   * @param inspectPort - Optional loopback inspector port for workspace development.
-   * @param environment - Environment inherited by the Host and its plugin subprocesses.
-   * @param onFailure - Receives the first unexpected child failure, including after readiness.
-   * @param primaryRuntime - Optional bundled dependency payload; when supplied, missing sibling
-   *   `office-skills` resources fail Host startup.
-   * @param packageManager - Bundled pnpm entry and Node launcher directory, scoped to package operations.
-   * @param onPlatformSession - Private credential updates for embedded Platform views.
-   * @param onPluginOperation - Optional diagnostic sink; malformed records are ignored without failing the Host.
-   * @param requestInsightCredential - Main-owned credential reader for the current Insight account.
+   * @param options - Launch configuration and listeners for this child.
    */
   constructor(
     private readonly node: string,
     private readonly runtimeDir: string,
     private readonly projectDir: string,
-    private readonly inspectPort?: number,
-    private readonly environment: NodeJS.ProcessEnv = process.env,
-    private readonly onFailure?: (error: Error) => void,
-    private readonly primaryRuntime?: string,
-    private readonly packageManager?: { readonly pnpm: string; readonly nodeBin: string },
-
-    private readonly onPlatformSession?: (session: PlatformSession | null) => void,
-    private readonly onPluginOperation?: (record: PluginOperationRecord) => void,
-    private readonly requestInsightCredential?: (signal: AbortSignal) => Promise<string>,
+    private readonly options: DesktopHostProcessOptions = {},
   ) {}
 
   /**
@@ -220,29 +254,35 @@ export class DesktopHostProcess {
   async start(): Promise<DesktopHostReady> {
     if (this.child !== undefined) return this.readyPromise
     const entry = join(this.runtimeDir, 'node_modules', '@deepseek-ai', 'dsh-desktop-host', 'lib', 'index.js')
+    const { inspectPort, primaryRuntime, packageManager, frameReceiverPath, environment = process.env, channels = [] } = this.options
     const child = spawn(this.node, [
       '--expose-internals',
-      ...(this.inspectPort === undefined ? [] : [`--inspect=127.0.0.1:${String(this.inspectPort)}`]),
+      ...(inspectPort === undefined ? [] : [`--inspect=127.0.0.1:${String(inspectPort)}`]),
       entry,
       this.runtimeDir,
       this.projectDir,
-      this.primaryRuntime ?? join(this.runtimeDir, '..', 'runtime', 'primary-runtime'),
-      ...this.packageManager === undefined ? [] : [this.packageManager.pnpm, this.packageManager.nodeBin],
+      // Empty asks the Host for the payload beside its runtime directory, so that layout has one owner.
+      primaryRuntime ?? '',
+      ...packageManager === undefined ? [] : [packageManager.pnpm, packageManager.nodeBin],
+      ...(frameReceiverPath === undefined ? [] : ['--frame-receiver-path', frameReceiverPath]),
     ], {
       cwd: this.projectDir,
-      env: desktopNodeEnvironment(this.node, undefined, this.environment),
+      env: desktopNodeEnvironment(this.node, undefined, environment),
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
     })
     this.child = child
     child.stderr?.setEncoding('utf8')
     child.stderr?.on('data', (chunk: string) => { this.stderr = (this.stderr + chunk).slice(-MAX_HOST_DIAGNOSTIC_CHARS) })
     child.stdout?.pipe(process.stdout)
+    const receivers = channels.map(channel => channel.attach(child, {
+      fail: (error) => { this.fail(error) },
+      stopping: () => this.stopping,
+    }))
     child.on('message', (message: unknown) => {
-      if (this.handleInsightAccountMessage(child, message)) return
       if (typeof message === 'object' && message !== null && 'type' in message && message.type === 'plugin-operation') {
         const record = 'record' in message ? parsePluginOperationRecord(message.record) : undefined
         if (record !== undefined && record.runId === this.runId) {
-          try { this.onPluginOperation?.(record) }
+          try { this.options.onPluginOperation?.(record) }
           catch (_error) {
             // Diagnostic persistence cannot invalidate the Host's business IPC channel.
             console.error('desktop plugin operation diagnostic sink failed')
@@ -250,14 +290,31 @@ export class DesktopHostProcess {
         }
         return
       }
+      if (receivers.some(receive => receive(message))) return
       if (!isDesktopHostEvent(message)) {
         this.fail(new Error('dsh desktop host sent an invalid IPC event'))
         child.kill('SIGTERM')
         return
       }
-      if (message.type === 'starting') this.runId = message.runId
-      else if (message.type === 'ready') this.readyResolve({ url: message.url, injections: message.injections })
-      else if (message.type === 'platform-session') this.onPlatformSession?.(message.session)
+      if (message.type === 'starting') {
+        if (this.runId === undefined && !this.failureReported && !this.stopping) {
+          this.runId = message.runId
+          void this.#authentication.deliver(child).catch((error: unknown) => {
+            this.fail(error instanceof Error ? error : new Error(String(error)))
+            child.kill('SIGTERM')
+          })
+        }
+      }
+      else if (message.type === 'ready') {
+        void this.#authentication.readyCookie().then((authenticationCookie) => {
+          if (this.failureReported || this.stopping) return
+          this.readyResolve({ url: message.url, injections: message.injections, authenticationCookie })
+        }, (error: unknown) => {
+          this.fail(error instanceof Error ? error : new Error(String(error)))
+          child.kill('SIGTERM')
+        })
+      }
+      else if (message.type === 'platform-session') this.options.onPlatformSession?.(message.session)
       else if (message.type === 'shutdown-complete') {
         if (this.stopping) this.shutdownCompleted = true
         else this.fail(new Error('dsh desktop host acknowledged an unrequested shutdown'))
@@ -270,10 +327,8 @@ export class DesktopHostProcess {
       }
     })
     child.once('error', (error) => { this.fail(error) })
-    child.once('disconnect', () => { this.abortCredentialRequests() })
     this.exitPromise = new Promise<void>((resolve) => {
       child.once('close', (code) => {
-        this.abortCredentialRequests()
         const suffix = this.stderr.trim() === '' ? '' : `: ${this.stderr.trim()}`
         if (code !== 0 && code !== null) this.fail(new Error(`dsh desktop host exited with ${String(code)}${suffix}`))
         else this.fail(new Error(`dsh desktop host stopped${suffix}`))
@@ -362,8 +417,7 @@ export class DesktopHostProcess {
     const child = this.child
     if (child === undefined) return
     this.stopping = true
-    this.abortCredentialRequests()
-    this.onPlatformSession?.(null)
+    this.options.onPlatformSession?.(null)
     if (child.connected) child.send({ type: 'shutdown' }, (error) => { if (error !== null) this.fail(error) })
     const exited = this.exitPromise ?? Promise.resolve()
     const graceful = await exitsWithin(exited, 10_000)
@@ -382,102 +436,16 @@ export class DesktopHostProcess {
   }
 
   private fail(error: Error): void {
-    this.abortCredentialRequests()
     if (this.runId !== undefined) Object.assign(error, { hostRunId: this.runId })
-    this.onPlatformSession?.(null)
+    this.options.onPlatformSession?.(null)
     this.readyReject(error)
     for (const request of this.controlRequests.values()) request.reject(error)
     this.controlRequests.clear()
     if (!this.failureReported && !this.stopping) {
       this.failureReported = true
-      try { this.onFailure?.(error) } catch (listenerError) {
+      try { this.options.onFailure?.(error) } catch (listenerError) {
         console.error('desktop host failure listener failed', listenerError)
       }
     }
   }
-
-  /** Route only valid current-child Insight account messages before normal Host event parsing. */
-  private handleInsightAccountMessage(child: ChildProcess, value: unknown): boolean {
-    const message = parseInsightAccountHostMessage(value)
-    if (message !== undefined) {
-      if (message.kind === 'insight-account-cancel') {
-        const controller = this.credentialRequests.get(message.requestId)
-        if (controller !== undefined) {
-          this.credentialRequests.delete(message.requestId)
-          controller.abort()
-        }
-      } else {
-        this.startInsightCredentialRequest(child, message.requestId)
-      }
-      return true
-    }
-    if (!isInsightAccountRequest(value)) return false
-    const requestId = insightAccountRequestId(value.requestId)
-    if (requestId !== undefined && this.isCurrentCredentialChild(child)) {
-      this.sendInsightAccountResponse(child, requestId, { ok: false, reason: 'failed' })
-    }
-    return true
-  }
-
-  /** Start one Main-owned credential read without retaining provider errors or tokens in diagnostics. */
-  private startInsightCredentialRequest(child: ChildProcess, requestId: InsightAccountRequestId): void {
-    if (!this.isCurrentCredentialChild(child)) {
-      return
-    }
-    if (this.credentialRequests.has(requestId)) {
-      this.sendInsightAccountResponse(child, requestId, { ok: false, reason: 'failed' })
-      return
-    }
-    if (this.credentialRequests.size >= INSIGHT_ACCOUNT_MAX_PENDING_REQUESTS || this.requestInsightCredential === undefined) {
-      this.sendInsightAccountResponse(child, requestId, { ok: false, reason: 'unavailable' })
-      return
-    }
-    const controller = new AbortController()
-    this.credentialRequests.set(requestId, controller)
-    void this.requestInsightCredential(controller.signal).then((accessToken) => {
-      if (!this.finishCredentialRequest(child, requestId, controller)) return
-      this.sendInsightAccountResponse(child, requestId, { ok: true, accessToken })
-    }, () => {
-      if (!this.finishCredentialRequest(child, requestId, controller)) return
-      this.sendInsightAccountResponse(child, requestId, { ok: false, reason: controller.signal.aborted ? 'cancelled' : 'failed' })
-    })
-  }
-
-  /** Remove one request only while the child generation and admission state remain current. */
-  private finishCredentialRequest(child: ChildProcess, requestId: InsightAccountRequestId, controller: AbortController): boolean {
-    if (this.credentialRequests.get(requestId) !== controller) return false
-    this.credentialRequests.delete(requestId)
-    return this.isCurrentCredentialChild(child)
-  }
-
-  /** Reject responses after a closing, failed, disconnected, or replaced child. */
-  private isCurrentCredentialChild(child: ChildProcess): boolean {
-    return this.child === child && child.connected && !this.stopping && !this.failureReported
-  }
-
-  /** Send a parser-validated response without exposing a credential in diagnostic state. */
-  private sendInsightAccountResponse(child: ChildProcess, requestId: InsightAccountRequestId, result: InsightAccountResult): void {
-    if (!child.connected) return
-    const response = parseInsightAccountMainMessage({ kind: 'insight-account-response', requestId, result })
-      ?? parseInsightAccountMainMessage({ kind: 'insight-account-response', requestId, result: { ok: false, reason: 'failed' } })
-    if (response === undefined) return
-    try {
-      child.send(response, () => {})
-    } catch {
-      // Child disconnect races are owned by the child lifecycle.
-    }
-  }
-
-  /** Abort all Main credential reads before the child can be replaced or torn down. */
-  private abortCredentialRequests(): void {
-    for (const controller of this.credentialRequests.values()) controller.abort()
-    this.credentialRequests.clear()
-  }
-}
-
-/** Identify a malformed request that still has a safely correlatable request identifier. */
-function isInsightAccountRequest(value: unknown): value is { readonly kind: 'insight-account-request'; readonly requestId: string } {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    && 'kind' in value && value.kind === 'insight-account-request'
-    && 'requestId' in value && typeof value.requestId === 'string'
 }

@@ -42,7 +42,7 @@ export const layeringResultsDefinition: ConversationNodeDefinition<LayeringState
     const text = message.content.find(part => part.type === 'text')
     if (text?.type !== 'text') return context.state
     let value: unknown
-    try { value = JSON.parse(text.text) as unknown } catch { return context.state }
+    try { value = JSON.parse(text.text) } catch { return context.state }
     const delivery = parseLayeringDelivery(value)
     if (!delivery) return context.state
     const card: LayeringCard = { seq: match.event.seq, taskHandle: delivery.taskHandle,

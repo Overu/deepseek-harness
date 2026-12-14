@@ -43,7 +43,7 @@ Insight 应用在认证选出安全 Home 后，将 `@insight-ai/desktop-integrat
 
 左侧栏“更多”菜单提供插件创建，“插件”入口打开插件管理。会话视图菜单保留折叠视图和插件操作。右侧栏开始页不显示插件管理菜单。
 
-设置统一从账号菜单进入。`settings.launcher` occupant 只把请求转发给既有设置面板，不渲染独立的侧边栏按钮。Insight 在通用设置中隐藏官方模型 API 的 Session 日志上传开关，并将 `session-log-deepseek.enabled` 默认为 `false`。
+设置统一从账号菜单进入。`settings.launcher` occupant 只把请求转发给既有设置面板，不渲染独立的侧边栏按钮。Insight 隐藏官方模型 API 的 Session 日志上传开关，将 `session-log-deepseek.enabled` 默认为 `false`，并禁用官方 Desktop 远程配置服务。
 
 原生更新窗口与后台计划采用相同的常规检查策略：正式版应用检查已签名正式版，预发布应用在没有可用正式版更新时继续检查内测版。在三秒内连续点击 Insight 标志五次会打开原生风险确认，批准后执行一次显式内测检查。发现更新不会下载，下载也不授权安装。
 
@@ -55,13 +55,13 @@ Insight 应用在认证选出安全 Home 后，将 `@insight-ai/desktop-integrat
 <details>
 <summary>实现细节——点击展开</summary>
 
-Desktop Main 在 Electron 读取 `userData` 前选择 Insight 产品，完成登录、校验账号 Home，再以不可变账号上下文启动一个 Host。独立登录界面导出为 `@insight-ai/desktop-integration/client/login`，其样式表导出在 `@insight-ai/desktop-integration/client/*.css` 下；两者都保持在 Client 编译面。Bundle patch 只在 Insight profile 中禁用上游账号路径和官方品牌 occupant。官方产品仍以其既有 profile 和账号组合启动。
+Desktop Main 在 Electron 读取 `userData` 前选择 Insight 产品，完成登录、校验账号 Home，再以不可变账号上下文启动一个 Host。独立登录界面导出为 `@insight-ai/desktop-integration/client/login`，其样式表导出在 `@insight-ai/desktop-integration/client/*.css` 下；两者都保持在 Client 编译面。Bundle patch 只在 Insight profile 中禁用上游账号界面、通知和官方品牌 occupant。官方产品仍以其既有 profile 和账号组合启动。
 
 本包既是被选中的 profile bundle，也是其 Host 插件的所有者。`cordis.patch.yml` 必须以 `./lib/index.js` 挂载该插件；bundle patch 解析会把相对路径锚定到 patch 文件旁。DSH 运行时包查找会排除被选中的 bundle 包本身，因此该条目绝不能使用自身包名 `@insight-ai/desktop-integration`。这是包解析要求，不是 Loader 排序要求。
 
 Main 选择服务环境，并在启动时传给 Host。桌面登录和 Canvas Host 从同一份[服务配置](src/shared/service-environment.ts)解析网关地址。
 
-Host 服务校验请求与响应字段、限制并发令牌请求、应用截止时间，并在调用方取消或 IPC 通道关闭时取消待处理请求。Desktop Main 只接受当前 Host 子进程的请求，关停或替换后丢弃迟到响应。退出会撤销新的账号访问、隐藏工作区、停止账号自有资源、清除认证，并且只在关停完成后重启回登录门。
+Host 服务校验请求与响应字段、限制并发令牌请求、应用截止时间，并在调用方取消或 IPC 通道关闭时取消待处理请求。Insight 凭据适配器使用上游 Desktop Host channel，只接受当前 Host 子进程的请求，关停或替换后丢弃迟到响应。退出会撤销新的账号访问、隐藏工作区、停止账号自有资源、清除认证，并且只在关停完成后重启回登录门。
 
 每次模型尝试都会发送一个全新随机的 `traceid` 请求头。未取消的模型失败会在可被 Session 查看的失败消息中保留同一个 `traceId`，供网关日志关联失败尝试和重试。成功请求的 trace ID 通过请求头提供给网关日志。
 
@@ -90,13 +90,13 @@ Host 账号服务提供 Desktop Main 选定账号 Home 的非凭据哈希。图�
 
 使用输入框的模型选择器或 `/model` 命令切换当前会话的模型。工作区启动时，Host 使用已登录账号获取 `/v1/models`；保留同时支持工具和流式响应的已保存偏好，否则选择列表中第一个同时支持这两项能力的模型。获取失败或目录中没有符合条件的模型时工作区无法启动；请检查账号和网络后重试。[模型选择器](../../client/ui-model-selection/README.zh.md)
 
-Gateway 提供每个模型的 ID、名称、别名、上下文窗口、输出 token 上限、输入和输出类型、推理强度、API、兼容设置、工具和流式支持及模拟状态。选择器隐藏别名，并为模拟模型名称添加 `[Mock]`。使用别名的请求发送对应的当前模型 ID。Host 限制输出 token，并拒绝模型不支持的流式或工具请求。所有模型共用桌面端的请求图片预算。各模型单独声明的图片数量上限由 Gateway 在收到请求后处理。
+Gateway 支持 `openai-completions`、`openai-responses` 和 `anthropic-messages`，发布模型目录前会校验各协议声明的兼容设置。Bundle 配置将 `imageOffloadCountQuantum` 设为 10，允许的整数范围为 1–50。Gateway 提供每个模型的 ID、名称、别名、上下文窗口、输出 token 上限、输入和输出类型、推理强度、API、兼容设置、工具和流式支持及模拟状态。选择器隐藏别名，并为模拟模型名称添加 `[Mock]`。使用别名的请求发送对应的当前模型 ID。Host 限制输出 token，并拒绝模型不支持的流式或工具请求。所有模型共用桌面端的请求图片预算。各模型单独声明的图片数量上限由 Gateway 在收到请求后处理。
 
 每个模型可声明 `default_reasoning_effort`，其值必须属于该模型的 `reasoning_efforts`。选择器显示该等级而不提供 `Default`，未显式指定推理等级的请求采用该值。省略此字段时保留提供方的默认行为，并为有推理等级的模型保留 `Default` 选项。非法默认值会导致目录被拒绝，最近一次成功获取的目录保持可用。
 
 刷新模型列表会重新获取目录。模型解析和请求准备使用最近一次成功获取的目录；已准备的请求在发送前即使发生刷新，也继续使用准备时的目录。刷新失败不会替换最近一次成功获取的目录。启动时选定的默认模型会保留，直到用户选择其他模型；若网关下线该模型，请在选择器中改选可用模型。
 
-Host 通过 DSH 的公开 Web 注册表挂载 Insight 企业搜索提供方。每次搜索均将当前 Insight 账号令牌通过 `Authorization: Bearer` 和 `x-api-key` 发送至企业 Gateway 的 `/messages` 端点。每次搜索均创建独立的上游提供方，并将该次搜索的取消信号传给令牌请求。停机时先注销提供方，再中止并等待已接收工作结束，最后才释放账号服务。
+Host 通过 DSH 的公开 Web 注册表挂载 Insight 企业搜索提供方。每次搜索均将当前 Insight 账号令牌通过 `Authorization: Bearer` 和 `x-api-key` 发送至企业 Gateway 的 `/messages` 端点。提供方的 `authorize` 回调仅接受配置的 Gateway 端点，并将本次搜索的取消信号传给令牌请求。停机时先注销提供方，再中止并等待已接收工作结束，最后才释放账号服务。
 
 已安装的平台技能通过 `$DSH_HOME/skill-proxy/connection.json` 中账号隔离的回环代理描述文件调用服务。该描述文件带有单次启动能力令牌，不包含账号令牌。代理仅接受携带能力令牌的 JSON POST 请求，只能转发到固定的 Insight 技能服务路由，以背压方式流式转发 NDJSON，并且停机时只删除自身创建的描述文件。它使用 Desktop Main 选定的主运行时内置 Node 二进制文件；准入上限为 8 个活动请求、16 MiB 请求体缓冲和 1,250 秒请求截止时间。转发后的传输或流失败会报告为结果未知，绝不自动重试。
 
@@ -112,7 +112,7 @@ Insight 使用产品版本 `1.0.9` 作为迁移基线。产品版本与内嵌 DS
 
 Desktop Main 提供 Electron fetch 适配，在 `redirect: error` 下仅补齐未发生重定向响应的空 URL。读取器仍拒绝非预期 URL、重定向、无效签名及不匹配的 payload 元数据。
 
-常规检查优先正式版。预发布应用只有在正式版检查报告无更新时才继续检查内测版，正式版应用不会自动检查内测版。五连击内测操作在原生确认后记录用户 opt-in，但只执行当前一次手动检查。用户跳过的可选版本在后续后台检查中保持隐藏。强制正式版会阻止内测检查。安装复用 DSH 的任务检查、关停和重启协调，不创建第二套产品 updater。
+常规检查优先正式版。预发布应用只有在正式版没有更新时才检查内测版；正式版应用不会自动检查内测版。五击内测操作经原生确认后保存用户选择，但只执行这一次手动检查。跳过的可选版本在后续自动检查中会被抑制；强制正式版会阻止内测检查。Insight 适配器组合上游协调器，并绑定经过验证的更新来源与精确产物。Insight 不提供官方 Desktop 渠道选择器。
 
 更新窗口内依次显示下载进度和“安装并重启”操作。该按钮仅授权本次安装的选定版本，尝试结束或失败后即清除授权。没有活动任务时不再弹出普通二次确认；有任务时仍需确认停止任务，直接协调器入口、目标版本变化和强制更新保留确认。任务检查、锁定、新任务出现时中止及安全关停均保留。macOS 需要确认时使用同一个仍存活的更新窗口，窗口已关闭则回退到工作区。Windows 原生标题栏遮罩适配暂缓，保留原确认宿主。仅下载完成不代表安装授权。
 

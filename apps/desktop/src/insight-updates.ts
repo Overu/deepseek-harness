@@ -8,10 +8,10 @@ import { app, dialog, Menu, shell, type BrowserWindow } from 'electron'
 import electronUpdater from 'electron-updater'
 import {
   createInsightUpdateController, InsightUpdateStateStore, readInsightUpdateDistribution, resolveInsightUpdate,
-  type ResolvedInsightUpdate, type InsightUpdateTrack, type InsightUpdateTarget,
+  type ResolvedInsightUpdate, type InsightUpdateTrack, type InsightUpdateTarget, type InsightNativeUpdateState,
 } from '@insight-ai/desktop-integration/desktop'
 import type { DesktopUpdateState } from './ipc.ts'
-import { DesktopUpdateCoordinator } from './update-coordinator.ts'
+import { InsightUpdateCoordinator } from './insight-update-coordinator.ts'
 import { insightUpdateFeed } from './insight-update-provider.ts'
 import { fetchInsightUpdate } from './insight-update-fetch.ts'
 import { createInsightUpdateWindow } from './insight-update-window.ts'
@@ -19,7 +19,7 @@ import { DesktopUpdateSchedule, resolveDesktopUpdateScheduleConfig } from './upd
 
 /** Process-owned updates survive the transition from the login window to the workspace. */
 export interface InsightDesktopUpdates {
-  readonly coordinator: DesktopUpdateCoordinator
+  readonly coordinator: InsightUpdateCoordinator
   /** Open update status, optionally beginning a user-requested check. */
   open(manual?: boolean): Promise<void>
   /** Poll the next eligible channel through the shared completion-based schedule. */
@@ -58,8 +58,8 @@ export async function createInsightDesktopUpdates(): Promise<InsightDesktopUpdat
   let workspacePublish: ((state: DesktopUpdateState) => DesktopUpdateState) | undefined
   let workspaceBeforeRestart: ((confirmedVersion?: string) => Promise<boolean>) | undefined
   let explicitlyConfirmedVersion: string | undefined
-  const coordinator = new DesktopUpdateCoordinator((state) => {
-    controller.updateState(state)
+  const coordinator = new InsightUpdateCoordinator((state) => {
+    controller.updateState(insightNativeUpdateState(state))
     workspacePublish?.(state)
     return state
   }, async () => {
@@ -89,7 +89,7 @@ export async function createInsightDesktopUpdates(): Promise<InsightDesktopUpdat
   })
   const controller = createInsightUpdateController({ currentVersion, store,
     coordinator: {
-      get state() { return coordinator.state },
+      get state() { return insightNativeUpdateState(coordinator.state) },
       check: async (track, manual) => {
         const state = await coordinator.check(manual, feed(track))
         const release = releases.get(track)
@@ -97,15 +97,15 @@ export async function createInsightDesktopUpdates(): Promise<InsightDesktopUpdat
         if (state.phase === 'idle' && release !== undefined && minimum !== undefined && semver.lt(systemRelease(), minimum)) {
           return { phase: 'unsupported', version: release.version, message: '当前系统版本不满足更新要求，请升级系统后重试' }
         }
-        return state
+        return insightNativeUpdateState(state)
       },
-      download: version => coordinator.download(version),
+      download: async version => insightNativeUpdateState(await coordinator.download(version)),
       install: async (version) => {
         explicitlyConfirmedVersion = version
-        try { return await coordinator.install(version) }
+        try { return insightNativeUpdateState(await coordinator.install(version)) }
         finally { explicitlyConfirmedVersion = undefined }
       },
-      dismissAvailable: version => coordinator.dismissAvailable(version),
+      dismissAvailable: version => insightNativeUpdateState(coordinator.dismissAvailable(version)),
     },
     resolved: track => releases.get(track),
     confirmCandidate: async () => (await dialog.showMessageBox({ type: 'warning', title: '检查内测版本',
@@ -165,4 +165,12 @@ export async function createInsightDesktopUpdates(): Promise<InsightDesktopUpdat
       publish(coordinator.state)
     }, dispose,
   }
+}
+
+/** Translate native channel-configuration failures to Insight discovery failures. */
+function insightNativeUpdateState(state: DesktopUpdateState): InsightNativeUpdateState {
+  const { failedOperation, ...shared } = state
+  if (failedOperation === undefined) return shared
+  if (failedOperation === 'configuration') return { ...shared, failedOperation: 'check' }
+  return { ...shared, failedOperation }
 }

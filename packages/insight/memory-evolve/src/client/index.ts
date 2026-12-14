@@ -62,7 +62,7 @@ const NS = 'memory-evolve'
 /** Dictionary key set for the memory-evolve namespace. */
 export type MemoryEvolveKey = keyof typeof zh
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     'memory-evolve': MemoryEvolveKey
   }

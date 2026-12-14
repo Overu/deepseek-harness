@@ -17,7 +17,7 @@ test('result headings use node type names and hide for a single group regardless
   const sandbox = { module: { exports: {} }, require: name => {
     if (name === 'react') return react
     if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx }
-    if (name === '@deepseek-ai/dsh-client-ui-primitives') return { Button: 'button' }
+    if (name === '@deepseek-ai/dsh-client-ui-primitives/client') return { Button: 'button' }
     throw new Error(`unexpected import: ${name}`)
   } }
   sandbox.exports = sandbox.module.exports

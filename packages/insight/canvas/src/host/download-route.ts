@@ -1,3 +1,4 @@
+import { browserRejection, type BrowserConnection } from './browser-auth.ts'
 import { registerCanvasRoute, type CanvasActivities } from './activities.ts'
 import { lookup as dnsLookup } from 'node:dns/promises'
 import type { ClientRequest, IncomingMessage, ServerResponse } from 'node:http'
@@ -13,7 +14,6 @@ import { isPublicAddress } from './remote-image-reader.ts'
 
 const PATH = '/desktop-canvas/api/download'
 const BODY_LIMIT = 12 * 1024
-interface BrowserConnection { requestRejection(request: IncomingMessage): 401 | 403 | undefined }
 type Address = { address: string
   family: number }
 interface DownloadDependencies {
@@ -175,7 +175,7 @@ export function downloadHandler(connection: BrowserConnection, overrides: Pick<D
     resolvePublic: resolvePublicImageHost,
     request: httpsRequest, maxBytes: 512 * 1024 * 1024, timeoutMs: 5 * 60 * 1000, ...overrides }
   return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    const rejection = connection.requestRejection(req)
+    const rejection = browserRejection(connection, req, res)
     if (rejection !== undefined) { req.resume(); answer(res, rejection); return }
     if (req.method !== 'POST') { req.resume(); answer(res, 405); return }
     if ((req.headers['content-type'] ?? '').split(';', 1)[0].trim().toLowerCase() !== 'application/json') {
@@ -206,7 +206,7 @@ export function downloadHandler(connection: BrowserConnection, overrides: Pick<D
 
 export function registerDownloadRoute(ctx: Context, tokenProvider: (signal?: AbortSignal) => Promise<string>,
   activities?: CanvasActivities): void {
-  const connection = Reflect.get(ctx, 'connection') as BrowserConnection
+  const connection = ctx.connection
   ctx.effect(() => registerCanvasRoute(ctx, activities, { kind: 'exact', path: PATH,
     handler: downloadHandler(connection, { readCanvas: (id, signal) => requestCanvasJson('get', { id }, signal, {
       tokenProvider }) }) }), 'desktop-canvas: download')

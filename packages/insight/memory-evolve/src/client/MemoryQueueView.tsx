@@ -11,7 +11,7 @@
  */
 import { useEffect, useState } from 'react'
 import type { JSX } from 'react'
-import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
+import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { errorText, responseError } from './error-utils.ts'
 import { RUNTIME_CONFIG_CHANGED } from './todo-tab-lifecycle.js'
 

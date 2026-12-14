@@ -96,7 +96,7 @@ export interface ApiError {
   error: string
 }
 
-import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
+import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 
 /** The component's props: a wide translate function bound to the `skills-manager` namespace. */
 export interface SkillsBrowserProps {

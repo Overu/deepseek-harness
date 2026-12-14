@@ -1,6 +1,11 @@
 /** Managed Insight Gateway models backed by the Desktop Main-owned account token. */
 import { randomUUID } from 'node:crypto'
 import z from 'zod'
+import { InMemoryCredentialStore } from '@earendil-works/pi-ai'
+import type { Api, Model, Provider, ProviderStreams, ThinkingLevelMap } from '@earendil-works/pi-ai'
+import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy'
+import { openAIResponsesApi } from '@earendil-works/pi-ai/api/openai-responses.lazy'
+import { anthropicMessagesApi } from '@earendil-works/pi-ai/api/anthropic-messages.lazy'
 import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
 import type { Context } from '@deepseek-ai/cordis'
 import { HarnessError, LlmAdapter, LlmError, resolveImageAttachmentAccess } from '@deepseek-ai/dsh-llm'
@@ -19,11 +24,8 @@ import { resolveAdapterOptions } from '@deepseek-ai/dsh-llm-deepseek'
 import {
   PiAiAdapter,
   Config as PiAiConfig,
-  authContextFrom,
-  credentialStoreFrom,
-  resolveProfiles,
 } from '@deepseek-ai/dsh-llm-pi-ai'
-import type { PiAiAdapterOptions, PiAiProviderProfile, ResolvedPiAiProviderProfile } from '@deepseek-ai/dsh-llm-pi-ai'
+import type { PiAiAdapterOptions, ResolvedPiAiProviderProfile } from '@deepseek-ai/dsh-llm-pi-ai'
 import type {} from '@deepseek-ai/dsh-fs'
 import type {} from '../host.ts'
 import type { AuthEnvironment } from '../shared/auth-contracts.ts'
@@ -34,6 +36,57 @@ import { InsightAccountAccessError } from './account-service.ts'
 export const INSIGHT_MODEL_PROVIDER = 'yinsai-gateway'
 
 const reasoningEffortSchema = z.enum(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
+
+const commonCompat = {
+  supportsDeveloperRole: z.boolean().optional(),
+  supportsStrictMode: z.boolean().optional(),
+  promptCacheKeyMode: z.enum(['auto', 'enabled', 'disabled']).optional(),
+  supportsLongCacheRetention: z.boolean().optional(),
+}
+const templateArgument = z.union([
+  z.string(), z.number(), z.boolean(), z.null(),
+  z.strictObject({ $var: z.enum(['thinking.enabled', 'thinking.effort', 'thinking.budget']), omitWhenOff: z.boolean().optional() }),
+])
+const completionsCompat = z.strictObject({
+  ...commonCompat,
+  supportsStore: z.boolean().optional(),
+  supportsReasoningEffort: z.boolean().optional(),
+  supportsUsageInStreaming: z.boolean().optional(),
+  supportsFinishReason: z.boolean().optional(),
+  maxTokensField: z.enum(['max_tokens', 'max_completion_tokens']).optional(),
+  requiresToolResultName: z.boolean().optional(),
+  requiresAssistantAfterToolResult: z.boolean().optional(),
+  requiresNonNullAssistantContent: z.boolean().optional(),
+  requiresToolsWithToolHistory: z.boolean().optional(),
+  requiresThinkingAsText: z.boolean().optional(),
+  requiresReasoningContentOnAssistantMessages: z.boolean().optional(),
+  thinkingFormat: z.enum(['openai', 'deepseek', 'openrouter', 'together', 'baseten', 'zai', 'qwen',
+    'chat-template', 'qwen-chat-template', 'string-thinking', 'ant-ling']).optional(),
+  chatTemplateKwargs: z.record(z.string(), templateArgument).optional(),
+  chatTemplateArgs: z.record(z.string(), templateArgument).optional(),
+  supportsThinkingTokenBudget: z.boolean().optional(),
+  thinkingTokenBudgetField: z.enum(['thinking_token_budget', 'thinking_budget', 'thinking_budget_tokens']).optional(),
+  vllmPriority: z.number().optional(),
+  cacheControlFormat: z.literal('anthropic').optional(),
+})
+const responsesCompat = z.strictObject({ ...commonCompat, supportsMaxOutputTokens: z.boolean().optional() })
+const anthropicCompat = z.strictObject({
+  supportsLongCacheRetention: z.boolean().optional(), supportsEagerToolInputStreaming: z.boolean().optional(),
+  supportsCacheControlOnTools: z.boolean().optional(), supportsTemperature: z.boolean().optional(),
+  forceAdaptiveThinking: z.boolean().optional(), allowEmptySignature: z.boolean().optional(),
+  supportsStrictTools: z.boolean().optional(), supportsMessageThreads: z.boolean().optional(),
+  supportsMidConvoSystemMessages: z.boolean().optional(), supportsMidConvoToolChanges: z.boolean().optional(),
+})
+
+/** Validate a Gateway model's supported protocol options before publishing it. */
+function gatewayCompat(api: GatewayModel['api'], compat: GatewayModel['compat']) {
+  if (compat === undefined) return undefined
+  switch (api) {
+    case 'openai-completions': return completionsCompat.parse(compat)
+    case 'openai-responses': return responsesCompat.parse(compat)
+    case 'anthropic-messages': return anthropicCompat.parse(compat)
+  }
+}
 
 /** Gateway-owned deployment metadata; unknown fields are ignored, known fields are validated. */
 const gatewayModelSchema = z.object({
@@ -53,6 +106,9 @@ const gatewayModelSchema = z.object({
 }).refine(model => model.default_reasoning_effort === undefined || model.reasoning_efforts.includes(model.default_reasoning_effort), {
   path: ['default_reasoning_effort'],
   message: 'Default reasoning effort must be one of the model reasoning efforts.',
+}).refine(model => model.reasoning_efforts.length === 0 || model.reasoning_efforts.some(effort => effort !== 'off'), {
+  path: ['reasoning_efforts'],
+  message: 'A reasoning model must offer an effort other than off.',
 })
 const gatewayCatalogSchema = z.object({ object: z.literal('list'), data: z.array(gatewayModelSchema) })
 type GatewayModel = z.infer<typeof gatewayModelSchema>
@@ -166,10 +222,13 @@ export class InsightGatewayAdapter extends LlmAdapter {
     ctx: Context,
     private readonly environment: AuthEnvironment,
     private readonly account: { getAccessToken(signal?: AbortSignal): Promise<string> },
+    private readonly imageOffloadCountQuantum: number,
   ) {
     super()
     this.options = {
-      auth: { credentials: credentialStoreFrom(ctx), authContext: authContextFrom(ctx) },
+      auth: { credentials: new InMemoryCredentialStore(), authContext: {
+        env: () => Promise.resolve(undefined), fileExists: () => Promise.resolve(false),
+      } },
       resolveAttachments: () => ctx.get('attachments'),
       resolveImageAccess: (attachments, ref) => resolveImageAttachmentAccess(
         attachments,
@@ -433,7 +492,7 @@ export class InsightGatewayAdapter extends LlmAdapter {
           if (byId.has(id)) throw new LlmError('模型列表包含重复标识，请联系服务管理员', 'MALFORMED_RESPONSE')
           byId.set(id, model)
         }
-        profiles.set(model.id, gatewayProfiles(this.environment, [model]))
+        profiles.set(model.id, gatewayProfiles(this.environment, [model], this.imageOffloadCountQuantum))
       }
       deadline.throwIfAborted()
       this.assertOpen()
@@ -470,13 +529,15 @@ export class InsightGatewayAdapter extends LlmAdapter {
     if (signal.aborted || error instanceof LlmError && error.code === 'ABORTED') return error
     try {
       if (error instanceof LlmError) {
-        const failure = error.failure
-        return new LlmError(diagnosticMessage(error.message, source, error, traceId), error.code, { cause: error, ...failure })
+        return LlmError.fromFailure({
+          ...error.failure,
+          message: diagnosticMessage(error.message, source, error, traceId),
+        }, { cause: error })
       }
       const code = error instanceof HarnessError ? error.code : 'UNKNOWN'
-      return new LlmError(diagnosticMessage(error instanceof Error ? error.message : '模型请求失败', source, error, traceId), code, {
-        cause: error instanceof Error ? error : undefined,
-      })
+      return LlmError.fromFailure({
+        message: diagnosticMessage(error instanceof Error ? error.message : '模型请求失败', source, error, traceId), code,
+      }, { cause: error instanceof Error ? error : undefined })
     } catch (_diagnosticError) {
       return error
     }
@@ -487,8 +548,11 @@ export class InsightGatewayAdapter extends LlmAdapter {
     if (signal.aborted || chunk.type !== 'finish' || chunk.reason.kind !== 'error') return chunk
     try {
       const { failure } = chunk.reason
+      const message = failure.code === 'TRANSPORT' || failure.code === 'TIMEOUT'
+        ? '模型网络请求失败，请检查网络后重试'
+        : failure.message
       return { ...chunk, reason: { kind: 'error', failure: {
-        ...failure, message: diagnosticMessage(failure.message, 'model-stream', undefined, traceId),
+        ...failure, message: diagnosticMessage(message, 'model-stream', undefined, traceId),
       } } }
     } catch (_diagnosticError) {
       return chunk
@@ -516,7 +580,9 @@ function strictCanvasToolPayload(payload: unknown): unknown {
 }
 
 /** Validate each server-declared protocol and compatibility profile before publishing the catalog. */
-function gatewayProfiles(environment: AuthEnvironment, models: GatewayModel[]): ReadonlyMap<string, ResolvedPiAiProviderProfile> {
+function gatewayProfiles(
+  environment: AuthEnvironment, models: GatewayModel[], imageOffloadCountQuantum: number,
+): ReadonlyMap<string, ResolvedPiAiProviderProfile> {
   const official = resolveAdapterOptions({})
   const config = PiAiConfig({ providers: {
     [INSIGHT_MODEL_PROVIDER]: {
@@ -550,10 +616,61 @@ function gatewayProfiles(environment: AuthEnvironment, models: GatewayModel[]): 
       },
     },
   } })
-  const profiles = resolveProfiles(config.providers.get() as Record<string, PiAiProviderProfile>)
-  const profile = profiles.get(INSIGHT_MODEL_PROVIDER)
-  if (profile?.piProvider === undefined) throw new Error('Insight Gateway requires a configured model provider.')
-  const provider = profile.piProvider
+  const source = config.providers.get()[INSIGHT_MODEL_PROVIDER]
+  if (source === undefined) throw new Error('Insight Gateway requires a configured model provider.')
+  const settings = z.object({
+    streamIdleTimeoutMs: z.number().positive(),
+    maxRequestImageBytes: z.number().int().positive(),
+    maxRequestImages: z.number().int().positive(),
+    requestImageBudgetCount: z.number().int().positive(),
+    requestImagePixelBudget: z.number().int().positive(),
+  }).parse(source)
+  if (imageOffloadCountQuantum > settings.maxRequestImages) {
+    throw new Error('Insight Gateway imageOffloadCountQuantum exceeds the request image limit.')
+  }
+  const model = models[0]
+  if (model === undefined) throw new Error('Insight Gateway requires a model.')
+  const factories: Record<GatewayModel['api'], () => ProviderStreams> = {
+    'openai-completions': openAICompletionsApi,
+    'openai-responses': openAIResponsesApi,
+    'anthropic-messages': anthropicMessagesApi,
+  }
+  const api = factories[model.api]()
+  const compat = gatewayCompat(model.api, model.compat)
+  const thinkingLevelMap: ThinkingLevelMap = {}
+  for (const level of reasoningEffortSchema.options) {
+    if (!model.reasoning_efforts.includes(level)) thinkingLevelMap[level] = null
+    else if (level !== 'off') thinkingLevelMap[level] = level
+  }
+  const piModel: Model<Api> = {
+    id: model.id, name: model.name + (model.mock ? ' [Mock]' : ''), api: model.api,
+    provider: INSIGHT_MODEL_PROVIDER, baseUrl: desktopServiceEnvironment(environment).modelBaseUrl,
+    input: model.input_modalities, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    contextWindow: model.context_window, maxTokens: model.max_output_tokens,
+    reasoning: model.reasoning_efforts.length > 0,
+    ...model.reasoning_efforts.length === 0 ? {} : { thinkingLevelMap },
+    ...compat === undefined ? {} : { compat },
+  }
+  const provider: Provider = {
+    id: INSIGHT_MODEL_PROVIDER, name: INSIGHT_MODEL_PROVIDER, baseUrl: piModel.baseUrl,
+    auth: { apiKey: { name: INSIGHT_MODEL_PROVIDER, resolve: ({ credential }) => Promise.resolve({
+      auth: credential?.key === undefined ? {} : { apiKey: credential.key }, source: INSIGHT_MODEL_PROVIDER,
+    }) } },
+    getModels: () => [piModel],
+    stream: (requested, context, options) => api.stream(requested, context, options),
+    streamSimple: (requested, context, options) => api.streamSimple(requested, context, options),
+  }
+  const profile: ResolvedPiAiProviderProfile = {
+    ...settings,
+    provider: INSIGHT_MODEL_PROVIDER,
+    displayName: INSIGHT_MODEL_PROVIDER,
+    imageOffloadCountQuantum,
+    maxImageBytes: official.maxInlineRequestImageBytes,
+    retryPolicy: official.retryPolicy,
+    ...model.default_reasoning_effort === undefined ? {} : { reasoning: model.default_reasoning_effort },
+    piProvider: provider,
+    modelErrors: new Map(), configuredMaxTokens: new Map([[model.id, model.max_output_tokens]]),
+  }
   return new Map([[INSIGHT_MODEL_PROVIDER, {
     ...profile,
     piProvider: {
@@ -575,8 +692,11 @@ function gatewayProfiles(environment: AuthEnvironment, models: GatewayModel[]): 
  * Create the fixed Insight Gateway adapter for one Desktop Host process.
  * @param ctx - Host context containing the trusted Main-account service.
  * @param environment - Product-selected paired service environment.
+ * @param imageOffloadCountQuantum - Number of images offloaded after a request count overflow.
  * @returns adapter that never stores or exposes the account token.
  */
-export function createInsightModelGatewayAdapter(ctx: Context, environment: AuthEnvironment): InsightGatewayAdapter {
-  return new InsightGatewayAdapter(ctx, environment, ctx.insightAccount)
+export function createInsightModelGatewayAdapter(
+  ctx: Context, environment: AuthEnvironment, imageOffloadCountQuantum: number,
+): InsightGatewayAdapter {
+  return new InsightGatewayAdapter(ctx, environment, ctx.insightAccount, imageOffloadCountQuantum)
 }

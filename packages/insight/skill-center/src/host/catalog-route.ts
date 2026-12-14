@@ -9,7 +9,7 @@ import { SKILL_CATALOG_PATH, SKILL_CATEGORIES_PATH } from '../shared/catalog-api
 
 /** Inputs needed by the authenticated read-only catalogue route. */
 interface CatalogRouteDependencies {
-  readonly connection: Pick<HostConnectionHandle, 'requestRejection'>
+  readonly connection: Pick<HostConnectionHandle, 'admit'>
   readonly token: (signal: AbortSignal) => Promise<string>
   readonly register: (route: WebRoute) => () => void
   readonly gatewayOrigin: string
@@ -96,8 +96,11 @@ export function startSkillCatalogRoute(dependencies: CatalogRouteDependencies): 
   const pending = new Set<Promise<void>>()
   const responses = new Set<ServerResponse>()
   const handle = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
-    const rejection = dependencies.connection.requestRejection(request)
-    if (rejection !== undefined) { fail(response, rejection, 'BROWSER_SESSION_REQUIRED'); return }
+    const admission = dependencies.connection.admit(request)
+    if ('rejection' in admission) { fail(response, admission.rejection, 'BROWSER_SESSION_REQUIRED'); return }
+    if (admission.peer.principal.kind !== 'owner') { fail(response, 403, 'BROWSER_SESSION_REQUIRED'); return }
+    const peer = admission.peer.signal
+    if (peer.aborted) { fail(response, 401, 'BROWSER_SESSION_REQUIRED'); return }
     if (request.method !== 'GET') { fail(response, 405, 'METHOD_NOT_ALLOWED'); return }
     const path = upstreamPath(request)
     if (path === undefined) { fail(response, 400, 'INVALID_CATALOG_REQUEST'); return }
@@ -105,7 +108,9 @@ export function startSkillCatalogRoute(dependencies: CatalogRouteDependencies): 
     const onClose = (): void => { if (!response.writableEnded) client.abort() }
     response.once('close', onClose)
     const timeout = AbortSignal.timeout(dependencies.timeoutMs)
-    const signal = AbortSignal.any([lifetime.signal, client.signal, timeout])
+    const signal = AbortSignal.any([lifetime.signal, client.signal, peer, timeout])
+    const revoke = (): void => { response.destroy() }
+    peer.addEventListener('abort', revoke, { once: true })
     try {
       const token = await dependencies.token(signal)
       signal.throwIfAborted()
@@ -131,7 +136,7 @@ export function startSkillCatalogRoute(dependencies: CatalogRouteDependencies): 
       })
       response.end(body)
     } catch (error) {
-      if (client.signal.aborted || lifetime.signal.aborted || response.destroyed) return
+      if (client.signal.aborted || lifetime.signal.aborted || peer.aborted || response.destroyed) return
       if (error instanceof InsightAccountAccessError && error.reason === 'expired') {
         fail(response, 401, 'LOGIN_REQUIRED')
       } else if (timeout.aborted) {
@@ -140,6 +145,7 @@ export function startSkillCatalogRoute(dependencies: CatalogRouteDependencies): 
         fail(response, 502, 'CATALOG_UNAVAILABLE')
       }
     } finally {
+      peer.removeEventListener('abort', revoke)
       response.removeListener('close', onClose)
     }
   }

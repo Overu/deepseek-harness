@@ -1,3 +1,4 @@
+import { browserRejection, type BrowserConnection } from './browser-auth.ts'
 import { registerCanvasRoute, type CanvasActivities } from './activities.ts'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
@@ -6,9 +7,6 @@ import { desktopServiceProfile } from './service-environment.ts'
 
 const PATH = '/desktop-canvas/api/model-params'
 const MAX_RESPONSE_BYTES = 30_000_000
-interface BrowserConnection {
-  requestRejection(request: IncomingMessage): 401 | 403 | undefined
-}
 
 function send(res: ServerResponse, status: number, error: string): void {
   res.writeHead(status, {
@@ -46,7 +44,7 @@ async function readLimited(response: Response): Promise<Buffer> {
 /** Read the same model configuration as the published canvas, through the plugin origin. */
 export function modelParamsHandler(connection: BrowserConnection, transport: typeof fetch = fetch) {
   return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    const rejection = connection.requestRejection(req)
+    const rejection = browserRejection(connection, req, res)
     if (rejection !== undefined) { send(res, rejection, 'browser session required'); return }
     if (req.url !== PATH) { send(res, 404, 'unknown model params URL'); return }
     if (req.method !== 'GET') { send(res, 405, 'GET required'); return }
@@ -84,7 +82,7 @@ export function modelParamsHandler(connection: BrowserConnection, transport: typ
 }
 
 export function registerModelParamsRoute(ctx: Context, activities?: CanvasActivities): void {
-  const connection = Reflect.get(ctx, 'connection') as BrowserConnection
+  const connection = ctx.connection
   ctx.effect(() => registerCanvasRoute(ctx, activities, { kind: 'exact', path: PATH,
     handler: modelParamsHandler(connection) }), 'desktop-canvas: model params')
 }

@@ -1,6 +1,6 @@
 /** One-time configured platform-skill reconciliation after the catalogue settles. */
 import { useEffect, useRef, type ReactNode } from 'react'
-import type { InjectFace, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import { skillCatalogAddress } from './skill-catalog-resource.ts'
 import type { SkillInstallationController } from './skill-installation-controller.ts'

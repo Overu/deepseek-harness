@@ -56,7 +56,7 @@ async function readJson(response: Response): Promise<unknown> {
       if (size > 131_072) throw invalid()
       chunks.push(next.value)
     }
-    return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'))
   } catch { throw invalid() }
   finally { await reader.cancel().catch(() => undefined) }
 }

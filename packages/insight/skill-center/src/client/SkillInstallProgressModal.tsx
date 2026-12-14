@@ -1,10 +1,12 @@
 /** Blocking feedback while a platform skill is installed or updated. */
 import type { ReactNode } from 'react'
-import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PlatformSkillInstallProgress } from '../shared/skill-installation.ts'
 import type { SkillCenterLocaleKey } from './types.ts'
 import type { PresetInstallationProgress } from './skill-installation-controller.ts'
 import styles from './SkillInstallProgressModal.module.css'
+
+function keepOpen(): void {}
 
 /** Inputs for one active platform-skill operation. */
 export interface SkillInstallProgressModalProps {
@@ -37,7 +39,7 @@ export function SkillInstallProgressModal({
   const total = progress?.kind === 'progress' && progress.phase === 'download' ? progress.totalBytes : undefined
   const label = phase === 'download' ? t('installProgressDownload') : phase === 'validate' ? t('installProgressValidate') : t('installProgressCommit')
   const title = t(presets === undefined ? updating ? 'updating' : 'installing' : 'presetInstalling')
-  return <Modal open headless onClose={() => {}} title={title} backdropBlur={false}
+  return <Modal open headless onClose={keepOpen} title={title} backdropBlur={false}
     className={styles.modal as string}>
     <section className={styles.body} aria-live="polite" aria-busy="true">
       <h2 className={styles.title}>{title}</h2>

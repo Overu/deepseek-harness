@@ -389,7 +389,7 @@ export function registerImageLayeringTools(ctx: Context, config: Config,
   const watching = new Map<string, string>()
   const requireAgent = (exec: ToolRunContext) => {
     const agent = exec.agent
-    if (!agent || !ctx.agents.roots().includes(agent)) throw new Error('Use image layering in the original user conversation.')
+    if (!agent || ctx.subagents.rootOf(agent) !== agent) throw new Error('Use image layering in the original user conversation.')
     return agent
   }
   const getResult = async (handle: string, signal: AbortSignal, attempt = 1, sessionId?: string) => {

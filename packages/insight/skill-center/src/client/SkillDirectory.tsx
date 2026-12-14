@@ -1,6 +1,6 @@
 /** Feedback states and the active skill-card grid. */
-import type { ReactNode } from 'react'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import { useCallback, type ReactNode } from 'react'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ResourceStatus } from '@deepseek-ai/dsh-client-resources/client'
 import type { InsightCustomSkillId } from '../shared/skill-inventory.ts'
 import { SkillCard, type SkillCardState } from './SkillCard.tsx'
@@ -60,16 +60,28 @@ export function SkillDirectory({
           : skills.length === 0
             ? <p className={styles.empty} role="status">{query.trim() === '' ? emptyLabel : t('noResults').replace('{query}', query)}</p>
             : <div className={styles.grid}>{skills.map(skill => (
-              <SkillCard
+              <DirectoryCard
                 key={skill.key}
-                skill={skill.skill}
-                source={skill.source}
+                listed={skill}
                 t={t}
-                onDetail={() => { onDetail(skill) }}
+                onDetail={onDetail}
                 state={stateOf?.(skill)}
-                onInstall={onInstall === undefined ? undefined : () => { onInstall(skill) }}
+                onInstall={onInstall}
               />
             ))}</div>}
     </>
   )
+}
+
+function DirectoryCard({ listed, t, state, onDetail, onInstall }: {
+  readonly listed: ListedSkill
+  readonly t: SkillCenterTranslate
+  readonly state: SkillCardState | undefined
+  readonly onDetail: (skill: ListedSkill) => void
+  readonly onInstall: ((skill: ListedSkill) => void) | undefined
+}): ReactNode {
+  const showDetail = useCallback(() => { onDetail(listed) }, [onDetail, listed])
+  const install = useCallback(() => { onInstall?.(listed) }, [onInstall, listed])
+  return <SkillCard skill={listed.skill} source={listed.source} t={t} onDetail={showDetail} state={state}
+    onInstall={onInstall === undefined ? undefined : install} />
 }
