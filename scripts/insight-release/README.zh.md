@@ -39,6 +39,8 @@ Windows job 受产品门控，并按 Insight 产品决定不使用 Authenticode�
 
 来源记录不绑定 GitHub 的 rerun attempt 计数。旧记录可以包含用于审计展示的正整数 attempt，但读取器不把它用于来源授权。最终附件回读或 Release 最后更新失败时，可以在当前 run 已成功完成后重跑失败 job，并在相同 run id 下复用相同 native 字节；不会重新构建、签名或公证应用。记录中的 `qualification` 字段仍为 `distribution` 或 `debug-signed`；它用于区分打包产物类型，不代表 Windows 升级结果。
 
+arm64 job 使用 macOS 15 Apple Silicon runner，并显式选择 Xcode 26.3；Release 创建前仍执行签名、公证和制品验证。
+
 -----
 
 <a id="publish-workflow"></a>
