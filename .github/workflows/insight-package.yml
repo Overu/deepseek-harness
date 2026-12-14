@@ -345,6 +345,8 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Build Insight installer
         run: pnpm run package:desktop:win:x64
+      - name: Check the built capture helper protocol
+        run: node --test packages/experimental/app-cast/native/tests/protocol.test.mjs
       - name: Collect verified release attachments
         if: success()
         id: collected
