@@ -54,7 +54,7 @@ Windows job 受产品门控，并按 Insight 产品决定不使用 Authenticode�
 
 配置仓库 Actions secrets `FEISHU_BOT_WEBHOOK`（自定义机器人 Webhook URL）和 `FEISHU_BOT_SIGNING_SECRET`（机器人签名密钥），并在机器人中启用签名校验。通知 job 不接收更新签名私钥或 OIDC 写入权限。通知被拒绝或未获确认时，其 job 失败，但不撤销发布；请求不会自动重试，因为消息可能已经送达。重新运行通知 job 会再次发送请求，因此应先核对群消息。
 
-第二阶段在读取或发布附件前拒绝 draft Release。其轻量运行时不会重新构建、打包、公证或安装应用。Actions artifact 下载请求 GitHub JSON 媒体类型以获取归档重定向；Release 附件下载请求 octet-stream 字节。
+第二阶段按构建运行记录中的全部名称选择 Actions artifact，并拒绝引用名称重复，包括已过期的重复项。未引用的诊断 artifact 即使重名也不影响选择；Release 附件集合仍须与已验证的 manifest 精确匹配。第二阶段在读取或发布附件前拒绝 draft Release。其轻量运行时不会重新构建、打包、公证或安装应用。Actions artifact 下载请求 GitHub JSON 媒体类型以获取归档重定向；Release 附件下载请求 octet-stream 字节。
 
 -----
 

@@ -54,7 +54,7 @@ After all three platforms publish successfully, `target=all` sends one Feishu te
 
 Configure repository Actions secrets `FEISHU_BOT_WEBHOOK` (the custom bot webhook URL) and `FEISHU_BOT_SIGNING_SECRET` (the bot signing secret), and enable signature verification on the bot. The notification job receives neither the update signing key nor OIDC write permission. A rejected or unacknowledged notification fails its own job without undoing publication; requests are not retried automatically because delivery may already have occurred. Rerunning the notification job sends another request, so check the group first.
 
-Stage two rejects a draft Release before it reads or publishes attachments. Its lightweight runtime does not rebuild, package, notarize, or install the application. Actions artifact downloads request GitHub JSON media for the archive redirect; Release asset downloads request octet-stream bytes.
+Stage two selects Actions artifacts by every name in the build run record and rejects duplicate referenced names, including expired duplicates. Duplicate unreferenced diagnostic artifacts do not affect selection; the Release attachment set must still match the verified manifests exactly. Stage two rejects a draft Release before it reads or publishes attachments. Its lightweight runtime does not rebuild, package, notarize, or install the application. Actions artifact downloads request GitHub JSON media for the archive redirect; Release asset downloads request octet-stream bytes.
 
 -----
 

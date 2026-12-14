@@ -48,6 +48,9 @@ async function fixture(releaseVersion = version, branch = 'insight') {
     url: `https://api.github.com/repos/Overu/deepseek-harness/releases/assets/${String(index + 1)}`,
   }))
   const artifactBytes = Buffer.from('zip placeholder')
+  const artifacts = [{ id: 99, name: artifactName, size_in_bytes: artifactBytes.byteLength, expired: false,
+    archive_download_url: 'https://api.github.com/repos/Overu/deepseek-harness/actions/artifacts/99/zip',
+    workflow_run: { id: 41, head_sha: sourceCommit } }]
   const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = requestUrl(input)
     if (url.endsWith(`/releases/tags/insight-v${releaseVersion}`)) {
@@ -57,10 +60,7 @@ async function fixture(releaseVersion = version, branch = 'insight') {
     if (url.endsWith('/actions/runs/41')) return Response.json({ id: 41, run_attempt: 2, event: 'workflow_dispatch', head_branch: branch,
       head_sha: sourceCommit, status: 'completed', conclusion: 'success', path: `.github/workflows/insight-package.yml@refs/heads/${branch}`,
       repository: { id: 1_429_559_776, full_name: 'Overu/deepseek-harness' } })
-    if (url.endsWith('/actions/runs/41/artifacts?per_page=100')) return Response.json({ total_count: 1, artifacts: [{ id: 99, name: artifactName,
-      size_in_bytes: artifactBytes.byteLength, expired: false,
-      archive_download_url: 'https://api.github.com/repos/Overu/deepseek-harness/actions/artifacts/99/zip',
-      workflow_run: { id: 41, head_sha: sourceCommit } }] })
+    if (url.endsWith('/actions/runs/41/artifacts?per_page=100')) return Response.json({ total_count: artifacts.length, artifacts })
     if (url.endsWith('/actions/artifacts/99/zip')) {
       if (new Headers(init?.headers).get('accept') !== 'application/vnd.github+json') return new Response(null, { status: 415 })
       return new Response(artifactBytes)
@@ -74,7 +74,7 @@ async function fixture(releaseVersion = version, branch = 'insight') {
     }
     return new Response('missing', { status: 404 })
   })
-  return { root, original, buildRunRecord, releaseFiles, assets, fetch, manifestFilename }
+  return { root, original, buildRunRecord, releaseFiles, assets, artifacts, fetch, manifestFilename }
 }
 
 const transport = {} as InsightOssTransport
@@ -109,6 +109,91 @@ it.each(['insight', 'feature/rc-packaging'])('binds RC Candidate publication to 
   expect(published).toHaveLength(1)
   expect(published[0]).toMatchObject({ version, sourceCommit, target,
     compatibility: { profileSchema: 1, accountStorageSchema: 1, readsDataSchema: { minimum: 1, maximum: 2 }, writesDataSchema: 2 } })
+})
+
+
+it('ignores repeated diagnostic artifacts and downloads only the recorded package', async () => {
+  const f = await fixture()
+  const diagnostic = { ...f.artifacts[0]!, id: 100, name: 'insight-package-metrics-darwin-arm64',
+    archive_download_url: 'https://api.github.com/repos/Overu/deepseek-harness/actions/artifacts/100/zip' }
+  f.artifacts.push(diagnostic, { ...diagnostic, id: 101, expired: true })
+  const publishCandidate = vi.fn(async () => ({ manifestKey: 'manifest', pointerKey: 'pointer', version }))
+  await publishVerifiedInsightRelease({ version, sourceCommit, candidateTarget: target, githubToken: 'token', privateKeyPem: 'private', publicKeyPem: 'public',
+    temporaryDirectory: f.root, transport, fetch: f.fetch,
+    extractArtifact: async (_archive, destination) => {
+      await copyFile(join(f.original, 'payload.bin'), join(destination, 'payload.bin'))
+      await copyFile(join(f.original, manifestFilename), join(destination, manifestFilename))
+    }, publishCandidate })
+  expect(publishCandidate).toHaveBeenCalledOnce()
+  const archives = f.fetch.mock.calls.map(([input]) => requestUrl(input)).filter(url => /\/actions\/artifacts\/.*\/zip$/u.test(url))
+  expect(archives).toEqual(['https://api.github.com/repos/Overu/deepseek-harness/actions/artifacts/99/zip'])
+})
+
+it.each([false, true])('rejects duplicate recorded package names when the duplicate is expired=%s', async (expired) => {
+  const f = await fixture()
+  f.artifacts.push({ ...f.artifacts[0]!, id: 100, expired })
+  const publishCandidate = vi.fn()
+  const extractArtifact = vi.fn()
+  await expect(publishVerifiedInsightRelease({ version, sourceCommit, candidateTarget: target, githubToken: 'token', privateKeyPem: 'private', publicKeyPem: 'public',
+    temporaryDirectory: f.root, transport, fetch: f.fetch, extractArtifact, publishCandidate })).rejects.toThrow('duplicate artifact names')
+  expect(extractArtifact).not.toHaveBeenCalled()
+  expect(publishCandidate).not.toHaveBeenCalled()
+})
+
+it('rejects duplicates for a recorded target other than the requested Candidate target', async () => {
+  const f = await fixture()
+  const record = JSON.parse(f.buildRunRecord.toString())
+  const other = 'darwin-x64'
+  record.targets.push({ target: other, artifactName: `insight-package-${other}-${version}`,
+    manifestFilename: `insight-build-${other}.json`, manifestSha512: hash('other') })
+  const bytes = Buffer.from(`${JSON.stringify(record)}\n`)
+  f.releaseFiles.set('insight-build-run.json', bytes)
+  f.assets.find(asset => asset.name === 'insight-build-run.json')!.size = bytes.byteLength
+  const otherArtifact = { ...f.artifacts[0]!, id: 100, name: `insight-package-${other}-${version}` }
+  f.artifacts.push(otherArtifact, { ...otherArtifact, id: 101, expired: true })
+  const publishCandidate = vi.fn()
+  const extractArtifact = vi.fn()
+  await expect(publishVerifiedInsightRelease({ version, sourceCommit, candidateTarget: target, githubToken: 'token', privateKeyPem: 'private', publicKeyPem: 'public',
+    temporaryDirectory: f.root, transport, fetch: f.fetch, extractArtifact, publishCandidate })).rejects.toThrow('duplicate artifact names')
+  expect(extractArtifact).not.toHaveBeenCalled()
+  expect(publishCandidate).not.toHaveBeenCalled()
+})
+
+it.each([
+  ['expired', { expired: true }],
+  ['foreign run', { workflow_run: { id: 42, head_sha: sourceCommit } }],
+  ['foreign head', { workflow_run: { id: 41, head_sha: 'f'.repeat(40) } }],
+  ['untrusted URL', { archive_download_url: 'https://example.com/artifact.zip' }],
+] as const)('refuses a recorded package with %s', async (_label, fields) => {
+  const f = await fixture()
+  f.artifacts[0] = { ...f.artifacts[0]!, ...fields }
+  const publishCandidate = vi.fn()
+  const extractArtifact = vi.fn()
+  await expect(publishVerifiedInsightRelease({ version, sourceCommit, candidateTarget: target, githubToken: 'token', privateKeyPem: 'private', publicKeyPem: 'public',
+    temporaryDirectory: f.root, transport, fetch: f.fetch, extractArtifact, publishCandidate })).rejects.toThrow()
+  expect(extractArtifact).not.toHaveBeenCalled()
+  expect(publishCandidate).not.toHaveBeenCalled()
+})
+
+it.each(['incomplete', 'oversized', 'malformed unrelated'])('rejects %s artifact listings before publication', async (failure) => {
+  const f = await fixture()
+  const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (requestUrl(input).endsWith('/actions/runs/41/artifacts?per_page=100')) {
+      if (failure === 'incomplete') return Response.json({ total_count: 2, artifacts: f.artifacts })
+      if (failure === 'oversized') return Response.json({ total_count: 101, artifacts: [f.artifacts[0],
+        ...Array.from({ length: 100 }, (_, index) => ({ ...f.artifacts[0]!, id: index + 100, name: `diagnostic-${index}` }))] })
+      return Response.json({ total_count: 2, artifacts: [...f.artifacts, { name: 'diagnostic' }] })
+    }
+    return f.fetch(input, init)
+  })
+  const publishCandidate = vi.fn()
+  const extractArtifact = vi.fn()
+  await expect(publishVerifiedInsightRelease({ version, sourceCommit, candidateTarget: target, githubToken: 'token', privateKeyPem: 'private', publicKeyPem: 'public',
+    temporaryDirectory: f.root, transport, fetch, extractArtifact, publishCandidate })).rejects.toThrow(
+    failure === 'malformed unrelated' ? undefined : 'GitHub Actions artifact listing is incomplete.',
+  )
+  expect(extractArtifact).not.toHaveBeenCalled()
+  expect(publishCandidate).not.toHaveBeenCalled()
 })
 
 it('uses the selected target rather than prerelease syntax to route final Candidate publication', async () => {
