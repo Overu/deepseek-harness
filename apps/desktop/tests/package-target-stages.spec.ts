@@ -282,7 +282,7 @@ it('builds Insight Windows distribution without the unsigned debug suffix or Win
     DSH_DESKTOP_PRODUCT: 'insight', DSH_DESKTOP_APP_ID: 'com.insight-aigc.desktop', INSIGHT_DESKTOP_VERSION: '1.0.10-rc.1',
     DSH_INSIGHT_RC_BUILD: '1',
   }, run)
-  expect(stages).toContain('run build:artifacts --profile official')
+  expect(stages).toContain('run build:artifacts --profile official --stage-dsh-docs')
   expect(stages).toContain('exec tsx scripts/smoke-packaged-runtime.ts')
   expect(stages).not.toContain('preflight:windows-signing')
   expect(stages.some(stage => stage.startsWith('run sign:primary-runtime'))).toBe(false)
@@ -354,7 +354,7 @@ it.each(['mac-arm64', 'mac-x64'] as const)('builds official Insight artifacts be
     ...environment,
     DSH_DESKTOP_PRODUCT: 'insight', DSH_DESKTOP_APP_ID: 'com.insight-aigc.desktop', INSIGHT_DESKTOP_VERSION: '1.0.12-rc.1',
   }, run)
-  expect(stages[0]).toBe('run build:artifacts --profile official')
+  expect(stages[0]).toBe('run build:artifacts --profile official --stage-dsh-docs')
   expect(stages).toContain('exec tsx scripts/smoke-packaged-runtime.ts')
   expect(packageMacOSArtifacts).toHaveBeenCalledOnce()
   expect(writeFileSync).not.toHaveBeenCalled()

@@ -538,7 +538,7 @@ export async function packageTarget(
     })
   }
   const buildArguments = invocation.unsigned ? ['run', 'build', '--profile', 'local']
-    : insight === undefined ? ['run', 'build:official'] : ['run', 'build:artifacts', '--profile', 'official']
+    : insight === undefined ? ['run', 'build:official'] : ['run', 'build:artifacts', '--profile', 'official', '--stage-dsh-docs']
   await execute(buildArguments, buildEnv, REPOSITORY_ROOT)
   if (target.platform === 'darwin' || target.platform === 'win32') await execute(['run', 'build:native', '--arch', target.arch], buildEnv)
   let preparationFailure: { error: unknown } | undefined
