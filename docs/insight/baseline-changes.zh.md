@@ -73,6 +73,10 @@ DSH 运行时基线为 [`dsh-v0.3.0-rc.2`](https://github.com/deepseek-ai/deepse
 
 逐项对照引入的基线，只有替代实现保留表中的产品选择、登录顺序、账号隔离、凭据限制、发布标识与发布保证后才删除本地改动。既有官方文件变化时更新本记录，私有包内部改动由包文档、来源记录和 Git 历史追踪。
 
+解决冲突后，运行 `pnpm run insight:upstream-diff --base <同步前的本地版本>`。脚本通过共同祖先计算上次差异，默认使用根包版本对应的官方标签，可以用 `--upstream` 指定其他版本。`current` 列出修改或删除的官方文件，`added` 和 `removed` 分别列出新增和退出清单的路径。目录迁移可能同时出现在两组中。加上 `--check` 后，出现新增路径时命令会以非零状态退出。
+
+`scripts/insight-package-policy.ts` 集中定义产品包、Host 依赖和文档目录。`apps/desktop/scripts/insight-package-target.ts` 选择打包版本与开发选项。[Insight Desktop 集成](../../packages/insight/desktop-integration/README.zh.md)负责迁移前备份和 YAML 别名隔离。App Boot 在加载和导出配置时为自动电脑操作保留延迟求值和各 profile 的开关。Config Editor 将未由 Home 指定的开关写回当前 profile，避免影响共用 Home 的其他 profile。
+
 Insight Desktop bundle patch 为图片归一化设置 4096² 像素和 50 MiB 上限，`dev:insight` 也使用该配置。Host 启动前，持锁的 profile 准备过程补齐已保存的 profile 和账号 Home 覆盖中缺失的字段，保留显式值和 YAML 语义；没有覆盖时继承 bundle 默认值。独立官方 Web 和 CLI profile 使用上游默认值。配置约定见 [Desktop Integration](../../packages/insight/desktop-integration/README.zh.md)。Insight 打开账号既有的 `harness` 目录。[产品组件清单](../../scripts/insight-package-policy.ts)列出随客户端更新的七个受保护 bundle。升级前请备份账号数据。旧版读取器拒绝新版的 [side](../persistence-changes/2026-11-20-side-session-origin.zh.md) 和 [rewind](../persistence-changes/2026-12-03-session-origin-rewind.zh.md) Session 来源，因此回退后不能保证读取这些来源创建的会话。
 
 ## Host 值依赖分类

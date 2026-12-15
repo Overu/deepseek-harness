@@ -32,10 +32,9 @@ import {
 import { resolveDesktopProduct } from './product.ts'
 import { prepareInsightDesktop, InsightLoginClosedError, type InsightDesktopContext } from './insight-startup.ts'
 import { InsightHostCredentialChannel, INSIGHT_REQUIRED_BUNDLES, insightHostEnvironment, InsightProfilePreparation } from '@insight-ai/desktop-integration/desktop'
-import { closeInsightAccount } from './insight-account-exit.ts'
+import { bindInsightWorkspaceAccount } from './insight-workspace-account.ts'
 import { insightDeveloper, insightDeveloperEnabled } from './insight-developer.ts'
 import { insightNativeLocale, insightWindowTitle } from './insight-native-brand.ts'
-import { INSIGHT_DESKTOP_IPC } from '@insight-ai/desktop-integration/protocol'
 import { resolveDesktopPaths } from './paths.ts'
 import { DesktopProjectManager } from './project-manager.ts'
 import { createDesktopSharedTextures } from './shared-texture/main.ts'
@@ -1752,48 +1751,19 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
   })
 
   if (insight !== undefined) {
-    let leavingAccount: Promise<void> | undefined
-    let forceAccountExit = false
-    const forcedExit = Promise.withResolvers<void>()
-    const leaveAccount = (confirm: boolean, restart = () => { relaunchDesktop() }): Promise<void> => {
-      if (!confirm) { forceAccountExit = true; forcedExit.resolve() }
-      leavingAccount ??= (async () => {
-        if (confirm) {
-          const approved = await Promise.race([quitConfirmation.confirm(), forcedExit.promise.then(() => true)])
-          if (!approved && !forceAccountExit) return
-        }
-        await closeInsightAccount({
-          revoke: () => {
-            insight.closeAdmission()
-            hostUrl = undefined; hostCookie = undefined; injections = []
-            if (mainWindow !== undefined && !mainWindow.isDestroyed()) {
-              mainWindow.webContents.send(INSIGHT_DESKTOP_IPC.accountChanged, null)
-              mainWindow.hide()
-            }
-          },
-          stop: [() => platformView.closeAndWait(), disposeFileDrag, () => backend.close()],
-          clearAuthentication: () => insight.clearAuthentication(),
-        })
-        if (!isQuitting()) restart()
-      })().catch((error: unknown) => {
-        reportFatal(error, 'host')
-      }).finally(() => { leavingAccount = undefined })
-      return leavingAccount
-    }
-    if (insightDeveloperEnabled) {
-      switchInsightEnvironment = async (options) => {
-        if (leavingAccount === undefined && insight.active && !isQuitting()) await leaveAccount(false, () => { relaunchDesktop(options) })
-      }
-    }
-    const stopExpired = insight.onExpired(() => { void leaveAccount(false) })
-    ipcMain.handle(INSIGHT_DESKTOP_IPC.accountCurrent, (event) => { assertProductSender(event); return insight.summary })
-    ipcMain.handle(INSIGHT_DESKTOP_IPC.accountInfo, (event) => { assertProductSender(event); return insight.info })
-    ipcMain.handle(INSIGHT_DESKTOP_IPC.accountSignOut, async (event) => { assertProductSender(event); await leaveAccount(true) })
-    app.once('will-quit', () => {
-      stopExpired()
-      for (const channel of [INSIGHT_DESKTOP_IPC.accountCurrent, INSIGHT_DESKTOP_IPC.accountInfo, INSIGHT_DESKTOP_IPC.accountSignOut]) {
-        ipcMain.removeHandler(channel)
-      }
+    switchInsightEnvironment = bindInsightWorkspaceAccount(insight, {
+      window: currentMainWindow,
+      assertSender: assertProductSender,
+      confirm: () => quitConfirmation.confirm(),
+      disconnect: () => {
+        hostUrl = undefined
+        hostCookie = undefined
+        injections = []
+      },
+      stop: [() => platformView.closeAndWait(), disposeFileDrag, () => backend.close()],
+      isQuitting,
+      relaunch: relaunchDesktop,
+      failed: (error) => { reportFatal(error, 'host') },
     })
   }
   mainWindow = createMainWindow()

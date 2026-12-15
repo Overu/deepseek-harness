@@ -2,9 +2,9 @@
 import { readFile, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
-import { isAlias, isMap, isScalar, isSeq, parseDocument, visit, type Document, type Node, type Scalar, type YAMLMap } from 'yaml'
+import { isAlias, isMap, isScalar, isSeq, parseDocument, type Document, type Node, type Scalar, type YAMLMap } from 'yaml'
+import { field, JS_TAG, preserveMapAliases, preserveScalarAliases, resolveNode, scalarValue, setField } from './saved-config.ts'
 
-const JS_TAG = 'tag:yaml.org,2002:js'
 const NORMALIZATION_DEFAULTS = {
   normalizedImageMaxPixels: 16_777_216,
   normalizedImageMaxBytes: 52_428_800,
@@ -109,56 +109,6 @@ export class InsightImageConfiguration {
     }
     if (changed) await writeFileAtomic(path, String(document), { mode: 0o600 })
   }
-}
-
-function resolveNode(value: unknown, document: Document): unknown {
-  return isAlias(value) ? value.resolve(document) : value
-}
-
-function scalarValue(value: unknown, document: Document): unknown {
-  const node = resolveNode(value, document)
-  return isScalar(node) ? node.value : node
-}
-
-function field(map: YAMLMap, key: string, document: Document): unknown {
-  return map.items.find(pair => scalarValue(pair.key, document) === key)?.value
-}
-
-function setField(map: YAMLMap, key: string, value: unknown, document: Document): void {
-  const pair = map.items.find(item => scalarValue(item.key, document) === key)
-  if (pair === undefined) map.set(key, value)
-  else pair.value = value
-}
-
-/** Snapshot aliases before changing an anchored config map; nested field values are untouched. */
-function preserveMapAliases(document: Document, config: YAMLMap): void {
-  if (config.anchor === undefined) return
-  visit(config, {
-    Alias(_key, alias) {
-      if (alias.resolve(document) === config) throw new Error('Insight image config must not contain a recursive alias')
-    },
-  })
-  visit(document, {
-    Alias(_key, alias) {
-      if (alias.resolve(document) !== config) return
-      const snapshot = config.clone() as YAMLMap
-      delete snapshot.anchor
-      return snapshot
-    },
-  })
-}
-
-/** Keep other consumers of an anchored JavaScript expression on its original expression. */
-function preserveScalarAliases(document: Document, config: Scalar): void {
-  if (config.anchor === undefined) return
-  visit(document, {
-    Alias(_key, alias) {
-      if (alias.resolve(document) !== config) return
-      const snapshot = config.clone() as Scalar
-      delete snapshot.anchor
-      return snapshot
-    },
-  })
 }
 
 function configExpression(source: string): string {

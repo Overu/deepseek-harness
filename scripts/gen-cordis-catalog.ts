@@ -21,6 +21,7 @@ import {
   REGION_END,
 } from '@deepseek-ai/dsh-typert-generator'
 import type { CordisCatalogPolicy } from '@deepseek-ai/dsh-typert-generator'
+import { INSIGHT_SERVICE_PAGES, INSIGHT_TYPE_PAGES } from './insight-package-policy.ts'
 import { renderCordisCoreApiPages } from './cordis-core-api.ts'
 import { contextKeyMap, contextMergeFiles, eventNameList } from './cordis-walk.ts'
 import {
@@ -53,8 +54,7 @@ export const SERVICE_PAGE: Record<string, string> = {
   otel: 'otel.md',
   productTelemetry: 'product-telemetry.md',
   productAnalytics: 'product-telemetry.md',
-  insightAccount: 'insight.md',
-  insightPlatformSkills: 'insight.md',
+  ...INSIGHT_SERVICE_PAGES,
   connection: 'web-server.md',
   remoteConnection: 'web-server.md',
   deviceHub: 'web-server.md',
@@ -979,16 +979,7 @@ export const LINK_MAP: Readonly<Record<string, string>> = {
   SkillRegistration: 'skills.md',
   SkillViewOptions: 'skills.md',
   SkillSummary: 'skills.md',
-  InsightSkillId: 'insight.md',
-  SkillIdentity: 'insight.md',
-  PlatformSkillKey: 'insight.md',
-  PlatformSkillRemovalRequest: 'insight.md',
-  InstalledPlatformSkill: 'insight.md',
-  PlatformSkillInstallProgress: 'insight.md',
-  PlatformSkillInstallRequest: 'insight.md',
-  PlatformSkillOperationId: 'insight.md',
-  PlatformSkillOperationSettlement: 'insight.md',
-  PlatformSkillSnapshot: 'insight.md',
+  ...INSIGHT_TYPE_PAGES,
   SaveTextSpill: 'spill.md',
   SpillRef: 'spill.md',
   SubagentActivation: 'subagent.md',

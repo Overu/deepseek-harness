@@ -1,4 +1,5 @@
 /** Non-default package roles retained outside the experimental group. */
+import { INSIGHT_PRODUCT_ROLES } from './insight-package-policy.ts'
 
 /** Product role that does not require a default runtime mount. */
 export type ProductPackageCategory = 'optional' | 'sdk' | 'build' | 'test' | 'web-distribution' | 'declarations' | 'insight-product'
@@ -16,12 +17,7 @@ export interface ProductPackagePolicy {
  * Optional integrations may be reached by an optional bundle without becoming default capabilities.
  */
 export const PRODUCT_PACKAGE_POLICY: Readonly<Record<string, ProductPackagePolicy>> = {
-  'packages/insight/canvas': { category: 'insight-product', reason: 'Required by the Insight distribution; the official Desktop composition remains unchanged.' },
-  'packages/insight/media-upload': { category: 'insight-product', reason: 'Required authenticated attachment upload tool for the Insight Desktop distribution.' },
-  'packages/insight/memory-evolve': { category: 'insight-product', reason: 'Fixed private memory source for the Insight distribution.' },
-  'packages/insight/prompt-enhance': { category: 'insight-product', reason: 'Fixed private composer enhancement source for the Insight distribution.' },
-  'packages/insight/skill-center': { category: 'insight-product', reason: 'Required account platform skill management for the Insight distribution.' },
-  'packages/insight/builtin-skill-extensions': { category: 'insight-product', reason: 'Required built-in skill workflow guidance for the Insight Desktop distribution.' },
+  ...INSIGHT_PRODUCT_ROLES,
   'packages/boot/remote-config': { category: 'optional', reason: 'Configuration retrieval shipped through the private Desktop Host, outside default CLI and Web profiles.' },
   'packages/session-query/tool-session-list': { category: 'optional', reason: 'Explicitly grants model callers read access to runtime Workspace and Session metadata.' },
   'packages/host/authentication-desktop': { category: 'optional', reason: 'Mounted by the private Desktop Host with its parent-process credential, outside default Web profiles.' },

@@ -189,7 +189,7 @@ macOS and Linux GUI launches inherit only the session manager's environment, wit
 
 Before starting the Host, Desktop removes every case variant of `DSH_PRODUCT_REQUIRED_BUNDLES` and `DSH_INSIGHT_SKILL_PROXY_NODE` inherited from the launcher or login shell. The official product leaves both absent. Insight carries every required product bundle in the packaged runtime, then writes its fixed bundle list from `product.ts` as JSON and the existing primary-runtime Node path; this informs Host-side plugin management without reading or replacing a user registry or shipping a second Node runtime.
 
-Insight requests current-account credentials over a dedicated Host channel. [Insight profile preparation](../../packages/insight/desktop-integration/README.md) runs under the profile lock before and after initialization. Login precedes Host startup, and signing out or stopping the Host cancels pending requests. A separate adapter selects signed stable and candidate updates for Insight. Its workspace omits the official channel picker.
+Insight requests current-account credentials over a dedicated Host channel. [Insight profile preparation](../../packages/insight/desktop-integration/README.md) runs under the profile lock before and after initialization. Login precedes Host startup, and signing out or stopping the Host cancels pending requests. A separate adapter selects signed stable and candidate updates for Insight. Its workspace omits the official channel picker. `insight-workspace-account.ts` coordinates sign-out and credential expiry. `insight-preload-workspace.ts` exposes account actions only to the trusted workspace main frame.
 
 <a id="insight-bundled-skills"></a>
 

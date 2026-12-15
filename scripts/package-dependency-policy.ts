@@ -1,4 +1,5 @@
 /** Explicit exceptions and Host packages for the published dependency policy. */
+import { INSIGHT_PEER_EXPORTS, withInsightSafeExports } from './insight-package-policy.ts'
 
 /** Packages treated as Client/Host packages without declaring `dsh.client`. */
 const CLIENT_FACE_INCLUDE: readonly string[] = []
@@ -96,14 +97,11 @@ const SAFE_HOST_DEPENDENCY_EXPORTS = {
   // The shipped profile templates are plain data; a consumer reads their bundle names only.
   '@deepseek-ai/dsh-official-bundles': ['PROFILE_TEMPLATES'],
   // Messages and assembled blocks are plain data. Each caller owns its assembler.
-  '@deepseek-ai/dsh-llm': ['BlockAssembler', 'ReasoningEffortId', 'callConfigEquals', 'createUserMessage'],
-  // ID constructors only brand the supplied string.
-  '@deepseek-ai/dsh-session': ['SessionId'],
-  '@deepseek-ai/dsh-attachment': ['AttachmentId'],
+  '@deepseek-ai/dsh-llm': ['BlockAssembler', 'callConfigEquals', 'createUserMessage'],
   '@deepseek-ai/dsh-session-format': ['sessionFormatLogFilename'],
   // A string constant: the error code a kernel read reports for an unregistered state key.
   '@deepseek-ai/dsh-session-data': ['SESSION_STATE_UNREGISTERED'],
-  '@deepseek-ai/dsh-storage-domain': ['defineDomain', 'domainTable'],
+  '@deepseek-ai/dsh-storage-domain': ['defineDomain'],
   '@deepseek-ai/dsh-timeout': ['MAX_TIMER_DELAY_MS'],
   // Both operate only on the caller's subprocess service and handle; the module memoizes only the binary path.
   '@deepseek-ai/dsh-util-ripgrep': ['readRipgrepLines', 'spawnRipgrep'],
@@ -112,21 +110,6 @@ const SAFE_HOST_DEPENDENCY_EXPORTS = {
 
 /** Runtime exports that require every consumer to resolve the provider's shared peer instance. */
 const PEER_REQUIRED_HOST_EXPORTS = {
-  // Product skill providers share the Host's filesystem implementation and lifecycle.
-  '@deepseek-ai/dsh-skill-filesystem': ['FileSystemSkillProvider'],
-  // The managed Gateway shares the Host's adapter classes, errors, and model-profile resolution.
-  '@deepseek-ai/dsh-llm': ['HarnessError', 'LlmAdapter', 'LlmError', 'resolveImageAttachmentAccess'],
-  '@deepseek-ai/dsh-llm-deepseek': ['resolveAdapterOptions'],
-  '@deepseek-ai/dsh-llm-pi-ai': ['Config', 'PiAiAdapter'],
-  '@deepseek-ai/dsh-llm/assistant-stream': ['assembleAssistantStream', 'lastAssistantStreamChunk'],
-  '@deepseek-ai/dsh-web-search-deepseek': ['DeepSeekSearchProvider'],
-  // Skill discovery follows the installed Host's home directory resolution.
-  '@deepseek-ai/dsh-home-paths': ['resolveAgentsHome'],
-  // Insight plugins share the installed account and proxy error classes and deployment settings.
-  '@insight-ai/desktop-integration/host': [
-    'InsightAccountAccessError', 'InsightSkillProxyError', 'createInsightSkillProxyRequest',
-    'desktopServiceEnvironment', 'skillProxyServiceBaseUrl', 'uploadCenterServiceBaseUrl',
-  ],
   // A native group registers its children in the running Loader’s entry tree.
   '@deepseek-ai/cordis-plugin-loader': ['Group'],
   // Agent notifications must use the installed Agent and scope dispatch implementation; a side conversation's
@@ -218,8 +201,8 @@ export const PACKAGE_DEPENDENCY_POLICY: PackageDependencyPolicy = {
   configurationOnlyDevDependencies: CONFIGURATION_ONLY_DEV_DEPENDENCIES,
   bundledHostImports: BUNDLED_HOST_IMPORTS,
   duplicateSafePackages: DUPLICATE_SAFE_PACKAGES,
-  safeHostDependencyExports: SAFE_HOST_DEPENDENCY_EXPORTS,
-  peerRequiredHostExports: PEER_REQUIRED_HOST_EXPORTS,
+  safeHostDependencyExports: withInsightSafeExports(SAFE_HOST_DEPENDENCY_EXPORTS),
+  peerRequiredHostExports: { ...INSIGHT_PEER_EXPORTS, ...PEER_REQUIRED_HOST_EXPORTS },
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -15,7 +15,7 @@ on:
         default: all
         required: true
       debug_skip_notarization:
-        description: Skip notarization only for an internal debug artifact; this workflow never publishes it
+        description: Skip installer notarization for internal debug builds only. Computer Use helpers still require notarization. Debug builds cannot be published.
         type: boolean
         default: false
         required: true

@@ -4,7 +4,6 @@ import type { FileSaveResult } from '@deepseek-ai/dsh-client-ui-file-actions/typ
 import type { DesktopChannelState, DesktopChannelChangeResult } from '@deepseek-ai/dsh-client-ui-settings-general/types'
 import type { DesktopShortcutInput, ShortcutConfigSnapshot, ShortcutSaveResult } from '@deepseek-ai/dsh-client-shortcuts/protocol'
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import { INSIGHT_DESKTOP_IPC, type InsightAccountApi } from '@insight-ai/desktop-integration/protocol'
 import { DESKTOP_IPC, SCHEME, type DshDesktopProductApi, type DesktopUpdatePresentation } from './ipc.ts'
 import { PLATFORM_IPC } from './platform-ipc.ts'
 import { markDocumentPlatform, syncWindowFullscreen } from './preload-platform.ts'
@@ -14,6 +13,7 @@ import { installMandatoryUpdateOverlay } from './preload-mandatory-overlay.ts'
 import { createDesktopBrowserBridge } from './preload-browser.ts'
 import type { FileDragHandle } from '@deepseek-ai/dsh-util-file-drag'
 import { createSharedTextureClientExport } from './shared-texture/preload.ts'
+import { createInsightAccountApi, createInsightProductApi, insightWorkspaceDocument } from './insight-preload-workspace.ts'
 
 function createProductApi(): DshDesktopProductApi {
   return {
@@ -90,45 +90,6 @@ function createProductApi(): DshDesktopProductApi {
   }
 }
 
-/** Insight uses its signed release tracks through the native update action. */
-function createInsightProductApi(): Omit<DshDesktopProductApi, 'updates'> & {
-  readonly updates: Omit<DshDesktopProductApi['updates'], 'channels'>
-} {
-  const product = createProductApi()
-  return {
-    ...product,
-    updates: {
-      status: product.updates.status,
-      open: product.updates.open,
-      subscribe: product.updates.subscribe,
-    },
-  }
-}
-
-/** Return whether this trusted workspace document belongs to the Insight product build. */
-function insightWorkspaceDocument(): boolean {
-  return process.argv.includes('--insight-desktop=1')
-    && process.isMainFrame
-    && location.protocol === `${SCHEME}:`
-    && location.hostname === 'app'
-}
-
-/** Expose only the signed-in account presentation and sign-out request to Insight workspace UI. */
-function createInsightAccountApi(): InsightAccountApi {
-  return {
-    current: () => ipcRenderer.invoke(INSIGHT_DESKTOP_IPC.accountCurrent),
-    subscribe: (listener) => {
-      const receive = (_event: Electron.IpcRendererEvent, summary: Awaited<ReturnType<InsightAccountApi['current']>>): void => {
-        listener(summary)
-      }
-      ipcRenderer.on(INSIGHT_DESKTOP_IPC.accountChanged, receive)
-      return () => { ipcRenderer.off(INSIGHT_DESKTOP_IPC.accountChanged, receive) }
-    },
-    signOut: () => ipcRenderer.invoke(INSIGHT_DESKTOP_IPC.accountSignOut),
-    info: () => ipcRenderer.invoke(INSIGHT_DESKTOP_IPC.accountInfo),
-  }
-}
-
 if (location.protocol === `${SCHEME}:` && location.hostname === 'app') {
   // Chromium commits about:blank without Electron's cancellable navigation events.
   navigation.addEventListener('navigate', (event) => {
@@ -174,7 +135,7 @@ syncNativeTheme()
 if (insightWorkspaceDocument()) contextBridge.exposeInMainWorld('insightAccount', createInsightAccountApi())
 // Main-process IPC also verifies the owning window and top frame.
 if (location.protocol === `${SCHEME}:` && location.hostname === 'app' && process.isMainFrame) {
-  const api = insightWorkspaceDocument() ? createInsightProductApi() : createProductApi()
+  const api = insightWorkspaceDocument() ? createInsightProductApi(createProductApi()) : createProductApi()
   contextBridge.exposeInMainWorld('dshDesktop', api)
 } else {
   contextBridge.exposeInMainWorld('dshDesktop', { protocolVersion: 1 })

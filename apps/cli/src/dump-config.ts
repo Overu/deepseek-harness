@@ -12,6 +12,7 @@ import {
   loadOptionalPatches,
   loadOverlayPatches,
   renderConfigDump,
+  resolveCuaHome,
   type ConfigDumpLayer,
   type Profile,
 } from '@deepseek-ai/dsh-app-boot'
@@ -64,7 +65,7 @@ export function collectConfigDumpLayers(
     const homePatchFile = homePatchPath()
     const homePatches = loadOptionalPatches(NAME, homePatchFile)
     if (homePatches !== undefined) {
-      layers.push({ label: homePatchFile, patches: homePatches })
+      layers.push({ label: homePatchFile, patches: resolveCuaHome(loaded.patches, homePatches) })
     }
     for (const file of patches) {
       const absolute = resolve(file)

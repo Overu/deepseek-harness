@@ -5,10 +5,11 @@ import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { Context, FiberState, Service } from '@deepseek-ai/cordis'
 import { applyEntryPatches, parseEntryYaml, type PatchOptions } from '@deepseek-ai/cordis-plugin-include'
-import type { Entry, EntryOptions } from '@deepseek-ai/cordis-plugin-loader'
+import { isJsExpr, type Entry, type EntryOptions } from '@deepseek-ai/cordis-plugin-loader'
 import type {} from '@deepseek-ai/dsh-hmr'
 import {
-  composeEntries, loadOptionalPatches, loadProfileDirectory, PROFILE_PATCH_FILENAME, readProfilePatches, reconcileProfilePatches,
+  composeEntries, loadOptionalPatches, loadProfileDirectory, PROFILE_PATCH_FILENAME,
+  readProfilePatches, reconcileProfilePatches, resolveCuaHome,
 } from '@deepseek-ai/dsh-app-boot'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { isMap, isNode, isSeq, parseDocument, Scalar, visit, type Document, type YAMLSeq } from 'yaml'
@@ -47,6 +48,7 @@ interface Target {
 /** The home patch and the bundle and profile patches preceding it. */
 interface HomeLayer {
   prefix: PatchOptions[]
+  local: PatchOptions[]
   patches: PatchOptions[]
 }
 
@@ -108,10 +110,11 @@ export class ConfigEditor extends Service {
   private load() {
     const context = this.ownerContext.profileContext
     const profile = loadProfileDirectory('dsh', context.dir, context.installAnchor)
-    const home = loadOptionalPatches('dsh', this.homePatchPath) ?? []
+    const saved = loadOptionalPatches('dsh', this.homePatchPath) ?? []
+    const home = resolveCuaHome(profile.patches, saved)
     const prefix = [...profile.layers.flatMap(layer => layer.patches), ...profile.patches]
     const { index } = applyEntryPatches([], structuredClone([...prefix, ...home]))
-    return { profile, home, index, prefix }
+    return { profile, saved, home, index, prefix }
   }
 
   /** Select the home patch only when Loader records that it overrides an entry declared below it. */
@@ -232,23 +235,27 @@ export class ConfigEditor extends Service {
       const fiber = entry.fiber
       if (fiber?.state === FiberState.ACTIVE) fiber.resolveConfig(next)
       else if (requireActive) throw new Error('Configuration plugin is no longer active')
-      const home = target.layer === loaded.home ? { prefix: loaded.prefix, patches: loaded.home } : undefined
-      await this.commit(beforePatches, new Map([[id, next]]), (document, items) => {
+      const destination = target.layer === loaded.home
+        ? { prefix: loaded.prefix, patches: loaded.home, local: loaded.profile.patches } : undefined
+      const { written, expected, home, reset } = destination && id === 'ui-cua' && config.type === 'patch'
+        ? cuaWrite(destination, loaded.saved, config.index - loaded.prefix.length, current, base, next)
+        : { written: next, expected: next, home: destination, reset: isDeepStrictEqual(next, base) }
+      await this.commit(beforePatches, new Map([[id, expected]]), (document, items) => {
         const rows = parseEntryYaml(String(document)) as PatchOptions[]
         const matches = (item: unknown, index: number): boolean => {
           const patch = rows[index]
           return isMap(item) && matchesOverride(patch, entry)
         }
         const index = items.items.findLastIndex(matches)
-        if (isDeepStrictEqual(next, base)) {
+        if (reset) {
           for (let index = items.items.length - 1; index >= 0; index--) {
             const row = items.items[index]
             if (!isMap(row) || !row.has('config') || !matches(row, index)) continue
             row.delete('config')
             if (row.items.length === Number(row.has('id')) + Number(row.has('name'))) deleteItem(document, items, index)
           }
-        } else if (index < 0) document.add(document.createNode({ id, name: entry.options.name, config: next }))
-        else document.setIn([index, 'config'], document.createNode(next))
+        } else if (index < 0) document.add(document.createNode({ id, name: entry.options.name, config: written }))
+        else document.setIn([index, 'config'], document.createNode(written))
       }, home)
     })
   }
@@ -337,7 +344,7 @@ export class ConfigEditor extends Service {
         const insert = anchoredInserts.get(document.contents.items[index])
         if (insert !== undefined) patch.insert = insert
       }
-      patches = [...home.prefix, ...edited, ...beforePatches.slice(prefix.length)]
+      patches = [...home.prefix, ...resolveCuaHome(home.local, edited), ...beforePatches.slice(prefix.length)]
     }
     const effective = flatten(composeEntries([patches]))
     for (const [id, config] of expected) {
@@ -379,6 +386,34 @@ function inherited(entry: Entry, target: Target): Record<string, unknown> {
   })
   const row = flatten(composeEntries([...target.below, layer])).find(row => row.id === entry.options.id)
   return structuredClone((row?.config ?? {}) as Record<string, unknown>)
+}
+
+/** A missing Home switch inherits the profile choice. A preference edit must not copy it into Home. */
+function cuaWrite(
+  home: HomeLayer, saved: PatchOptions[], index: number, current: Record<string, unknown>,
+  base: Record<string, unknown>, next: Record<string, unknown>,
+) {
+  const raw = saved[index]?.config as Record<string, unknown> | null
+  const reset = isDeepStrictEqual(next, base)
+  if (raw?.enabled != null || isJsExpr(raw)) return { written: next, expected: next, home, reset }
+  const { enabled, ...preferences } = next
+  if (isDeepStrictEqual(enabled, current.enabled)) return { written: preferences, expected: next, home, reset }
+  if (typeof enabled !== 'boolean' || !isDeepStrictEqual({ ...current, enabled }, next)) {
+    throw new Error('Change the Computer Use switch separately from shared preferences')
+  }
+  if (!isJsExpr(base)) return { written: { ...base, enabled }, expected: next, home: undefined, reset: false }
+  const written = { __jsExpr: setCuaEnabled(base.__jsExpr, enabled) }
+  const projected = resolveCuaHome([{ id: 'ui-cua', config: written }], saved)[index]
+  if (projected === undefined) throw overridden('ui-cua')
+  const expected = projected.config as Record<string, unknown>
+  return { written, expected, home: undefined, reset: false }
+}
+
+/** Keep a deferred profile config intact and replace only the last explicit switch on subsequent edits. */
+function setCuaEnabled(source: string, enabled: boolean): string {
+  const prefix = '/* dsh cua switch v1 */ ((enabled, value) => ({ ...value, enabled }))('
+  if (source.startsWith(prefix)) return prefix + source.slice(prefix.length).replace(/^(true|false),/, `${enabled},`)
+  return prefix + `${enabled}, (\n${source}\n))`
 }
 
 function overridden(id: string): Error {

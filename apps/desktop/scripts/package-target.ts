@@ -27,8 +27,10 @@ import { requireDesktopToolchain } from './desktop-toolchain-preflight.ts'
 import { nativeBuildEnvironment } from './native-package-builds.mjs'
 import { withMacOSNotarizationProxy } from './macos-notarization-proxy.ts'
 import { INSIGHT_PRODUCT_PACKAGES } from '../../../scripts/insight-package-policy.ts'
-import { resolveDesktopProduct } from '../src/product.ts'
-import { INSIGHT_PACKAGING_APP_ID, resolveInsightPackaging } from './insight-packaging.mjs'
+import { resolveInsightPackaging } from './insight-packaging.mjs'
+import { packageVariant, resolveDesktopPackagingProductVersion } from './insight-package-target.ts'
+
+export { resolveDesktopPackagingProductVersion }
 
 const APP_ROOT = resolve(import.meta.dirname, '..')
 const REPOSITORY_ROOT = resolve(APP_ROOT, '..', '..')
@@ -139,32 +141,17 @@ function packageVersion(path: string, label: string): string {
   return manifest.version
 }
 
-/**
- * Resolve the customer-facing version without changing the version of the bundled DSH runtime.
- * @param environment - Packaging environment after its local or release settings are selected.
- * @param runtimeVersion - Desktop package version that the runtime declares.
- * @returns Explicit Insight product version, or the unchanged upstream Desktop version.
- */
-export function resolveDesktopPackagingProductVersion(environment: NodeJS.ProcessEnv, runtimeVersion: string): string {
-  const product = resolveDesktopProduct({ isPackaged: false, environment })
-  return product.kind === 'insight' ? product.productVersion : runtimeVersion
-}
-
 function writeReleaseRecord(
   target: DesktopPackageTarget,
   environment: NodeJS.ProcessEnv,
   artifactsRoot: string,
 ): void {
-  // Insight uses a separate immutable OSS collector. Its successful package must never satisfy
-  // the official publisher's completion-record precondition.
-  if (environment.DSH_DESKTOP_PRODUCT?.trim() === 'insight') return
-  const runtimeVersion = packageVersion(join(APP_ROOT, 'package.json'), 'desktop package')
+  const desktopVersion = packageVersion(join(APP_ROOT, 'package.json'), 'desktop package')
   const dshVersion = packageVersion(join(REPOSITORY_ROOT, 'package.json'), 'dsh package')
-  if (runtimeVersion !== dshVersion) {
-    throw new Error(`desktop package: desktop runtime version ${runtimeVersion} does not match dsh version ${dshVersion}`)
+  if (desktopVersion !== dshVersion) {
+    throw new Error(`desktop package: desktop version ${desktopVersion} does not match dsh version ${dshVersion}`)
   }
-  const productVersion = resolveDesktopPackagingProductVersion(environment, runtimeVersion)
-  const buildVersion = resolveDesktopBuildVersion(environment, productVersion)
+  const buildVersion = resolveDesktopBuildVersion(environment, dshVersion)
   const packaged = resolveDesktopBuildCommit(environment)
   const update = resolveDesktopAutoUpdateConfig(environment, target.platform, target.arch)
   const recordPath = join(artifactsRoot, desktopBuildRecordFilename(target.name))
@@ -173,7 +160,6 @@ function writeReleaseRecord(
     schemaVersion: 1,
     target: target.name,
     version: buildVersion,
-    ...(productVersion === runtimeVersion ? {} : { productVersion, runtimeVersion }),
     environment: update.environment,
     channel: update.channel,
     publicUrl: update.publicUrl,
@@ -282,19 +268,6 @@ export function parseDesktopPackageInvocation(
     insightRc: values['insight-rc'],
     requestedBuildVersion,
   }
-}
-
-function packageVariant(environment: NodeJS.ProcessEnv, invocation: DesktopPackageInvocation): NodeJS.ProcessEnv {
-  const selected = Object.fromEntries(Object.entries(environment)
-    .filter(([name]) => name.toUpperCase() !== 'DSH_INSIGHT_RC_BUILD'))
-  if (invocation.insightRc) {
-    selected.DSH_INSIGHT_RC_BUILD = '1'
-    selected.DSH_DESKTOP_PRODUCT = 'insight'
-  }
-  if (selected.DSH_DESKTOP_PRODUCT?.trim() === 'insight' && invocation.unsigned && invocation.target.platform !== 'win32') {
-    selected.DSH_DESKTOP_APP_ID = INSIGHT_PACKAGING_APP_ID
-  }
-  return selected
 }
 
 /**
@@ -651,7 +624,7 @@ export async function packageTarget(
     await execute(['exec', 'tsx', 'scripts/smoke-packaged-runtime.ts',
       ...(invocation.unsigned ? ['--unsigned'] : []), ...(invocation.skipNotarization ? ['--skip-notarization'] : [])], targetEnv)
   }
-  if (!invocation.insightRc && !invocation.directory && !invocation.unsigned && !invocation.skipNotarization) {
+  if (insight === undefined && !invocation.directory && !invocation.unsigned && !invocation.skipNotarization) {
     writeReleaseRecord(target, electronBuilderEnv, buildPaths.artifacts)
   }
   if (journal) recordPackagingEvent(journal, { type: 'artifacts', directory: artifactsRoot })

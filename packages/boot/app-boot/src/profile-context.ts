@@ -1,6 +1,7 @@
 /** Launcher-owned profile locations and composition inputs. */
 import { join } from 'node:path'
 import { composeEntries, loadProfileDirectory, PROFILE_PATCH_FILENAME, type Profile } from './profile.ts'
+import { resolveCuaHome } from './migrate-cua.ts'
 import { loadOptionalPatches, loadOverlayPatches } from './index.ts'
 import type { PatchOptions } from '@deepseek-ai/cordis-plugin-include'
 
@@ -73,10 +74,11 @@ export function readBundlePatches(binName: string, context: ProfileContext, init
  * @throws When a present patch file or any overlay file is missing, unreadable, or not a patch list.
  */
 export function readProfilePatches(binName: string, context: ProfileContext, initialProfile?: Profile): PatchOptions[] {
+  const bundles = readBundlePatches(binName, context, initialProfile)
+  const local = initialProfile?.patches ?? loadOptionalPatches(binName, context.patchPath) ?? []
+  const home = loadOptionalPatches(binName, join(context.home, PROFILE_PATCH_FILENAME)) ?? []
   const patches = structuredClone([
-    ...readBundlePatches(binName, context, initialProfile),
-    ...(initialProfile?.patches ?? loadOptionalPatches(binName, context.patchPath) ?? []),
-    ...(loadOptionalPatches(binName, join(context.home, PROFILE_PATCH_FILENAME)) ?? []),
+    ...bundles, ...local, ...resolveCuaHome(local, home),
     ...context.overlayPaths.flatMap(path => loadOverlayPatches(binName, path)),
   ])
   const telemetryPatch = resolveTelemetryPatch(context.telemetryDisabledEnv,

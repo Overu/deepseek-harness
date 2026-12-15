@@ -69,7 +69,7 @@ kind: "package-reference"
 <a id="known-limitations-and-deferred-work"></a>
 
 - 对于由 home patch 或命令行 overlay 新增的条目，编辑器不保存配置更改。命令行 overlay 也可以通过覆盖配置值阻止编辑。
-- 所有 profile 共享 home patch。将 home 覆盖的条目重置为继承值会移除所有 profile 的 home 覆盖项，且表单无法修改当前 profile 对该条目的自有覆盖项。
+- 所有 profile 共享 home patch。将 home 覆盖的条目重置为继承值会移除所有 profile 的 home 覆盖项。若 Home 的 `ui-cua` 映射未指定 `enabled`，单独修改开关会写回当前 profile，修改其他共享偏好不会将该开关写入 Home。开关与共享偏好需分别保存。若整个 Home 配置是 `!!js` 表达式，请直接编辑该表达式，表单不能修改其中的单个字段。
 - 完整配置覆盖保留普通字段，但会在写入层固定其当前原始值。
 - 仅可编辑 profile 根 Include 拥有且可唯一定位的条目。
 - `remove()` 只接受 profile patch 的 `insert` 项直接列出的行。位于被插入的 group 内的行，以及由组合包或更高层添加的行，无法移除。移除被插入的 group 时，profile patch 中以其嵌套行为目标、或向该 group 插入行的项会留在文件中，这些项不再生效。

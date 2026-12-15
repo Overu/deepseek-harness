@@ -32,6 +32,7 @@ import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
+import { INSIGHT_PRESET_FILES } from './insight-package-policy.ts'
 
 const root = resolve(import.meta.dirname, '..')
 
@@ -89,6 +90,7 @@ interface GenericSkip {
 }
 
 const GENERIC_SKIPS: readonly GenericSkip[] = [
+  ...INSIGHT_PRESET_FILES.map(file => ({ file, upstream: ['cordis'] })),
   // Preserve the Cordis plugin metadata key and keyword; dependency keys have exact edits below.
   { file: 'vendor/element/package.json', upstream: ['cordis'] },
   { file: 'vendor/http/package.json', upstream: ['cordis'] },
@@ -725,7 +727,7 @@ function main(): void {
   const mode = args.includes('--apply') ? 'apply' : args.includes('--check') ? 'check' : 'dry'
   const reverse = args.includes('--reverse')
   const all = patterns(reverse)
-  const files = listRescopeFiles(root).filter(file => existsSync(resolve(root, file)))
+  const files = listRescopeFiles(root)
 
   const counts = new Map<string, { files: number; lines: number }>()
   const failures: string[] = []

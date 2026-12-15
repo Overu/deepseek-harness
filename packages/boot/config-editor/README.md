@@ -69,7 +69,7 @@ Consumers that change request prefixes determine cache effects.
 <a id="known-limitations-and-deferred-work"></a>
 
 - The editor does not save config edits to entries added by the home patch or a command-line overlay. A command-line overlay can also block an edit by overriding the value.
-- Every profile shares the home patch. Resetting a home-owned entry to its inherited value removes the home override for all profiles, and the form cannot change the active profile's own override for that entry.
+- Every profile shares the home patch. Resetting a home-owned entry to its inherited value removes the home override for all profiles. When the home `ui-cua` mapping omits `enabled`, a switch edit goes to the active profile. Shared preference edits leave that switch out of the home patch. Save the switch and shared preferences separately. If the entire home config is a `!!js` expression, edit the expression directly. The form cannot edit individual fields in it.
 - A complete config override preserves ordinary fields but pins their current raw values at the written layer.
 - Only uniquely addressed entries owned by the profile’s root Include are editable.
 - `remove()` accepts only a row that an `insert` item of the profile patch lists directly. A row inside an inserted group, and a row that a bundle or a higher layer adds, cannot be removed. Removing an inserted group leaves the profile patch items that target its nested rows or insert rows into it; those items no longer apply.

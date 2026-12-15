@@ -189,7 +189,7 @@ macOS 和 Linux 从图形界面启动的程序只继承会话管理器提供的�
 
 启动 Host 前，Desktop 会移除启动器或登录 shell 继承的所有大小写变体 `DSH_PRODUCT_REQUIRED_BUNDLES` 和 `DSH_INSIGHT_SKILL_PROXY_NODE`。官方产品保持两者缺失。Insight 在打包运行时中包含所有必需的产品 bundle，再将 `product.ts` 中固定的 bundle 列表序列化为 JSON 后写入，并传递既有 primary-runtime Node 路径；它只向 Host 侧插件管理传递产品要求，不读取或替换用户 registry，也不携带第二份 Node 运行时。
 
-Insight 使用独立的 Host 通道请求当前账号凭据。[Insight profile 准备](../../packages/insight/desktop-integration/README.zh.md)在初始化前后持有同一把 profile 锁。Host 启动前必须完成登录，账号退出或 Host 关闭时取消尚未完成的请求。Insight 通过独立适配器使用签名的正式版和内测版更新源，工作区不提供官方渠道选择。
+Insight 使用独立的 Host 通道请求当前账号凭据。[Insight profile 准备](../../packages/insight/desktop-integration/README.zh.md)在初始化前后持有同一把 profile 锁。Host 启动前必须完成登录，账号退出或 Host 关闭时取消尚未完成的请求。Insight 通过独立适配器使用签名的正式版和内测版更新源，工作区不提供官方渠道选择。 `insight-workspace-account.ts` 协调退出与凭据过期，`insight-preload-workspace.ts` 仅向受信任的工作区主帧公开账号操作。
 
 <a id="insight-bundled-skills"></a>
 

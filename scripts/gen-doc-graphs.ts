@@ -11,6 +11,7 @@ import { dirname, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import ts from 'typescript'
 import { projectCordisCatalog } from '@deepseek-ai/dsh-typert-generator'
+import { INSIGHT_SERVICE_ROLES } from './insight-package-policy.ts'
 import { CORDIS_CATALOG_POLICY } from './gen-cordis-catalog.ts'
 import type { EventEntry, ServiceEntry } from '@deepseek-ai/dsh-typert-generator'
 import {
@@ -101,21 +102,7 @@ const GROUP_ORDER = [
 ]
 
 const SERVICE_ROLES: ServiceRole[] = [
-  {
-    key: 'insightPlatformSkills',
-    pkg: '@insight-ai/skill-center',
-    title: 'Account platform skill installations',
-    mode: 'service',
-    consumers: ['@insight-ai/desktop-integration'],
-    note: 'Owns account-local installation records and cancellable skill management; registers only committed payloads with the skill registry.',
-  },
-  {
-    key: 'insightAccount',
-    pkg: '@insight-ai/desktop-integration',
-    title: 'Insight account credential access',
-    mode: 'service',
-    note: 'Provides bounded, cancellable access to the Desktop Main-owned token for trusted Host plugins without a Remote, browser, or HTTP surface.',
-  },
+  ...INSIGHT_SERVICE_ROLES,
   {
     key: 'deviceHub',
     pkg: 'device-hub',

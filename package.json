@@ -247,6 +247,7 @@
     "gen-provider-data": "tsx packages/llm/llm-pi-ai/scripts/gen-provider-data.ts",
     "verify-provider-data": "tsx packages/llm/llm-pi-ai/scripts/gen-provider-data.ts --check",
     "verify-product-use": "tsx scripts/verify-product-use.ts",
+    "insight:upstream-diff": "tsx scripts/insight-upstream-diff.ts",
     "verify:insight-source": "tsx scripts/verify-insight-source-patch.ts"
   },
   "devDependencies": {
