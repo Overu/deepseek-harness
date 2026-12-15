@@ -76,8 +76,81 @@ jobs:
       - name: Check package and aggregate types for this source
         run: pnpm run typecheck
 
-  arm64:
+  cua-helper:
     needs: validate-input
+    if: inputs.target != 'windows'
+    runs-on: macos-26
+    environment: desktop-release
+    timeout-minutes: 60
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      build-key: ${{ steps.inputs.outputs.build-key }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      DSH_DESKTOP_PRODUCT: insight
+      INSIGHT_DESKTOP_VERSION: ${{ inputs.version }}
+      DSH_PACKAGING_PRESET: test
+      INSIGHT_MACOS_TARGET: mac-arm64
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          clean: true
+      - name: Confirm the Insight package commit
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Check the Apple Silicon toolchain
+        run: |
+          test "$(uname -m)" = arm64
+          xcodebuild -version
+          xcrun swift --version
+      - uses: pnpm/action-setup@v5.0.0
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: '24'
+          cache: pnpm
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile
+      - name: Prepare private signing configuration
+        id: configuration
+        env:
+          INSIGHT_MACOS_CONFIGURATION_ACTION: prepare
+          DSH_DESKTOP_MACOS_SIGNING_IDENTITY: ${{ vars.DSH_DESKTOP_MACOS_SIGNING_IDENTITY }}
+          DESKTOP_CSC_LINK: ${{ secrets.DESKTOP_CSC_LINK }}
+          DESKTOP_CSC_KEY_PASSWORD: ${{ secrets.DESKTOP_CSC_KEY_PASSWORD }}
+          DESKTOP_APPLE_TEAM_ID: ${{ secrets.DESKTOP_APPLE_TEAM_ID }}
+          DESKTOP_APPLE_API_KEY: ${{ secrets.DESKTOP_APPLE_API_KEY }}
+          DESKTOP_APPLE_API_KEY_ID: ${{ secrets.DESKTOP_APPLE_API_KEY_ID }}
+          DESKTOP_APPLE_API_ISSUER: ${{ secrets.DESKTOP_APPLE_API_ISSUER }}
+        run: node --import tsx scripts/insight-release/prepare-macos.ts
+      - name: Record helper build inputs
+        id: inputs
+        run: node scripts/cua-helper/build-inputs.ts
+      - name: Build and notarize both Computer Use helpers
+        env:
+          CUA_EXPECTED_BUILD_KEY: ${{ steps.inputs.outputs.build-key }}
+        run: |
+          mkdir -p dist
+          node --import tsx/esm scripts/cua-helper/package.ts --out dist/cua-helper
+      - name: Remove private signing configuration
+        if: always() && steps.configuration.outcome == 'success'
+        env:
+          INSIGHT_MACOS_CONFIGURATION_ACTION: cleanup
+        run: node --import tsx scripts/insight-release/prepare-macos.ts
+      - uses: actions/upload-artifact@v7.0.1
+        id: upload
+        with:
+          name: insight-cua-helper-${{ github.run_attempt }}
+          path: dist/cua-helper/cua-helper.tgz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  arm64:
+    needs: [validate-input, cua-helper]
     if: inputs.target == 'all' || inputs.target == 'arm64'
     runs-on: macos-15
     environment: desktop-release
@@ -134,10 +207,15 @@ jobs:
           DESKTOP_APPLE_API_KEY_ID: ${{ secrets.DESKTOP_APPLE_API_KEY_ID }}
           DESKTOP_APPLE_API_ISSUER: ${{ secrets.DESKTOP_APPLE_API_ISSUER }}
         run: node --import tsx scripts/insight-release/prepare-macos.ts
-      - name: Build and stage notarized Computer Use helpers
+      - name: Download notarized Computer Use helpers
+        uses: actions/download-artifact@v8.0.1
+        with:
+          artifact-ids: ${{ needs.cua-helper.outputs.artifact-id }}
+          path: dist/cua-helper
+      - name: Stage verified Computer Use helpers
+        env:
+          CUA_EXPECTED_BUILD_KEY: ${{ needs.cua-helper.outputs.build-key }}
         run: |
-          mkdir -p dist
-          pnpm exec tsx scripts/cua-helper/package.ts --out dist/cua-helper
           mkdir dist/cua-helper/extracted
           tar -xzf dist/cua-helper/cua-helper.tgz -C dist/cua-helper/extracted
           pnpm exec tsx scripts/cua-helper/stage.ts --from dist/cua-helper/extracted
@@ -195,7 +273,7 @@ jobs:
           retention-days: 14
 
   x64:
-    needs: validate-input
+    needs: [validate-input, cua-helper]
     if: inputs.target == 'all' || inputs.target == 'x64'
     runs-on: macos-15-intel
     environment: desktop-release
@@ -246,10 +324,15 @@ jobs:
           DESKTOP_APPLE_API_KEY_ID: ${{ secrets.DESKTOP_APPLE_API_KEY_ID }}
           DESKTOP_APPLE_API_ISSUER: ${{ secrets.DESKTOP_APPLE_API_ISSUER }}
         run: node --import tsx scripts/insight-release/prepare-macos.ts
-      - name: Build and stage notarized Computer Use helpers
+      - name: Download notarized Computer Use helpers
+        uses: actions/download-artifact@v8.0.1
+        with:
+          artifact-ids: ${{ needs.cua-helper.outputs.artifact-id }}
+          path: dist/cua-helper
+      - name: Stage verified Computer Use helpers
+        env:
+          CUA_EXPECTED_BUILD_KEY: ${{ needs.cua-helper.outputs.build-key }}
         run: |
-          mkdir -p dist
-          pnpm exec tsx scripts/cua-helper/package.ts --out dist/cua-helper
           mkdir dist/cua-helper/extracted
           tar -xzf dist/cua-helper/cua-helper.tgz -C dist/cua-helper/extracted
           pnpm exec tsx scripts/cua-helper/stage.ts --from dist/cua-helper/extracted

@@ -39,7 +39,7 @@ A normal single-target run stops after its architecture-specific Actions artifac
 
 The source record does not bind GitHub's rerun-attempt counter. A legacy record may contain a positive attempt number for audit display, but readers do not use it as source authorization. If final attachment readback or the final Release update fails, rerunning the failed job can reuse the same native bytes under the same run id after the current run is completed successfully; it does not rebuild, re-sign, or re-notarize the application. The record's `qualification` field remains `distribution` or `debug-signed`; it classifies package output and is not a Windows upgrade result.
 
-The arm64 job uses the macOS 15 Apple Silicon runner with Xcode 26.3 selected explicitly; signing, notarization, and artifact verification still run before Release creation.
+The macOS 26 job uses Xcode 26.6 to build, sign and notarize the arm64 and x64 Computer Use helpers together. Both macOS installer jobs download the same archive by artifact ID and verify its source digest and build key before packaging. The arm64 installer uses macOS 15 with Xcode 26.3.
 
 -----
 

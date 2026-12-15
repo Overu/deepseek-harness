@@ -11,10 +11,12 @@ const workflow = yaml.load(await readFile(resolve(root, '.github/workflows/insig
     target: { options: string[] }
     create_release: { type: string; default: boolean; required: boolean }
   } } }
-  jobs: Record<'validate-input' | 'aggregate-checks' | 'arm64' | 'x64' | 'windows' | 'finalize-release', {
+  jobs: Record<'validate-input' | 'aggregate-checks' | 'cua-helper' | 'arm64' | 'x64' | 'windows' | 'finalize-release', {
     if?: string
     needs: string | string[]
     'runs-on': string
+    env?: Record<string, string>
+    outputs?: Record<string, string>
     permissions?: { contents?: string }
     steps: Array<{
       id?: string
@@ -35,14 +37,14 @@ it('validates branch and version before any platform package or Release job', ()
   const source = validation.steps.find(step => step.name === 'Validate the package source')
   expect(source?.env).toEqual({ INSIGHT_DESKTOP_VERSION: '${{ inputs.version }}' })
   expect(source?.run).toBe('node scripts/insight-release/package-source.ts')
-  for (const name of ['aggregate-checks', 'arm64', 'x64', 'windows', 'finalize-release'] as const) {
+  for (const name of ['aggregate-checks', 'cua-helper', 'arm64', 'x64', 'windows', 'finalize-release'] as const) {
     const job = workflow.jobs[name]
     expect(job.needs).toContain('validate-input')
     expect(job.if ?? '').not.toContain('refs/heads/insight')
     expect(job.steps.some(step => step.run?.includes('refs/heads/insight'))).toBe(false)
   }
   expect(workflow.jobs['finalize-release'].if).toContain("needs.validate-input.result == 'success'")
-  for (const name of ['arm64', 'x64', 'windows', 'finalize-release'] as const) {
+  for (const name of ['cua-helper', 'arm64', 'x64', 'windows', 'finalize-release'] as const) {
     expect(workflow.jobs[name].steps.some(step => step.run?.includes('git rev-parse HEAD'))).toBe(true)
   }
 })
@@ -71,7 +73,7 @@ it('checks the same source once without delaying independent platform builds', (
   expect(checks['runs-on']).toBe('ubuntu-24.04')
   expect(checks.steps.find(step => step.uses?.startsWith('actions/checkout@'))?.with?.ref).toBe('${{ github.sha }}')
   expect(checks.steps.filter(step => step.run === 'pnpm run typecheck')).toHaveLength(1)
-  for (const target of ['arm64', 'x64', 'windows'] as const) expect(workflow.jobs[target].needs).toBe('validate-input')
+  for (const target of ['cua-helper', 'windows'] as const) expect(workflow.jobs[target].needs).toBe('validate-input')
   expect(workflow.jobs['finalize-release'].needs).toContain('aggregate-checks')
   expect(workflow.jobs['finalize-release'].if).toContain("needs.aggregate-checks.result == 'success'")
 })
@@ -136,18 +138,41 @@ it('passes every configured platform artifact directory to the collector', () =>
     .toContain('artifact_directory=$artifacts')
 })
 
-it('stages signed Computer Use helpers before each macOS installer and checks the Windows protocol', () => {
+it('builds both notarized helpers once and binds each macOS installer to the same artifact and build key', () => {
+  const helper = workflow.jobs['cua-helper']
+  expect(helper.if).toBe("inputs.target != 'windows'")
+  expect(helper['runs-on']).toBe('macos-26')
+  expect(helper.env?.DEVELOPER_DIR).toBe('/Applications/Xcode_26.6.app/Contents/Developer')
+  expect(helper.steps.find(step => step.uses?.startsWith('actions/checkout@'))?.with?.ref).toBe('${{ github.sha }}')
+  expect(helper.steps.find(step => step.id === 'inputs')?.run).toBe('node scripts/cua-helper/build-inputs.ts')
+  const build = helper.steps.find(step => step.run?.includes('scripts/cua-helper/package.ts --out dist/cua-helper'))
+  expect(build?.env?.CUA_EXPECTED_BUILD_KEY).toBe('${{ steps.inputs.outputs.build-key }}')
+  expect(helper.steps.find(step => step.id === 'upload')?.with?.path).toBe('dist/cua-helper/cua-helper.tgz')
+  expect(helper.outputs).toEqual({
+    'artifact-id': '${{ steps.upload.outputs.artifact-id }}',
+    'build-key': '${{ steps.inputs.outputs.build-key }}',
+  })
+  expect(helper.steps.find(step => step.env?.INSIGHT_MACOS_CONFIGURATION_ACTION === 'cleanup')?.if)
+    .toBe("always() && steps.configuration.outcome == 'success'")
   for (const target of ['arm64', 'x64'] as const) {
-    const steps = workflow.jobs[target].steps
-    const prepare = steps.findIndex(step => step.id === 'configuration')
-    const stage = steps.findIndex(step => step.name === 'Build and stage notarized Computer Use helpers')
-    const build = steps.findIndex(step => step.name === 'Build signed Insight installers')
-    expect(stage).toBeGreaterThan(prepare)
-    expect(build).toBeGreaterThan(stage)
-    expect(steps[stage]?.if).toBeUndefined()
-    expect(steps[stage]?.run).toContain('scripts/cua-helper/package.ts --out dist/cua-helper')
-    expect(steps[stage]?.run).toContain('scripts/cua-helper/stage.ts --from dist/cua-helper/extracted')
+    const job = workflow.jobs[target]
+    expect(job.needs).toContain('cua-helper')
+    const download = job.steps.findIndex(step => step.uses?.startsWith('actions/download-artifact@'))
+    const stage = job.steps.findIndex(step => step.run?.includes('scripts/cua-helper/stage.ts --from dist/cua-helper/extracted'))
+    const installer = job.steps.findIndex(step => step.name === 'Build signed Insight installers')
+    expect(job.steps[download]?.with).toMatchObject({
+      'artifact-ids': '${{ needs.cua-helper.outputs.artifact-id }}',
+      path: 'dist/cua-helper',
+    })
+    expect(stage).toBeGreaterThan(download)
+    expect(installer).toBeGreaterThan(stage)
+    expect(job.steps[stage]?.if).toBeUndefined()
+    expect(job.steps[stage]?.env?.CUA_EXPECTED_BUILD_KEY).toBe('${{ needs.cua-helper.outputs.build-key }}')
+    expect(job.steps.some(step => step.run?.includes('scripts/cua-helper/package.ts'))).toBe(false)
   }
+})
+
+it('checks the Windows capture helper protocol', () => {
   expect(workflow.jobs.windows.steps.find(step => step.name === 'Check the built capture helper protocol')?.run)
     .toBe('node --test packages/computer-use/app-cast/native/tests/protocol.test.mjs')
 })

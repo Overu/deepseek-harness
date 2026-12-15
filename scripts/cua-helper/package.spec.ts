@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { expect, it, vi } from 'vitest'
 
-const state = vi.hoisted(() => ({ root: '', directory: '', requestedRoot: '', reject: false }))
+const state = vi.hoisted(() => ({ root: '', directory: '', requestedRoot: '', reject: false, lipo: new Array<string[]>() }))
 vi.mock('../../apps/desktop/scripts/desktop-package-environment.mjs', () => ({
   loadDesktopPackageEnvironment: () => ({ APPLE_ID: 'private@example.test', APPLE_PASSWORD: 'secret-sentinel' }),
 }))
@@ -40,7 +40,8 @@ vi.mock('../../apps/desktop/scripts/notarize-macos.mjs', () => ({
     })
   },
 }))
-vi.mock('execa', () => ({ execa: async (_command: string, args: string[]) => {
+vi.mock('execa', () => ({ execa: async (command: string, args: string[]) => {
+  if (command === '/usr/bin/lipo') state.lipo.push(args)
   const output = args.indexOf('--output-directory')
   if (output !== -1) await mkdir(args[output + 1]!, { recursive: true })
 } }))
@@ -60,6 +61,7 @@ it.each([false, true])('retains helper packaging outcome and restores the inheri
   state.root = await mkdtemp(join(tmpdir(), 'cua-package-log-'))
   state.directory = ''
   state.reject = reject
+  state.lipo.length = 0
   const output = join(state.root, 'output')
   const savedPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!
   const savedArgv = process.argv
@@ -99,6 +101,9 @@ it.each([false, true])('retains helper packaging outcome and restores the inheri
       await expect(stat(join(output, 'cua-helper.tgz'))).rejects.toMatchObject({ code: 'ENOENT' })
     } else {
       expect(events).toContain('"status":"Accepted"')
+      const checks = ['arm64', 'x86_64'].flatMap(arch =>
+        ['dsh-cua-native', 'dsh-app-cast-helper'].map(binary => [expect.stringContaining(binary), '-verify_arch', arch]))
+      expect(state.lipo).toEqual([...checks, ...checks])
       expect(await readFile(join(output, 'cua-helper.tgz'), 'utf8')).toBe('fixture archive')
     }
     expect(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR).toBe(inherited)
