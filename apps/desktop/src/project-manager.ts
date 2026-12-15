@@ -60,6 +60,11 @@ function migrateProfileSettings(projectDir: string): void {
 /** Product preparation performed while the Desktop profile owner holds its lock. */
 export interface DesktopProfilePreparation {
   /**
+   * Preserve product-owned profile data before initialization writes.
+   * @param profileDir - Locked external desktop profile directory.
+   */
+  beforeInitialize?(profileDir: string): void | Promise<void>
+  /**
    * Prepare the initialized profile before starting its Host; failure stops startup.
    * @param profileDir - Locked external desktop profile directory.
    */
@@ -99,6 +104,7 @@ export class DesktopProjectManager {
     await this.withLock(async () => {
       // Validation only: an unreadable or mismatched runtime descriptor stops preparation before the Host starts.
       readDesktopRuntime(this.runtime.dsh)
+      await this.preparation?.beforeInitialize?.(this.paths.profile)
       migrateProfileSettings(this.paths.profile)
       createPluginProfile(this.paths.profile, this.extraBundles)
       await this.preparation?.prepare(this.paths.profile)

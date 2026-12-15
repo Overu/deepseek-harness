@@ -135,3 +135,19 @@ it('passes every configured platform artifact directory to the collector', () =>
   expect(workflow.jobs.windows.steps.find(step => step.id === 'configuration')?.run)
     .toContain('artifact_directory=$artifacts')
 })
+
+it('stages signed Computer Use helpers before each macOS installer and checks the Windows protocol', () => {
+  for (const target of ['arm64', 'x64'] as const) {
+    const steps = workflow.jobs[target].steps
+    const prepare = steps.findIndex(step => step.id === 'configuration')
+    const stage = steps.findIndex(step => step.name === 'Build and stage notarized Computer Use helpers')
+    const build = steps.findIndex(step => step.name === 'Build signed Insight installers')
+    expect(stage).toBeGreaterThan(prepare)
+    expect(build).toBeGreaterThan(stage)
+    expect(steps[stage]?.if).toBeUndefined()
+    expect(steps[stage]?.run).toContain('scripts/cua-helper/package.ts --out dist/cua-helper')
+    expect(steps[stage]?.run).toContain('scripts/cua-helper/stage.ts --from dist/cua-helper/extracted')
+  }
+  expect(workflow.jobs.windows.steps.find(step => step.name === 'Check the built capture helper protocol')?.run)
+    .toBe('node --test packages/computer-use/app-cast/native/tests/protocol.test.mjs')
+})

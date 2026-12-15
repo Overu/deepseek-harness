@@ -4,8 +4,8 @@ import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { resolveDesktopPaths } from '../src/paths.ts'
 import { createPluginProfile, DesktopProjectManager } from '../src/project-manager.ts'
-import { readProfileManifest, writeProfileManifest, readProfilePlugins } from '@deepseek-ai/dsh-app-boot'
-import { INSIGHT_REQUIRED_BUNDLES, InsightImageConfiguration } from '@insight-ai/desktop-integration/desktop'
+import { loadProfileDirectory, readProfileManifest, writeProfileManifest, readProfilePlugins } from '@deepseek-ai/dsh-app-boot'
+import { INSIGHT_REQUIRED_BUNDLES, InsightProfilePreparation } from '@insight-ai/desktop-integration/desktop'
 import { runtimeFixture } from './runtime-fixture.ts'
 
 const roots: string[] = []
@@ -49,6 +49,10 @@ describe('desktop external plugin profile', () => {
     const pending = Promise.withResolvers<undefined>()
     const entered = Promise.withResolvers<undefined>()
     const preparation = {
+      beforeInitialize(profileDir: string): void {
+        expect(existsSync(join(profileDir, 'package.json'))).toBe(false)
+        expect(existsSync(original.paths.lock)).toBe(true)
+      },
       async prepare(profileDir: string): Promise<void> {
         expect(profileDir).toBe(original.paths.profile)
         expect(existsSync(join(profileDir, 'package.json'))).toBe(true)
@@ -80,7 +84,7 @@ describe('desktop external plugin profile', () => {
     const { root, manager: original } = setup()
     const home = join(root, '.dsh')
     const manager = new DesktopProjectManager(original.paths, original.runtime, INSIGHT_REQUIRED_BUNDLES,
-      new InsightImageConfiguration(home))
+      new InsightProfilePreparation(home))
     await manager.applyRelease()
     const patch = join(manager.paths.profile, 'cordis.patch.yml')
     writeFileSync(patch, '# Saved image count\n- id: attachment-local\n  config:\n    maxImagesPerMessage: 12\n')
@@ -92,6 +96,64 @@ describe('desktop external plugin profile', () => {
     expect(text).toContain('# Saved image count')
     await manager.applyRelease()
     expect(readFileSync(patch, 'utf8')).toBe(text)
+  })
+
+  it.each([true, false])('preserves the original account profile across CUA migration and restart (selected=%s)', async (selected) => {
+    const { root, manager: original } = setup()
+    const home = join(root, '.dsh')
+    const manager = new DesktopProjectManager(original.paths, original.runtime, INSIGHT_REQUIRED_BUNDLES,
+      new InsightProfilePreparation(home))
+    const dir = manager.paths.profile
+    mkdirSync(dir, { recursive: true })
+    const old = '@deepseek-ai/dsh-cua-bundle'
+    const bundles = ['@deepseek-ai/dsh-web-app']
+    if (selected) bundles.push(old)
+    const manifest = JSON.stringify({ dependencies: { [old]: '0.3.0-rc.1' }, dsh: { profile: { bundles } } }) + '\n'
+    const patch = selected ? '- id: ui-cua\n  config: {blockPreview: true} # local\n' : null
+    const packagePath = join(dir, 'package.json')
+    const patchPath = join(dir, 'cordis.patch.yml')
+    const backupPath = join(dir, '.insight-cua-profile-backup.json')
+    writeFileSync(packagePath, manifest)
+    if (patch !== null) writeFileSync(patchPath, patch)
+    const load = () => loadProfileDirectory('dsh', dir, join(manager.runtime.dsh, 'node_modules/@deepseek-ai/dsh/package.json'))
+    await manager.applyRelease()
+    const profile = load()
+    expect(readProfileManifest('dsh', dir).dependencies).not.toHaveProperty(old)
+    expect(readProfileManifest('dsh', dir).dsh?.profile?.bundles).not.toContain(old)
+    if (selected) expect(profile.patches).toContainEqual({ id: 'ui-cua', config: { enabled: true, blockPreview: true } })
+    else expect(profile.patches).toEqual([])
+    await manager.applyRelease()
+    expect(load().patches).toEqual(profile.patches)
+    const saved = JSON.parse(readFileSync(backupPath, 'utf8'))
+    expect(saved).toEqual({ version: 1, manifest, patch })
+    if (process.platform !== 'win32') expect(lstatSync(backupPath).mode & 0o777).toBe(0o600)
+    writeFileSync(packagePath, saved.manifest)
+    if (saved.patch === null) unlinkSync(patchPath)
+    else writeFileSync(patchPath, saved.patch)
+    expect(readFileSync(packagePath, 'utf8')).toBe(manifest)
+    expect(existsSync(patchPath) ? readFileSync(patchPath, 'utf8') : null).toBe(patch)
+  })
+
+  it('keeps the first backup after interrupted initialization and refuses a damaged copy before writing', async () => {
+    const { root, manager: original } = setup()
+    const preparation = new InsightProfilePreparation(join(root, '.dsh'))
+    const manager = new DesktopProjectManager(original.paths, original.runtime, INSIGHT_REQUIRED_BUNDLES, preparation)
+    const dir = manager.paths.profile
+    await manager.applyRelease()
+    const backup = join(dir, '.insight-cua-profile-backup.json')
+    expect(existsSync(backup)).toBe(false)
+    const manifest = JSON.stringify({ dependencies: { '@deepseek-ai/dsh-cua-bundle': 'old' } })
+    writeFileSync(join(dir, 'package.json'), manifest)
+    unlinkSync(join(dir, 'cordis.patch.yml'))
+    await manager.applyRelease()
+    await manager.applyRelease()
+    expect(JSON.parse(readFileSync(backup, 'utf8'))).toEqual({ version: 1, manifest, patch: null })
+    writeFileSync(backup, '{}')
+    unlinkSync(join(dir, 'cordis.patch.yml'))
+    await expect(manager.applyRelease()).rejects.toMatchObject({ code: 'INSIGHT_PROFILE_BACKUP_INVALID' })
+    expect(existsSync(manager.paths.lock)).toBe(false)
+    expect(existsSync(join(dir, 'cordis.patch.yml'))).toBe(false)
+    expect(readFileSync(backup, 'utf8')).toBe('{}')
   })
 
   it('retains product bundles through creation, upgrade, and plugin recovery', async () => {

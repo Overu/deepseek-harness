@@ -17,7 +17,7 @@
 | `apps/desktop/src/product.ts`、`insight-startup.ts`、`insight-account-exit.ts`、`insight-native-brand.ts` 及其测试 | 在上游 Main 流程外负责经校验的产品/运行时标识、隔离认证、隐藏的已保存登录态恢复、native Home 准入、有序账号拆除与产品原生标签 | 保持为产品模块，避免把 Insight 状态分散到通用 Desktop 服务中 |
 | `apps/desktop/src/main.ts` 及 Host 进程测试 | 通过上游 Host channel 扩展注册由 Insight 持有的凭据通道 | 为每个 Host 消费方保留令牌隔离、当前子进程校验与拆除取消 |
 | `apps/desktop/src/preload-app.ts`、`preload-insight-login.ts`、`client/insight-login.tsx`、其测试与 `tsdown.config.ts` | 构建登录渲染器桥接，并且只向已认证顶层 Insight 工作区暴露账号摘要与退出；通过仓库源码 alias 解析渲染器工作区导入 | 让两个渲染器上下文都无法获得令牌或不受限 Main IPC，并使冷 Desktop 构建不依赖预构建工作区 `lib/` 输出 |
-| `apps/desktop/src/project-manager.ts`、`fatal-recovery.ts` 及其测试 | 在 profile 创建、已有 profile 准备和插件恢复时保留产品必需的 bundle；只在登录后安装账号范围恢复 | 绝不让认证前恢复打开官方 Home 或其他账号 Home |
+| `apps/desktop/src/project-manager.ts`、`fatal-recovery.ts` 及其测试 | 在 profile 锁内分别于初始化前和 Host 启动前执行产品准备。初始化和恢复时保留必需的 bundle，仅在登录后启用账号范围恢复 | 绝不让认证前恢复打开官方 Home 或其他账号 Home |
 | `apps/desktop/scripts/dev.ts`、`development-app.ts`、`electron-builder-config.mjs`、其声明及测试 | 应用 Insight 应用 id、名称、图标、与 Shell 兼容的开发 userData、包元数据和产品/运行时版本拆分 | 保持构建标识为条件行为，让官方制品和签名输入不变 |
 | `apps/desktop/scripts/installer.nsh`、`apps/desktop/installer/path.nsh` 及定向安装器测试 | 仅 Insight appId 在相同 HKCU 已登记目录内识别旧 Windows 程序名，并在替换前检查新旧完整程序路径 | 保留路径校验、当前用户安装、appId/GUID、旧安装目录及未登记非空目录拒绝；不终止进程，不增加全局安装支持 |
 | `apps/desktop/scripts/package-target.ts` 及其测试 | 在桌面闭包选择前打入精确私有组件，并把 Insight 产品版本与 DSH 运行时版本分别记录 | 保持私有桌面打包和发布标识与公开发布成员独立 |
@@ -69,7 +69,7 @@ Insight 技能中心拥有平台技能安装和展示。它在每个账号本地
 <a id="baseline-synchronization"></a>
 ## 基线同步
 
-DSH 运行时基线为 [`dsh-v0.3.0-rc.1`](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.1)。七个私有工作区包跟随 DSH 运行时版本，Insight 安装包使用独立的产品版本。
+DSH 运行时基线为 [`dsh-v0.3.0-rc.2`](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.2)。七个私有工作区包跟随 DSH 运行时版本，Insight 安装包使用独立的产品版本。
 
 逐项对照引入的基线，只有替代实现保留表中的产品选择、登录顺序、账号隔离、凭据限制、发布标识与发布保证后才删除本地改动。既有官方文件变化时更新本记录，私有包内部改动由包文档、来源记录和 Git 历史追踪。
 

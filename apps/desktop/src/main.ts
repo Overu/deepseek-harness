@@ -31,7 +31,7 @@ import {
 } from 'electron'
 import { resolveDesktopProduct } from './product.ts'
 import { prepareInsightDesktop, InsightLoginClosedError, type InsightDesktopContext } from './insight-startup.ts'
-import { InsightHostCredentialChannel, INSIGHT_REQUIRED_BUNDLES, insightHostEnvironment, InsightImageConfiguration } from '@insight-ai/desktop-integration/desktop'
+import { InsightHostCredentialChannel, INSIGHT_REQUIRED_BUNDLES, insightHostEnvironment, InsightProfilePreparation } from '@insight-ai/desktop-integration/desktop'
 import { closeInsightAccount } from './insight-account-exit.ts'
 import { insightDeveloper, insightDeveloperEnabled } from './insight-developer.ts'
 import { insightNativeLocale, insightWindowTitle } from './insight-native-brand.ts'
@@ -439,7 +439,7 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
     : join(process.resourcesPath, 'runtime', 'primary-runtime')
   const activeProject = paths.profile
   const manager = new DesktopProjectManager(paths, resources, insight === undefined ? [] : INSIGHT_REQUIRED_BUNDLES,
-    insight === undefined ? undefined : new InsightImageConfiguration(insight.dshHome))
+    insight === undefined ? undefined : new InsightProfilePreparation(insight.dshHome))
   if (insight !== undefined) recovery.setPluginRecovery(async () => { await manager.disableAllPlugins() })
   // Dock and Finder launches inherit only launchd's environment; every Host shares one login-shell read.
   const loginShellRead = new AbortController()

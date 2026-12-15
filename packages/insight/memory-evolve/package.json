@@ -1,7 +1,7 @@
 {
   "name": "dsh-memory-evolve",
   "description": "Layered memory, skill and task management for Insight workspaces",
-  "version": "0.3.0-rc.1",
+  "version": "0.3.0-rc.2",
   "private": true,
   "type": "module",
   "main": "lib/index.js",

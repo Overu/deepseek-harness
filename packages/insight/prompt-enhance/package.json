@@ -2,7 +2,7 @@
   "name": "dsh-prompt-enhance",
   "private": true,
   "description": "Prompt enhancement for the DSH composer",
-  "version": "0.3.0-rc.1",
+  "version": "0.3.0-rc.2",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/types/index.d.ts",

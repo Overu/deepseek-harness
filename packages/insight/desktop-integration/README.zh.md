@@ -31,6 +31,8 @@ Insight Desktop 使用此私有 bundle 提供产品品牌、Host 启动前认证
 
 Insight 应用在认证选出安全 Home 后，将 `@insight-ai/desktop-integration` 加入账号 profile。Profile 准备会给已有账号 profile 补上缺失声明，插件恢复则在禁用其他第三方 bundle 时保留本 bundle。本包为私有包，没有独立安装路径；官方 Desktop 组合保持不变。
 
+如果 profile 选择或依赖旧版自动电脑操作组合包，Insight 会在初始化前把原始 `package.json` 和 `cordis.patch.yml` 保存到该账号 Desktop profile 下的私有文件 `.insight-cua-profile-backup.json` 中。首次备份仅保留在本地，可能包含凭据。存在旧版引用时，备份失败或已有备份无效会中止准备。恢复配置时先退出 Desktop，另存当前文件，再将解码后的 `manifest` 和 `patch` 字符串分别写回原文件。若 `patch` 为 `null`，表示原先没有该文件，应移除当前 patch。不再需要恢复时可删除备份。恢复这两份配置不会恢复 Session 数据或已安装依赖。
+
 已打包的 Insight 在认证前从经过校验的应用元数据选择业务环境。隔离的[测试安装包](../../../apps/desktop/packaging/README.zh.md#configuration-and-local-builds)使用测试网关和持久化的测试认证分区；普通安装包使用生产环境。开发版使用测试网关及非持久化分区。
 
 ### 你得到什么

@@ -82,9 +82,9 @@ Candidate publication must not modify the Stable pointer. Stable requires a sepa
 
 ## Signing and notarization
 
-macOS signing configuration is written under the runner temporary directory, passed to later steps by path, and removed in an `always()` cleanup step. The normal package path signs, notarizes, staples, and verifies the application and DMG. A debug package that skips notarization is not publishable.
+macOS signing configuration is written under the runner temporary directory, passed to later steps by path, and removed in an `always()` cleanup step. The normal package path signs, notarizes, staples, and verifies the application and DMG. Both macOS jobs sign, notarize and stage the Computer Use helper before building the installer. Debug builds that skip installer notarization still require Apple credentials for the helper and cannot be published.
 
-Two retry mechanisms address different Apple failures. The notarization dependency retries stapling after a completed submission. The Desktop DMG verifier retries only a read-only `stapler validate` failure with status 68, `NSURLErrorDomain`, `Code=-1005`, and `api.apple-cloudkit.com`, waiting two then five seconds. It does not submit, sign, staple, or relax final validation again.
+Two retry mechanisms address different Apple failures. The notarization dependency retries stapling after a completed submission. The Desktop App and DMG verifier retries only a read-only `stapler validate` failure with status 68, `NSURLErrorDomain`, `Code=-1005`, and `api.apple-cloudkit.com`, waiting 2, 5, 15 and 30 seconds. It does not submit, sign, staple, or relax final validation again.
 
 The notarization dependency changed from major version 2 to 3 to obtain the stapling recovery behavior. It affects both Insight and the official product, so treat it as a shared build-stability change during upstream synchronization, not as an Insight-only feature.
 
@@ -100,8 +100,7 @@ A cancelled arm64 job with no executed steps and the annotation “The job was n
 | STS request is rejected | The gateway checks the OIDC identity and request format | Verify the repository, branch, workflow, environment, audience, headers, and empty body against the publish workflow | Do not expose the OIDC token or gateway response body in logs |
 | OSS rejects in-memory metadata | The OSS SDK does not accept the typed-array input used by browser APIs | Convert small manifest, signature, and pointer values to Node `Buffer` values | Do not load installer files into memory; upload them as files |
 | Pointer write result is unknown | OSS lacks atomic pointer compare-and-swap | Stop, read the remote pointer, and compare it with the intended signed bytes before deciding the next action | Do not blindly retry or overwrite the pointer |
-| macOS DMG validation reports the exact CloudKit interruption | Apple ticket validation can lose its CloudKit connection after notarization | Let the bounded read-only verifier retry its two scheduled delays | Do not retry unrelated signing, notarization, or Gatekeeper failures |
-| App validation reports CloudKit network loss with status 68 and Code=-1005 | The App validation path has no DMG verifier retry | Rerunning unsuccessful jobs in the original run recovered x64 while retaining the successful Windows artifact | Do not disable final validation or treat DMG success as App success |
+| macOS App or DMG validation reports the exact CloudKit interruption | Apple ticket validation can lose its CloudKit connection after notarization | Let the bounded read-only verifier finish its four scheduled retries | Do not retry unrelated signing, notarization, or Gatekeeper failures |
 
 ## Limits and follow-up
 

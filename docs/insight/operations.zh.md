@@ -92,9 +92,9 @@ Candidate 发布不得修改 Stable 指针。Stable 需要独立授权的全目�
 
 ## 签名与公证
 
-macOS 签名配置写入 runner 临时目录，通过路径传给后续步骤，并在 `always()` 清理步骤移除。正常打包路径会签名、公证、staple 并验证应用和 DMG。跳过公证的 debug 包不能发布。
+macOS 签名配置写入 runner 临时目录，通过路径传给后续步骤，并在 `always()` 清理步骤移除。正常打包路径会签名、公证、staple 并验证应用和 DMG。两个 macOS 任务都会先签名、公证并暂存自动电脑操作助手，再构建安装包。跳过安装包公证的调试构建仍需 Apple 凭据为助手办理公证，且不能发布。
 
-两种重试机制处理不同 Apple 故障。公证依赖会在已完成提交后重试 staple。Desktop DMG 验证器只在只读 `stapler validate` 失败同时包含 status 68、`NSURLErrorDomain`、`Code=-1005` 和 `api.apple-cloudkit.com` 时重试，等待两秒后五秒。它不会再次提交、签名、staple 或放宽最终验证。
+两种重试机制处理不同 Apple 故障。公证依赖会在已完成提交后重试 staple。Desktop App 与 DMG 验证器只在只读 `stapler validate` 失败同时包含 status 68、`NSURLErrorDomain`、`Code=-1005` 和 `api.apple-cloudkit.com` 时重试，依次等待 2、5、15 和 30 秒。它不会再次提交、签名、staple 或放宽最终验证。
 
 为获得 staple 恢复行为，公证依赖从主版本 2 升级到主版本 3。它同时影响 Insight 和官方产品，因此同步上游时应按共享构建稳定性改动处理，而不能看作 Insight 专有功能。
 
@@ -112,8 +112,7 @@ arm64 job 未执行任何步骤即被取消，并出现“The job was not acquir
 | STS 请求被拒绝 | 网关检查 OIDC 身份和请求格式 | 依据发布 workflow 核对仓库、分支、workflow、environment、audience、header 和空 body | 不要在日志中输出 OIDC token 或网关响应正文 |
 | OSS 拒绝内存 metadata | OSS SDK 不接受浏览器 API 使用的 typed-array 输入 | 将小型 manifest、签名和指针值转换为 Node `Buffer` | 不要把安装器文件读入内存；按文件上传 |
 | 指针写入结果未知 | OSS 缺少原子指针 compare-and-swap | 停止，读取远端指针，并与目标已签名字节比较后再决定下一步 | 不要盲目重试或覆盖指针 |
-| macOS DMG 验证报告精确 CloudKit 中断 | Apple 在公证后验证 ticket 时可能丢失 CloudKit 连接 | 让有界只读验证器完成两次预定等待后的重试 | 不要重试无关的签名、公证或 Gatekeeper 失败 |
-| App 验证报告 CloudKit 网络丢失，退出码 68、Code=-1005 | App 验证路径没有 DMG 验证器的重试 | 在原 run 重跑未成功任务后 x64 恢复，成功的 Windows 产物继续保留 | 不要禁用最终验证，也不要把 DMG 成功视为 App 成功 |
+| macOS App 或 DMG 验证报告精确 CloudKit 中断 | Apple 在公证后验证 ticket 时可能丢失 CloudKit 连接 | 让有界只读验证器完成四次预定等待后的重试 | 不要重试无关的签名、公证或 Gatekeeper 失败 |
 
 <a id="limits-and-follow-up"></a>
 

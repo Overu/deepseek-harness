@@ -48,7 +48,7 @@ kind: "package-reference"
 
 Session 作用域的 `conversation.chat.user.content` Factory 只渲染用户内容区域：文本、额外内容块、按输入顺序排列的图片／文件附件及引用摘要。[`UserContentInput`](src/client/contract/slots.ts) 携带预处理的 `content`、变换 `facts`、显示 props 和显式 `loadImage`；引用动作由节点自己的 Injection 提供。正文调用共享 `conversation.user.text` Factory，图片调用自身拥有的图片 Slot。直接调用需要 Session 绑定，行包装层由调用方提供。
 
-`UserStyleBubble` 和[各来源包装层](<src/client/chat/MessageItem.tsx#L164-L340>) 保留用户行、key、pending／echo 标记、时间、复制控件及其他消息操作。内容 Factory 不读取来源专属模型或私有 Context，也不是全局用户内容替换入口。
+`UserStyleBubble` 和[各来源包装层](src/client/chat/MessageItem.tsx) 保留用户行、key、pending／echo 标记、时间、复制控件及其他消息操作。内容 Factory 不读取来源专属模型或私有 Context，也不是全局用户内容替换入口。
 
 Session 作用域的 `conversation.chat.user.message` Factory 根据 `node` 与授权 `loadImage` 渲染完整的持久化 user 或 steering 消息行，包括正文、附件、时间、复制控件及消息来源装饰。两个原生 keyed 入口均委托它渲染；扩展可传入仅用于显示的节点副本，无须直接调用已注册的组件。Factory 拥有 `conversation.chat.user.before`，只有 user 行渲染该 chain。owner props 携带持久化消息 `source` 与行 `kind`；条目匹配各自来源，首个非 null 结果作为 `matched` 交给获选组件。无匹配时不显示内容。pending 与本地 echo 行保留独立渲染路径。该 Factory 还在持久化 user 消息的复制控件后渲染 `conversation.chat.user-actions`，并传递消息 ID。steering 消息和没有 `messageId` 的合成投影不显示这些操作。
 

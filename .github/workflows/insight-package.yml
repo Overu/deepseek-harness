@@ -134,6 +134,13 @@ jobs:
           DESKTOP_APPLE_API_KEY_ID: ${{ secrets.DESKTOP_APPLE_API_KEY_ID }}
           DESKTOP_APPLE_API_ISSUER: ${{ secrets.DESKTOP_APPLE_API_ISSUER }}
         run: node --import tsx scripts/insight-release/prepare-macos.ts
+      - name: Build and stage notarized Computer Use helpers
+        run: |
+          mkdir -p dist
+          pnpm exec tsx scripts/cua-helper/package.ts --out dist/cua-helper
+          mkdir dist/cua-helper/extracted
+          tar -xzf dist/cua-helper/cua-helper.tgz -C dist/cua-helper/extracted
+          pnpm exec tsx scripts/cua-helper/stage.ts --from dist/cua-helper/extracted
       - name: Build signed Insight installers
         run: |
           metrics="$RUNNER_TEMP/insight-packaging-metrics"
@@ -239,6 +246,13 @@ jobs:
           DESKTOP_APPLE_API_KEY_ID: ${{ secrets.DESKTOP_APPLE_API_KEY_ID }}
           DESKTOP_APPLE_API_ISSUER: ${{ secrets.DESKTOP_APPLE_API_ISSUER }}
         run: node --import tsx scripts/insight-release/prepare-macos.ts
+      - name: Build and stage notarized Computer Use helpers
+        run: |
+          mkdir -p dist
+          pnpm exec tsx scripts/cua-helper/package.ts --out dist/cua-helper
+          mkdir dist/cua-helper/extracted
+          tar -xzf dist/cua-helper/cua-helper.tgz -C dist/cua-helper/extracted
+          pnpm exec tsx scripts/cua-helper/stage.ts --from dist/cua-helper/extracted
       - name: Build signed Insight installers
         run: |
           metrics="$RUNNER_TEMP/insight-packaging-metrics"
@@ -352,7 +366,7 @@ jobs:
       - name: Build Insight installer
         run: pnpm run package:desktop:win:x64
       - name: Check the built capture helper protocol
-        run: node --test packages/experimental/app-cast/native/tests/protocol.test.mjs
+        run: node --test packages/computer-use/app-cast/native/tests/protocol.test.mjs
       - name: Collect verified release attachments
         if: success()
         id: collected

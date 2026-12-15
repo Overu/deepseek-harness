@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
 const insightEnvironment = {
@@ -26,7 +27,8 @@ describe('Insight electron-builder product', () => {
       },
       publish: null,
     })
-    expect(config.extraMetadata.dshDesktopRuntimeVersion).toBe('0.3.0-rc.1')
+    const runtime = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+    expect(config.extraMetadata.dshDesktopRuntimeVersion).toBe(runtime.version)
     expect(config.extraResources).toContainEqual(expect.objectContaining({ to: 'branding' }))
     expect(config.extraResources).not.toContainEqual(expect.objectContaining({ to: 'bundled-skills' }))
     expect(config.files).toEqual(expect.arrayContaining([
