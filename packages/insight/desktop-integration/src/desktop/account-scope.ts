@@ -18,7 +18,7 @@ export interface AccountPaths {
 /** Derive the legacy opaque account key from a stable account identifier.
  *
  * @param environment Fixed desktop service environment.
- * @param userId Main-only stable account identifier.
+ * @param userId Stable account identifier.
  * @returns A 32-character account directory key.
  */
 export function accountScopeKey(environment: AuthEnvironment, userId: string): string {

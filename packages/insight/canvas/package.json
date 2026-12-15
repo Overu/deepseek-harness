@@ -29,9 +29,13 @@
         "@deepseek-ai/dsh-client-ui-conversation",
         "@deepseek-ai/dsh-client-ui-attachment",
         "@deepseek-ai/dsh-client-ui-chat",
-        "@deepseek-ai/dsh-client-locale"
+        "@deepseek-ai/dsh-client-locale",
+        "@insight-ai/desktop-integration"
       ],
-      "platform": "web"
+      "platform": "web",
+      "external": [
+        "@insight-ai/desktop-integration/client"
+      ]
     }
   },
   "files": [

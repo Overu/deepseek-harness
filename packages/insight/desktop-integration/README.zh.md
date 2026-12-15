@@ -41,7 +41,7 @@ Insight 应用在认证选出安全 Home 后，将 `@insight-ai/desktop-integrat
 
 在 Host 存在之前，原生登录窗口保留 Insight 品牌面板、交互点阵和短信/密码表单，并提供协议链接、凭据恢复和逐账号 Home 选择。窗口在恢复已保存凭据期间保持隐藏；认证及 Home 准备成功后直接进入工作区，凭据不可用或 Home 准入失败时才显示现有登录或恢复页面。Desktop Main 在已打包构建中把凭据保存在 Electron 加密存储中，只暴露渲染器安全的登录状态。 随包服务协议和隐私政策在登录窗口内打开，标题与页脚控件固定、正文独立滚动，支持 Escape 关闭并恢复焦点。阅读或关闭协议不会自动同意协议或提交登录。
 
-工作区打开后，本 bundle 使用 Insight 图稿填充侧边栏和会话首屏品牌 occupant，在侧边栏页脚加入头像与账号菜单，提供学习中心、使用手册、设置和退出操作，并在 Host 中挂载 `ctx.insightAccount`。学习中心位于使用手册上方；两者均在新窗口打开页面并关闭菜单。可信 Host 插件可通过有界且可取消的子进程 IPC 请求当前访问令牌。浏览器只接收显示名、脱敏手机号、头像 URL、产品/运行时信息和退出操作，绝不接收访问令牌。
+工作区打开后，本 bundle 使用 Insight 图稿填充侧边栏和会话首屏品牌 occupant，在侧边栏页脚加入头像与账号菜单，提供学习中心、使用手册、设置和退出操作，并在 Host 中挂载 `ctx.insightAccount`。学习中心位于使用手册上方；两者均在新窗口打开页面并关闭菜单。可信 Host 插件可通过有界且可取消的子进程 IPC 请求当前访问令牌。浏览器接收显示名、脱敏手机号、头像 URL、可用时的账号标识、产品/运行时信息和退出操作，绝不接收访问令牌。
 
 侧边栏、会话首屏、登录和更新窗口共用 `src/client/assets/brand-mark.svg`：圆角蓝底上的白色 Insight 标志，在浅深主题中保持固定颜色和留白。`resources/branding/` 中的桌面应用图标使用同一图稿。专家技能入口复用 Shell 的四芒星描边标志。账号入口保留已有头像；未提供头像时使用蓝底首字，取去除两端空白后的显示名首字符，空值回退为“因”。侧边栏收起时仍提供同一账号菜单。
 
@@ -53,6 +53,8 @@ Insight 应用在认证选出安全 Home 后，将 `@insight-ai/desktop-integrat
 
 -----
 
+`@insight-ai/desktop-integration/client` 入口导出 `usePageView`，供 Insight 组件按共享的[产品分析策略](../product-analytics/README.zh.md#use-this-package)观测已提交的可见状态。调用方提供已有打开或活动页签状态，以及可选的私有对象标识；hook 负责曝光去重和文档可见性监听。
+
 <a id="understand-the-implementation"></a>
 ## 理解实现
 
@@ -63,9 +65,13 @@ Desktop Main 在 Electron 读取 `userData` 前选择 Insight 产品，完成登
 
 本包既是被选中的 profile bundle，也是其 Host 插件的所有者。`cordis.patch.yml` 必须以 `./lib/index.js` 挂载该插件；bundle patch 解析会把相对路径锚定到 patch 文件旁。DSH 运行时包查找会排除被选中的 bundle 包本身，因此该条目绝不能使用自身包名 `@insight-ai/desktop-integration`。这是包解析要求，不是 Loader 排序要求。
 
-Main 选择服务环境，并在启动时传给 Host。本包负责必需 bundle 清单，并在解析登录 shell 环境后准备产品专属 Host 环境；Desktop 提供原生路径和账号值。桌面登录和 Canvas Host 从同一份[服务配置](src/shared/service-environment.ts)解析网关地址。
+Main 通过登录环境解析器选择服务环境，在登录前启动遥测，并在启动 Host 时传入环境和产品版本。本包负责必需 bundle 清单，并在解析登录 shell 环境后准备产品专属 Host 环境；Desktop 提供原生路径和账号值。桌面登录和 Canvas Host 从同一份[服务配置](src/shared/service-environment.ts)解析网关地址。
 
-Host 服务校验请求与响应字段、限制并发令牌请求、应用截止时间，并在调用方取消或 IPC 通道关闭时取消待处理请求。Insight 凭据通道通过最小 IPC 接口实现上游 Desktop Host channel，只接受当前 Host 子进程的请求，关停或替换后丢弃迟到响应。退出会撤销新的账号访问、隐藏工作区、停止账号自有资源、清除认证，并且只在关停完成后重启回登录门。
+配置 `DSH_INSIGHT_ANALYTICS_OTLP_URL` 和 `DSH_INSIGHT_ANALYTICS_AUTHORIZATION` 后，Main 记录应用启动、发起更新下载和确认安装。它采样 Main 进程 RSS，并记录工作区窗口首次显示、Renderer 和子进程的意外退出，以及已确认不存在的上一 Main 进程。只有 `crashed` 和 `oom` 增加崩溃计数；其他意外终止生成分类为未知的运行记录。退出原因描述观察到的进程结果，并不一定是应用故障原因。启动记录在可获取时包含产品和运行时版本。窗口关闭时使用销毁前保留的引用解绑监听。发送器配置和导出行为由[产品分析](../product-analytics/README.zh.md)负责。
+
+`DSH_INSIGHT_ANALYTICS_MAIN_MAX_PENDING` 设置 Main 在发送器启动期间等待的观测数量上限，必须为正整数，默认为 2048。缓冲区已满时会丢弃后续观测。Main 按进程保存运行标记，将已不存在的上一进程记为原因未知的非正常退出。多个实例可能重复报告同一次退出，PID 复用可能导致未能检出。正常清理在异步关闭发送器之前删除本次运行标记。现有同步 Desktop 清理不会等待导出，因此尾部观测可能丢失。Main 尝试将观测加入发送队列后就会删除对应的已恢复标记。
+
+Host 服务校验请求与响应字段、通过同一条 IPC 通道提供令牌和已认证账号资料、限制并发请求、应用截止时间，并在调用方取消或 IPC 通道关闭时取消待处理请求。Insight 凭据通道通过最小 IPC 接口实现上游 Desktop Host channel，只接受当前 Host 子进程的请求，关停或替换后丢弃迟到响应。退出会撤销新的账号访问、隐藏工作区、停止账号自有资源、清除认证，并且只在关停完成后重启回登录门。
 
 每次模型尝试都会发送一个全新随机的 `traceid` 请求头。未取消的模型失败会在可被 Session 查看的失败消息中保留同一个 `traceId`，供网关日志关联失败尝试和重试。成功请求的 trace ID 通过请求头提供给网关日志。
 

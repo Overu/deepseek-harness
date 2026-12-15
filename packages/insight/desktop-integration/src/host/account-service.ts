@@ -1,16 +1,19 @@
-/** Host-only access to the Desktop Main-owned Insight account token. */
+/** Host-only access to the Desktop Main-owned Insight account. */
 import { createHash, randomUUID } from 'node:crypto'
 import { Context, Service } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import type { InsightTelemetryAccountSource } from '@insight-ai/product-analytics/types'
 import {
   INSIGHT_ACCOUNT_MAX_PENDING_REQUESTS,
   parseInsightAccountMainMessage,
   type InsightAccountHostMessage,
   type InsightAccountRequestId,
   type InsightAccountResponse,
+  type InsightAccountProfile,
+  type InsightAccountResult,
 } from '../shared/account-protocol.ts'
 
-/** Reason a token request could not complete without exposing Main-process diagnostics. */
+/** Reason an account request could not complete without exposing Main-process diagnostics. */
 export type InsightAccountAccessFailure = 'unavailable' | 'expired' | 'cancelled' | 'failed' | 'timeout' | 'disposed'
 
 /** Structured failure returned by the Host-only account service. */
@@ -20,7 +23,7 @@ export class InsightAccountAccessError extends Error {
 
   /** @param reason - stable non-diagnostic failure reason. */
   constructor(reason: InsightAccountAccessFailure) {
-    super(`Insight account access token is ${reason}`)
+    super(`Insight account request is ${reason}`)
     this.name = 'InsightAccountAccessError'
     this.reason = reason
   }
@@ -79,14 +82,15 @@ export interface InsightAccountServiceOptions {
 
 interface PendingRequest {
   readonly reject: (reason: InsightAccountAccessError) => void
-  readonly resolve: (accessToken: string) => void
+  readonly operation: 'access-token' | 'profile'
+  readonly resolve: (result: Extract<InsightAccountResult, { ok: true }>) => void
   readonly timer: ReturnType<typeof setTimeout>
   readonly signal: AbortSignal | undefined
   readonly onAbort: (() => void) | undefined
 }
 
 /** Same-process service consumed only by trusted Host plugins. It has no Remote or HTTP exposure. */
-export class InsightAccount extends Service {
+export class InsightAccount extends Service implements InsightTelemetryAccountSource {
   private readonly transport: InsightAccountTransport
   private readonly scheduler: InsightAccountScheduler
   private readonly requestTimeoutMs: number
@@ -113,20 +117,37 @@ export class InsightAccount extends Service {
    * @param signal - cancellation for this request only.
    * @returns the token without persisting, logging, or exposing it through a remote service.
    */
-  getAccessToken(signal?: AbortSignal): Promise<string> {
+  async getAccessToken(signal?: AbortSignal): Promise<string> {
+    const result = await this.request('access-token', signal)
+    if ('accessToken' in result) return result.accessToken
+    throw new InsightAccountAccessError('failed')
+  }
+
+  /**
+   * Request the authenticated account and product facts held by Main.
+   * @param signal - cancellation for this request only.
+   * @returns account and product facts for the active Host.
+   */
+  async getProfile(signal?: AbortSignal): Promise<InsightAccountProfile> {
+    const result = await this.request('profile', signal)
+    if ('profile' in result) return result.profile
+    throw new InsightAccountAccessError('failed')
+  }
+
+  private request(operation: 'access-token' | 'profile', signal?: AbortSignal): Promise<Extract<InsightAccountResult, { ok: true }>> {
     if (this.closedReason !== undefined) return Promise.reject(new InsightAccountAccessError(this.closedReason))
     if (signal?.aborted) return Promise.reject(new InsightAccountAccessError('cancelled'))
     if (this.pending.size >= INSIGHT_ACCOUNT_MAX_PENDING_REQUESTS) return Promise.reject(new InsightAccountAccessError('unavailable'))
 
     const requestId = this.requestId()
     if (this.pending.has(requestId)) return Promise.reject(new InsightAccountAccessError('failed'))
-    return new Promise<string>((resolve, reject) => {
+    return new Promise<Extract<InsightAccountResult, { ok: true }>>((resolve, reject) => {
       const timer = this.scheduler.set(this.requestTimeoutMs, () => { this.settleFailure(requestId, 'timeout', true) })
       const onAbort = signal === undefined ? undefined : () => { this.settleFailure(requestId, 'cancelled', true) }
-      const entry: PendingRequest = { resolve, reject, timer, signal, onAbort }
+      const entry: PendingRequest = { operation, resolve, reject, timer, signal, onAbort }
       this.pending.set(requestId, entry)
       if (onAbort !== undefined && signal !== undefined) signal.addEventListener('abort', onAbort, { once: true })
-      this.send({ kind: 'insight-account-request', requestId, operation: 'access-token' }, () => {
+      this.send({ kind: 'insight-account-request', requestId, operation }, () => {
         this.settleFailure(requestId, 'unavailable', false)
       })
     })
@@ -153,8 +174,9 @@ export class InsightAccount extends Service {
     const entry = this.pending.get(response.requestId)
     if (entry === undefined) return
     this.release(response.requestId, entry)
-    if (response.result.ok) entry.resolve(response.result.accessToken)
-    else entry.reject(new InsightAccountAccessError(response.result.reason))
+    if (!response.result.ok) entry.reject(new InsightAccountAccessError(response.result.reason))
+    else if ((entry.operation === 'profile') === ('profile' in response.result)) entry.resolve(response.result)
+    else entry.reject(new InsightAccountAccessError('failed'))
   }
 
   /** Reject one request and optionally tell Main it no longer needs to answer. */

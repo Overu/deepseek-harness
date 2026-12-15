@@ -31,6 +31,7 @@ kind: "package-group"
 | [media-upload](media-upload/README.zh.md) | 经审批将当前轮次附件上传至 OSS，并提供登录态图像分层工具 |
 | [memory-evolve](memory-evolve/README.zh.md) | 固定的记忆、技能和任务管理源码 |
 | [prompt-enhance](prompt-enhance/README.zh.md) | 输入区提示词增强 |
+| [product-analytics](product-analytics/README.zh.md) | 产品埋点策略、现有交互适配与带认证的 OTLP 上报 |
 | [skill-center](skill-center/README.zh.md) | 账号平台技能的安装与发现 |
 | [builtin-skill-extensions](builtin-skill-extensions/README.zh.md) | 内置 Office 工作流的补充指引 |
 

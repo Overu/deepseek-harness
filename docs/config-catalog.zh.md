@@ -6660,6 +6660,68 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@insight-ai/desktop-media-upload-plugin -->
 
+<!-- BEGIN GENERATED config-catalog:@insight-ai/product-analytics -->
+<a id="insight-aiproduct-analytics"></a>
+
+## `@insight-ai/product-analytics`
+
+- `inject`: `insightAccount`
+- `refs`: `Volatile` (`@deepseek-ai/cordis`)
+- `source`: [`packages/insight/product-analytics/src/config.ts`](../packages/insight/product-analytics/src/config.ts)
+
+```ts config-catalog
+/** Collector settings and the live collection policy. */
+export interface Config {
+  /** Current collection policy. */
+  enabled: Volatile<boolean>
+  /** Include an available user_id in exported records; false omits it. */
+  includeUserId: boolean
+  /** Full OTLP/HTTP logs URL. */
+  endpoint?: string
+  /** Full OTLP/HTTP Metrics URL; omitted derives /v1/metrics from a standard Logs URL. */
+  metricsEndpoint?: string
+  /** Account-local runtime marker directory; omitted uses DSH_HOME. */
+  spoolDirectory?: string
+  /** HTTP authorization header for the collector. */
+  authorization?: string
+  /** Running application version. */
+  serviceVersion?: string
+  /** OTLP resource service name. */
+  serviceName: string
+  /** Maximum records in one batch. */
+  maxExportBatchSize: number
+  /** Maximum records awaiting export. */
+  maxQueueSize: number
+  /** Partial batch delay in milliseconds. */
+  scheduledDelayMillis: number
+  /** HTTP export timeout in milliseconds. */
+  timeoutMillis: number
+  /** Shutdown drain deadline in milliseconds. */
+  shutdownTimeoutMillis: number
+  /** Maximum UTF-8 bytes awaiting export. */
+  maxQueueBytes: number
+  /** Maximum uncompressed HTTP request bytes, including its envelope. */
+  maxRequestBytes: number
+  /** Delay between retry attempts after an unknown or rejected export. */
+  retryDelayMillis: number
+  /** Maximum export attempts for each queued observation. */
+  maxExportAttempts: number
+  /** Interval for renderer/Main sampling. */
+  sampleIntervalMillis: number
+  /** Report renderer FPS only when the window median is below this value. */
+  fpsThreshold: number
+  /** Maximum bytes in one content fragment. */
+  maxContentBytes: number
+  /** Retention of operational records used by authenticated queries. */
+  retentionMillis: number
+  /** Maximum bytes retained for operational history. */
+  maxHistoryBytes: number
+  /** Maximum records returned by one query page. */
+  queryPageSize: number
+}
+```
+<!-- END GENERATED config-catalog:@insight-ai/product-analytics -->
+
 <!-- BEGIN GENERATED config-catalog:@insight-ai/skill-center -->
 <a id="insight-aiskill-center"></a>
 

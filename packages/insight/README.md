@@ -31,6 +31,7 @@ The components belong to one Insight product distribution.
 | [media-upload](media-upload/README.md) | Approved attachment uploads to OSS and authenticated image-layer generation tools |
 | [memory-evolve](memory-evolve/README.md) | Fixed memory, skills, and task-management source |
 | [prompt-enhance](prompt-enhance/README.md) | Composer prompt enhancement |
+| [product-analytics](product-analytics/README.md) | Product event policy, existing interaction adapters, and authenticated OTLP delivery |
 | [skill-center](skill-center/README.md) | Account platform skill installation and discovery |
 | [builtin-skill-extensions](builtin-skill-extensions/README.md) | Supplemental guidance for built-in Office workflows |
 

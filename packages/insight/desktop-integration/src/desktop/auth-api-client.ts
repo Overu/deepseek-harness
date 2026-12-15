@@ -22,7 +22,7 @@ interface LoginPayload {
   accessTokenExpiredSeconds?: number
 }
 
-/** Main-only account identity paired with its renderer-safe projection. */
+/** Authenticated account identifier paired with its renderer-safe summary. */
 export interface AuthenticatedAccount {
   userId: string
   summary: AccountSummary
@@ -212,7 +212,7 @@ export class AuthApiClient {
 
   /** Fetch the authenticated account and its renderer-safe summary.
    *
-   * @returns The Main-only stable account identifier and safe summary.
+   * @returns The stable account identifier and renderer-safe summary.
    */
   async currentUser(): Promise<AuthenticatedAccount> {
     const item = record(await this.request('/user-server/getUserDetail', { method: 'GET' }))
@@ -229,6 +229,7 @@ export class AuthApiClient {
     return {
       userId,
       summary: {
+        userId,
         displayName: userName || maskPhone(phone),
         ...(avatarUrl ? { avatarUrl } : {}),
         maskedPhone: maskPhone(phone),

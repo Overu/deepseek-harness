@@ -15,6 +15,10 @@ The [Skills subsystem](skills.md) defines generic discovery and loading. The fol
 - `PlatformSkillInstallProgress` reports its `operationId`. A `download` frame contains `receivedBytes` and optional `totalBytes`; `validate` and `commit` frames identify those stages.
 - `PlatformSkillOperationSettlement` is terminal: `complete` contains the committed `skill`, while `cancelled` contains only the operation ID after cancellation has drained. A cancellation that loses the commit race settles as `complete`.
 
+## Product analytics types
+
+[`InsightEventMap`](../../packages/insight/product-analytics/src/types.ts) declares the approved event names and fields. `InsightAnalyticsEvent` adds the Unix-millisecond occurrence time and branded `InsightAnalyticsEventId` assigned when the event occurs. Host and Client plugins submit through `ctx.insightAnalytics`; deployment and delivery rules belong to the [analytics package](../../packages/insight/product-analytics/README.md).
+
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
 <a id="cordis-surface"></a>
@@ -35,7 +39,14 @@ Same-process service consumed only by trusted Host plugins. It has no Remote or 
  * @param signal - cancellation for this request only.
  * @returns the token without persisting, logging, or exposing it through a remote service.
  */
-getAccessToken(signal?: AbortSignal): Promise<string>
+async getAccessToken(signal?: AbortSignal): Promise<string>
+
+/**
+ * Request the authenticated account and product facts held by Main.
+ * @param signal - cancellation for this request only.
+ * @returns account and product facts for the active Host.
+ */
+async getProfile(signal?: AbortSignal): Promise<InsightAccountProfile>
 
 /** Return a noncredential identifier for the Main-selected account home.
  * @returns Stable account scope for task ownership checks across Host restarts.
@@ -44,6 +55,82 @@ getAccountScope(): string
 ```
 
 Source: [`packages/insight/desktop-integration/src/host/account-service.ts`](../../packages/insight/desktop-integration/src/host/account-service.ts)
+
+<a id="ctxinsightanalytics--insightanalytics"></a>
+
+### `ctx.insightAnalytics` — `InsightAnalytics`
+
+Account-scoped collection policy, bounded-memory transport and owner-only history queries.
+
+```ts cordis-catalog
+/**
+ * Read the current Host collection policy.
+ * @returns whether intake is available.
+ */
+@Remote enabled(): boolean
+
+/**
+ * Read renderer sampling settings.
+ * @returns deployment-owned sampling interval and low-FPS threshold.
+ */
+@Remote clientOptions(): { sampleIntervalMillis: number; fpsThreshold: number }
+
+/**
+ * Stream the collection policy until cancellation or disposal.
+ * @param signal - subscriber lifetime.
+ * @returns policy values as configuration changes.
+ */
+@Remote({ mode: 'stream' }) async *watchPolicy(signal: AbortSignal): AsyncIterable<boolean>
+
+/**
+ * Admit one approved event without waiting for network delivery.
+ * @param event - event identity and occurrence fields.
+ */
+@Remote report(event: InsightAnalyticsEvent): void
+
+/**
+ * Submit renderer performance observations.
+ * @param sample - approved metric and scalar dimensions.
+ */
+@Remote reportMetric(sample: InsightMetricInput): void
+
+/**
+ * List account Sessions and genuine user-question counts from a recent window.
+ * @param since - lower Unix-millisecond timestamp; defaults to five hours ago.
+ * @param offset - page offset from the preceding result.
+ * @returns an account-scoped page, with incomplete observations identified.
+ */
+@Remote async recentSessions(since?: number, offset?: number): Promise<InsightQueryPage<InsightSessionSummary>>
+
+/**
+ * Read raw ledger or canonical surviving Session surface.
+ * @param sessionId - account-owned Session identifier.
+ * @param mode - ledger or surviving surface.
+ * @param offset - page offset.
+ * @param capturedThroughSeq - stable upper sequence from the preceding page.
+ * @returns a redacted page and completeness information.
+ */
+@Remote async sessionPage(sessionId: string, mode: 'raw' | 'surface', offset?: number, capturedThroughSeq?: number | null): Promise<InsightSessionPage>
+
+/**
+ * Read failures including attempts followed by successful retries.
+ * @param sessionId - account-owned Session identifier.
+ * @param turn - optional turn number.
+ * @param offset - page offset.
+ * @returns a redacted page of observed failures.
+ */
+@Remote async sessionErrors(sessionId: string, turn?: number, offset?: number): Promise<InsightQueryPage<InsightErrorObservation>>
+
+/**
+ * Submit an approved Host event.
+ * @param eventName - approved name.
+ * @param attributes - business fields; Host identity overrides caller attribution.
+ * @param timestamp - Unix-millisecond occurrence time.
+ */
+track<K extends keyof InsightEventMap>( eventName: K, attributes: InsightEventMap[K] & { user_id?: string }, timestamp: number = Date.now(), ): void
+```
+
+Source: [`packages/insight/product-analytics/src/index.ts`](../../packages/insight/product-analytics/src/index.ts)
 
 <a id="ctxinsightplatformskills--insightplatformskills"></a>
 

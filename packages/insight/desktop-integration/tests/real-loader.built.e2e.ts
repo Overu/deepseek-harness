@@ -20,6 +20,7 @@ const requiredBundles = [
   ['dsh-memory-evolve', 'packages/insight/memory-evolve'],
   ['dsh-prompt-enhance', 'packages/insight/prompt-enhance'],
   ['@insight-ai/skill-center', 'packages/insight/skill-center'],
+  ['@insight-ai/product-analytics', 'packages/insight/product-analytics'],
   ['@insight-ai/builtin-skill-extensions', 'packages/insight/builtin-skill-extensions'],
 ] as const
 const requiredBundleNames = requiredBundles.map(([name]) => name)

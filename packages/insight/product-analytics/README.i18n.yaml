@@ -1,0 +1,34 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/insight/product-analytics/README.md
+/:
+  en: 8876afd1c27103ee
+  zh: 19c2188d39e81b2a
+/insight-ai-product-analytics:
+  en: 45bf082e3db2e6d2
+  zh: c59b066446d72fe8
+/insight-ai-product-analytics/summary:
+  en: b1943fb1d87ee31c
+  zh: 02809e21f6979b68
+/insight-ai-product-analytics/table-of-contents:
+  en: 122f0d41696980b1
+  zh: 1db43417f4c6de57
+/insight-ai-product-analytics/use-this-package:
+  en: f634b67fa6d4c02e
+  zh: 6995033873cb2e95
+/insight-ai-product-analytics/understand-the-implementation:
+  en: b790e23c82c7aa76
+  zh: 8ef40143fff5000a
+/insight-ai-product-analytics/model-experience:
+  en: 1f0b572309e51bf5
+  zh: e771a5d2b1d2044b
+/insight-ai-product-analytics/model-experience/kv-cache-effect:
+  en: 8ede63564a131111
+  zh: 6194a3265994a232
+/insight-ai-product-analytics/known-limitations-and-deferred-work:
+  en: 9653d7549b91a7c8
+  zh: 41aa6bf9672a40d2
+/insight-ai-product-analytics/known-limitations-and-deferred-work/dev-note:
+  en: 0a1253c6f7b5e8b9
+  zh: 9f56528562c7c914

@@ -31,7 +31,10 @@ import {
 } from 'electron'
 import { resolveDesktopProduct } from './product.ts'
 import { prepareInsightDesktop, InsightLoginClosedError, type InsightDesktopContext } from './insight-startup.ts'
-import { InsightHostCredentialChannel, INSIGHT_REQUIRED_BUNDLES, insightHostEnvironment, InsightProfilePreparation } from '@insight-ai/desktop-integration/desktop'
+import {
+  InsightHostCredentialChannel, INSIGHT_REQUIRED_BUNDLES, insightHostEnvironment, InsightProfilePreparation, resolveAuthEnvironment,
+} from '@insight-ai/desktop-integration/desktop'
+import type { InsightAccountProfile } from '@insight-ai/desktop-integration/protocol'
 import { bindInsightWorkspaceAccount } from './insight-workspace-account.ts'
 import { insightDeveloper, insightDeveloperEnabled } from './insight-developer.ts'
 import { insightNativeLocale, insightWindowTitle } from './insight-native-brand.ts'
@@ -451,12 +454,18 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
     return result.environment
   })
   let hostEnvironment: NodeJS.ProcessEnv = process.env
+  const readInsightProfile = (): InsightAccountProfile | undefined => {
+    if (insight === undefined || !insight.active || insight.summary.userId === undefined) return undefined
+    return { userId: insight.summary.userId, environment: insight.info.environment,
+      productVersion: insight.info.productVersion, platform: insight.info.platform }
+  }
   const prepareHostEnvironment = async (): Promise<void> => {
     const inherited = await loginShell
     if (insight !== undefined && !insight.active) throw new InsightLoginClosedError('Insight account no longer active')
     hostEnvironment = insightHostEnvironment(inherited, insight === undefined ? undefined : {
       dshHome: insight.dshHome,
       serviceEnvironment: insight.info.environment,
+      productVersion: insight.info.productVersion,
       skillProxyNode: join(primaryRuntime, 'dependencies', 'node', 'bin', process.platform === 'win32' ? 'node.exe' : 'node'),
       legacySkillDirectory: development ? fileURLToPath(new URL('../../../bundled-skills', import.meta.url))
         : join(process.resourcesPath, 'bundled-skills'),
@@ -601,7 +610,7 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
   const backend = new DesktopBackendController((onFailure) => {
     const credentialChannel = insight === undefined
       ? undefined
-      : new InsightHostCredentialChannel(signal => insight.requestCredential(signal))
+      : new InsightHostCredentialChannel(signal => insight.requestCredential(signal), readInsightProfile)
     const host = new DesktopHostProcess(resources.node, resources.dsh, activeProject, {
       inspectPort: developmentHostInspectPort(development),
       environment: { ...hostEnvironment, DSH_CLIENT_VERSION: desktopClientVersion() },
@@ -828,6 +837,7 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
       if (result.response !== 0 || isMandatory()) return false
     }
     // The update lock rejects new HTTP requests, including analytics intake.
+    insightUpdates?.recordInstallRestart()
     await track('desktop_upgrade_install_restart_click', {})
     if (backend.host !== host) throw new DesktopUpdatePreparationError('tasks-unavailable', locale.messages.updateTasksUnavailable)
     try {
@@ -869,7 +879,7 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
   const selectedUpdates = insightUpdates?.coordinator ?? officialUpdates
   if (selectedUpdates === undefined) throw new Error('Desktop update service unavailable')
   const updates = selectedUpdates
-  insightUpdates?.bindWorkspace(publishUpdate, beforeRestart)
+  insightUpdates?.bindWorkspace(publishUpdate, beforeRestart, readInsightProfile)
 
   if (initialChannel?.kind === 'error') officialUpdates?.suspendConfiguration(initialChannel.error.path)
   const publishChannel = (state: DesktopChannelState): DesktopChannelState => {
@@ -1830,9 +1840,12 @@ const ownsDesktopInstance = claimDesktopSingleInstance(app, () => { focusPrimary
 if (ownsDesktopInstance) void app.whenReady().then(async () => {
   if (desktopProduct.kind === 'official') { await main(); return }
   if (process.platform === 'darwin' && insightIconPath !== undefined) app.dock?.setIcon(insightIconPath)
+  const environmentOverride = insightDeveloperEnabled ? insightDeveloper.launchEnvironment() : undefined
+  const environment = environmentOverride ?? resolveAuthEnvironment({ packaged: app.isPackaged })
+  process.env.DSH_INSIGHT_SERVICE_ENVIRONMENT = environment.name
   const insightUpdates = await createInsightDesktopUpdates()
   const context = await prepareInsightDesktop(desktopProduct, desktopClientVersion(), (callback) => { focusPrimaryWindow = callback },
-    insightDeveloperEnabled ? insightDeveloper.launchEnvironment() : undefined,
+    environmentOverride,
     insightDeveloperEnabled ? (options) => { app.relaunch(options) } : undefined)
   insightUpdates.beginWorkspace()
   await main(context, insightUpdates)

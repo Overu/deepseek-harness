@@ -30,10 +30,12 @@ export function registerEntryMenus(ctx: Context): void {
     const injected = (region: EntryMenusInjected['region']): EntryMenusInjected => ({
       region, hooks: { pluginNavigation },
       browsePlugins: () => {
+        scope.get('productAnalytics')?.track('more_menu_item_click', { region, action: 'browse_plugins' })
         const navigation = scope.get('pluginNavigation') as { openList: () => void } | undefined
         navigation?.openList()
       },
       createPlugin: () => {
+        scope.get('productAnalytics')?.track('more_menu_item_click', { region, action: 'create_plugin' })
         workspace.startSession(undefined, {
           agentPreset: 'cordis', prompt: t(`createPrompt.${region}`), whenDraftExists: 'append',
         })

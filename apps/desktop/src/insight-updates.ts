@@ -28,10 +28,13 @@ export interface InsightDesktopUpdates {
   confirmationWindow(): BrowserWindow | undefined
   /** Close the never-started-Host installation path before workspace startup begins. */
   beginWorkspace(): void
+  /** Record the user's accepted installation confirmation. */
+  recordInstallRestart(): void
   /** Attach task checks and shutdown; an optional version records explicit approval from the install button. */
   bindWorkspace(
     publish: (state: DesktopUpdateState) => DesktopUpdateState,
     beforeRestart: (confirmedVersion?: string) => Promise<boolean>,
+    getAnalyticsAccount?: () => { userId?: string; environment: string } | undefined,
   ): void
   /** Release the window, timers, network lifetime and updater listeners once. */
   dispose(): void
@@ -65,10 +68,13 @@ export async function createInsightDesktopUpdates(): Promise<InsightDesktopUpdat
   }, async () => {
     if (workspaceBeforeRestart !== undefined) return workspaceBeforeRestart(explicitlyConfirmedVersion)
     if (stage !== 'login') throw new Error('Insight workspace startup has not completed update handoff')
-    if (explicitlyConfirmedVersion !== undefined && explicitlyConfirmedVersion === coordinator.state.version) return true
+    if (explicitlyConfirmedVersion !== undefined && explicitlyConfirmedVersion === coordinator.state.version) {
+      controller.recordInstallRestart(); return true
+    }
     const result = await dialog.showMessageBox({ type: 'info', title: '安装更新', message: '更新已准备就绪，是否安装并重启因赛AI？',
       buttons: ['安装并重启', '稍后'], defaultId: 1, cancelId: 1 })
     if (result.response !== 0 || !isLogin()) return false
+    controller.recordInstallRestart()
     return true
   }, undefined, () => target !== undefined && app.isPackaged && existsSync(join(process.resourcesPath, 'app-update.yml')),
   () => currentVersion)
@@ -153,14 +159,15 @@ export async function createInsightDesktopUpdates(): Promise<InsightDesktopUpdat
     { role: 'editMenu' }, { role: 'windowMenu' },
   ]))
   automaticCheck()
-  return { coordinator, open, automaticCheck,
+  return { coordinator, open, automaticCheck, recordInstallRestart: () => { controller.recordInstallRestart() },
     confirmationWindow: () => process.platform === 'darwin' ? window.confirmationWindow() : undefined,
     beginWorkspace(): void {
       if (stage !== 'login') throw new Error('Insight update startup handoff is not available')
       stage = 'starting'
     },
-    bindWorkspace(publish, beforeRestart): void {
+    bindWorkspace(publish, beforeRestart, getAnalyticsAccount): void {
       if (stage !== 'starting') throw new Error('Insight workspace update ownership is invalid')
+      if (getAnalyticsAccount !== undefined) controller.bindAnalyticsAccount(getAnalyticsAccount)
       workspacePublish = publish; workspaceBeforeRestart = beforeRestart; stage = 'workspace'
       publish(coordinator.state)
     }, dispose,

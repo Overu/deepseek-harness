@@ -11,6 +11,8 @@ import {
   insightAccountRequestId,
   parseInsightAccountHostMessage,
   parseInsightAccountMainMessage,
+  type InsightAccountProfile,
+  type InsightAccountRequest,
   type InsightAccountRequestId,
   type InsightAccountResult,
 } from '../shared/account-protocol.ts'
@@ -22,8 +24,14 @@ export class InsightHostCredentialChannel {
   private disposed = false
   private readonly credentialRequests = new Map<InsightAccountRequestId, AbortController>()
 
-  /** @param requestCredential - Reads the active account token until canceled or settled. */
-  constructor(private readonly requestCredential?: (signal: AbortSignal) => Promise<string>) {}
+  /**
+   * @param requestCredential - Reads the active account token until canceled or settled.
+   * @param readProfile - Returns the current account facts without fetching a token, or undefined after revocation.
+   */
+  constructor(
+    private readonly requestCredential?: (signal: AbortSignal) => Promise<string>,
+    private readonly readProfile?: () => InsightAccountProfile | undefined,
+  ) {}
 
   /**
    * Bind one Host generation to its credential-message receiver.
@@ -49,7 +57,7 @@ export class InsightHostCredentialChannel {
           controller.abort()
         }
       } else {
-        this.startInsightCredentialRequest(child, message.requestId)
+        this.startAccountRequest(child, message)
       }
       return true
     }
@@ -61,8 +69,8 @@ export class InsightHostCredentialChannel {
     return true
   }
 
-  /** Start one Main-owned credential read without retaining provider errors or tokens in diagnostics. */
-  private startInsightCredentialRequest(child: InsightCredentialChild, requestId: InsightAccountRequestId): void {
+  /** Both operations share the same request IDs and admission limit. */
+  private startAccountRequest(child: InsightCredentialChild, { requestId, operation }: InsightAccountRequest): void {
     if (!this.isCurrentCredentialChild(child)) {
       return
     }
@@ -70,7 +78,23 @@ export class InsightHostCredentialChannel {
       this.sendInsightAccountResponse(child, requestId, { ok: false, reason: 'failed' })
       return
     }
-    if (this.credentialRequests.size >= INSIGHT_ACCOUNT_MAX_PENDING_REQUESTS || this.requestCredential === undefined) {
+    if (this.credentialRequests.size >= INSIGHT_ACCOUNT_MAX_PENDING_REQUESTS) {
+      this.sendInsightAccountResponse(child, requestId, { ok: false, reason: 'unavailable' })
+      return
+    }
+    if (operation === 'profile') {
+      let profile: InsightAccountProfile | undefined
+      try {
+        profile = this.readProfile?.()
+      } catch (_error) {
+        this.sendInsightAccountResponse(child, requestId, { ok: false, reason: 'failed' })
+        return
+      }
+      this.sendInsightAccountResponse(child, requestId, profile === undefined
+        ? { ok: false, reason: 'unavailable' } : { ok: true, profile })
+      return
+    }
+    if (this.requestCredential === undefined) {
       this.sendInsightAccountResponse(child, requestId, { ok: false, reason: 'unavailable' })
       return
     }

@@ -2999,16 +2999,80 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Same-process service consumed only by trusted Host plugins. It has no Remote or HTTP exposure.',
     methods: [
       {
-        signature: 'getAccessToken(signal?: AbortSignal): Promise<string>',
+        signature: 'async getAccessToken(signal?: AbortSignal): Promise<string>',
         description: 'Request the current Main-owned access token.',
         parameters: [{ name: 'signal', description: 'cancellation for this request only.' }],
         returns: 'the token without persisting, logging, or exposing it through a remote service.',
+      },
+      {
+        signature: 'async getProfile(signal?: AbortSignal): Promise<InsightAccountProfile>',
+        description: 'Request the authenticated account and product facts held by Main.',
+        parameters: [{ name: 'signal', description: 'cancellation for this request only.' }],
+        returns: 'account and product facts for the active Host.',
       },
       {
         signature: 'getAccountScope(): string',
         description: 'Return a noncredential identifier for the Main-selected account home.',
         parameters: [],
         returns: 'Stable account scope for task ownership checks across Host restarts.',
+      },
+    ],
+  },
+  {
+    key: 'insightAnalytics',
+    summary: 'Account-scoped collection policy, bounded-memory transport and owner-only history queries.',
+    description: 'Account-scoped collection policy, bounded-memory transport and owner-only history queries.',
+    methods: [
+      {
+        signature: '@Remote enabled(): boolean',
+        description: 'Read the current Host collection policy.',
+        parameters: [],
+        returns: 'whether intake is available.',
+      },
+      {
+        signature: '@Remote clientOptions(): { sampleIntervalMillis: number; fpsThreshold: number }',
+        description: 'Read renderer sampling settings.',
+        parameters: [],
+        returns: 'deployment-owned sampling interval and low-FPS threshold.',
+      },
+      {
+        signature: '@Remote({ mode: \'stream\' }) async *watchPolicy(signal: AbortSignal): AsyncIterable<boolean>',
+        description: 'Stream the collection policy until cancellation or disposal.',
+        parameters: [{ name: 'signal', description: 'subscriber lifetime.' }],
+        returns: 'policy values as configuration changes.',
+      },
+      {
+        signature: '@Remote report(event: InsightAnalyticsEvent): void',
+        description: 'Admit one approved event without waiting for network delivery.',
+        parameters: [{ name: 'event', description: 'event identity and occurrence fields.' }],
+      },
+      {
+        signature: '@Remote reportMetric(sample: InsightMetricInput): void',
+        description: 'Submit renderer performance observations.',
+        parameters: [{ name: 'sample', description: 'approved metric and scalar dimensions.' }],
+      },
+      {
+        signature: '@Remote async recentSessions(since?: number, offset?: number): Promise<InsightQueryPage<InsightSessionSummary>>',
+        description: 'List account Sessions and genuine user-question counts from a recent window.',
+        parameters: [{ name: 'since', description: 'lower Unix-millisecond timestamp; defaults to five hours ago.' }, { name: 'offset', description: 'page offset from the preceding result.' }],
+        returns: 'an account-scoped page, with incomplete observations identified.',
+      },
+      {
+        signature: '@Remote async sessionPage(sessionId: string, mode: \'raw\' | \'surface\', offset?: number, capturedThroughSeq?: number | null): Promise<InsightSessionPage>',
+        description: 'Read raw ledger or canonical surviving Session surface.',
+        parameters: [{ name: 'sessionId', description: 'account-owned Session identifier.' }, { name: 'mode', description: 'ledger or surviving surface.' }, { name: 'offset', description: 'page offset.' }, { name: 'capturedThroughSeq', description: 'stable upper sequence from the preceding page.' }],
+        returns: 'a redacted page and completeness information.',
+      },
+      {
+        signature: '@Remote async sessionErrors(sessionId: string, turn?: number, offset?: number): Promise<InsightQueryPage<InsightErrorObservation>>',
+        description: 'Read failures including attempts followed by successful retries.',
+        parameters: [{ name: 'sessionId', description: 'account-owned Session identifier.' }, { name: 'turn', description: 'optional turn number.' }, { name: 'offset', description: 'page offset.' }],
+        returns: 'a redacted page of observed failures.',
+      },
+      {
+        signature: 'track<K extends keyof InsightEventMap>( eventName: K, attributes: InsightEventMap[K] & { user_id?: string }, timestamp: number = Date.now(), ): void',
+        description: 'Submit an approved Host event.',
+        parameters: [{ name: 'eventName', description: 'approved name.' }, { name: 'attributes', description: 'business fields; Host identity overrides caller attribution.' }, { name: 'timestamp', description: 'Unix-millisecond occurrence time.' }],
       },
     ],
   },
@@ -10164,8 +10228,56 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type IndexInjectionPlacement = \'head\' | \'body\';',
   },
   {
+    name: 'InsightAccountProfile',
+    declaration: 'export interface InsightAccountProfile {\n    readonly userId: string;\n    readonly environment: \'test\' | \'production\';\n    readonly productVersion: string;\n    readonly platform: string;\n}',
+  },
+  {
+    name: 'InsightAnalyticsEvent',
+    declaration: 'export type InsightAnalyticsEvent = {\n    [K in keyof InsightEventMap]: {\n        eventName: K;\n        attributes: InsightEventMap[K] & {\n            user_id?: string;\n        };\n        timestamp: number;\n        id: InsightAnalyticsEventId;\n    };\n}[keyof InsightEventMap];',
+  },
+  {
+    name: 'InsightAnalyticsEventId',
+    declaration: 'export type InsightAnalyticsEventId = Branded<\'InsightAnalyticsEventId\'>;',
+  },
+  {
+    name: 'InsightErrorObservation',
+    declaration: 'export interface InsightErrorObservation {\n    readonly time: number;\n    readonly source: \'session\' | \'runtime\';\n    readonly event: string;\n}',
+  },
+  {
+    name: 'InsightEventMap',
+    declaration: 'export interface InsightEventMap {\n    page_view: InsightPageView;\n    desktop_app_launch: {\n        dsh_version?: string;\n    };\n    desktop_upgrade_click: Record<never, never>;\n    desktop_upgrade_install_restart_click: Record<never, never>;\n    branch_session_click: ProductEventMap[\'branch_session_click\'];\n    sidebar_menu_click: Pick<ProductEventMap[\'sidebar_menu_click\'], \'menu_name\'>;\n    more_menu_item_click: ProductEventMap[\'more_menu_item_click\'];\n    send_button_click: ProductEventMap[\'send_button_click\'];\n    model_switch: ProductEventMap[\'model_switch\'];\n    thinking_level_switch: ProductEventMap[\'thinking_level_switch\'];\n    agent_preset_switch: ProductEventMap[\'agent_preset_switch\'];\n    plugin_add_button_click: Record<never, never>;\n    plugin_install_click: ProductEventMap[\'plugin_install_click\'];\n    install_plugin_result: ProductEventMap[\'install_plugin_result\'];\n    plugin_toggle: ProductEventMap[\'plugin_toggle\'];\n    confirm_uninstall_plugin: ProductEventMap[\'confirm_uninstall_plugin\'];\n}',
+  },
+  {
+    name: 'InsightMetricInput',
+    declaration: 'export interface InsightMetricInput {\n    readonly id?: InsightAnalyticsEventId;\n    readonly name: InsightMetricName;\n    readonly value: number;\n    readonly timestamp: number;\n    readonly attributes?: InsightTelemetryAttributes;\n}',
+  },
+  {
+    name: 'InsightMetricName',
+    declaration: 'export type InsightMetricName = \'main_window_visible_ms\' | \'session_load_ms\' | \'turn_duration_ms\' | \'crash_count\' | \'unclean_exit_count\' | \'main_process_rss_bytes\' | \'render_fps_p50\';',
+  },
+  {
+    name: 'InsightPageView',
+    declaration: 'export interface InsightPageView {\n    readonly page_name: \'skill_picker\' | \'skill_center\' | \'skill_detail\' | \'canvas\';\n    readonly surface: \'menu\' | \'main_panel\' | \'dialog\' | \'right_tab\';\n    readonly entry?: \'unknown\' | \'composer\' | \'skill_center\';\n    readonly target_id?: string;\n    readonly source?: \'official\' | \'account\' | \'shared\';\n    readonly option_count?: number;\n}',
+  },
+  {
+    name: 'InsightQueryPage',
+    declaration: 'export interface InsightQueryPage<T> {\n    readonly items: readonly T[];\n    readonly nextOffset?: number;\n    readonly incomplete: readonly string[];\n}',
+  },
+  {
+    name: 'InsightSessionPage',
+    declaration: 'export interface InsightSessionPage extends InsightQueryPage<string> {\n    readonly capturedThroughSeq: number | null;\n    readonly inheritedEventCount: number;\n}',
+  },
+  {
+    name: 'InsightSessionSummary',
+    declaration: 'export interface InsightSessionSummary {\n    readonly sessionId: string;\n    readonly createdAt: number;\n    readonly lastActivityAt: number;\n    readonly questionTurns: number;\n    readonly live: boolean;\n    readonly persisted: boolean;\n    readonly incomplete: boolean;\n}',
+  },
+  {
     name: 'InsightSkillId',
     declaration: 'export type InsightSkillId = Branded<\'InsightSkillId\'>;',
+  },
+  {
+    name: 'InsightTelemetryAttributes',
+    declaration: 'export type InsightTelemetryAttributes = Readonly<Record<string, string | number | boolean>>;',
   },
   {
     name: 'InspectOptions',

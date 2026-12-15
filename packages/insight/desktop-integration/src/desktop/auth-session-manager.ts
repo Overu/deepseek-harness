@@ -87,7 +87,7 @@ export class AuthSessionManager {
     return this.view
   }
 
-  /** Return the Main-only account identity associated with the active session.
+  /** Return the account identity associated with the active session.
    *
    * @returns The active account, if one is authenticated.
    */

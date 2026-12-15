@@ -9,6 +9,8 @@
 
 ```mermaid
 flowchart LR
+  pkg__insight_ai_product_analytics["@insight-ai/product-analytics"]
+  svc_insightAnalytics["ctx.insightAnalytics<br/>Insight product analytics"]
   pkg__insight_ai_skill_center["@insight-ai/skill-center"]
   svc_insightPlatformSkills["ctx.insightPlatformSkills<br/>Account platform skill installations"]
   pkg__insight_ai_desktop_integration["@insight-ai/desktop-integration"]
@@ -394,6 +396,7 @@ flowchart LR
   pkg_experimental_liveshare["experimental-liveshare"]
   svc_liveshareShares["ctx.liveshareShares<br/>Owner share management Remote"]
   pkg__insight_ai_desktop_integration --> svc_insightAccount
+  pkg__insight_ai_product_analytics --> svc_insightAnalytics
   pkg__insight_ai_skill_center --> svc_insightPlatformSkills
   pkg_action_cards --> svc_actionCards
   pkg_agent --> svc_agents
@@ -813,6 +816,7 @@ flowchart LR
 
 | ctx 键 | 角色 | 所属包 | 实现 | 直接消费方 | 配套插件 | 说明 |
 | --- | --- | --- | --- | --- | --- | --- |
+| `ctx.insightAnalytics` | `service` | `@insight-ai/product-analytics` | - | - | - | 根据统一的动态采集策略接收获准事件，为 Insight 发行版管理带认证的 OTLP 投递。 |
 | `ctx.insightPlatformSkills` | `service` | `@insight-ai/skill-center` | - | `@insight-ai/desktop-integration` | - | 管理账号本地安装记录和可取消的技能操作，仅向技能注册表注册已提交的内容。 |
 | `ctx.insightAccount` | `service` | `@insight-ai/desktop-integration` | - | - | - | 为可信 Host 插件提供有界且可取消的 Desktop Main 令牌访问，不暴露 Remote、浏览器或 HTTP 接口。 |
 | `ctx.deviceHub` | `service` | [`device-hub`](../packages/host/device-hub) | - | - | - | 将已认证的 Peer 与设备身份绑定，统计各设备的在线浏览器流，供所有者查看设备列表。 |

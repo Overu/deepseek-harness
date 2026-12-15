@@ -23,6 +23,7 @@ import { customSkillResourceProvider } from './custom-skill-resource.ts'
 import { platformSkillInstallationResourceProvider } from './skill-installation-resource.ts'
 import type { PlatformSkillInstallRequest, PlatformSkillOperationId, PlatformSkillRemovalRequest, SkillIdentity } from '../shared/skill-installation.ts'
 import type { InsightCustomSkillId } from '../shared/skill-inventory.ts'
+import type { InsightPageView } from '@insight-ai/desktop-integration/client'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
@@ -57,6 +58,7 @@ function registerSkillCenter(ctx: Context): void {
   ctx.effect(() => ctx.resources.register(platformSkillInstallationResourceProvider(ctx.remote.insightPlatformSkills)))
   const t = ctx.locale.bind(namespace)
   const notices = createSkillCenterToastSource()
+  const reportPageView = (view: InsightPageView): void => { ctx.get('insightAnalytics')?.track('page_view', view) }
   const installations = createSkillInstallationController({
     install: (request: PlatformSkillInstallRequest, signal?: AbortSignal) => ctx.remote.insightPlatformSkills.installSkill(request, signal),
     cancel: (operationId: PlatformSkillOperationId) => ctx.remote.insightPlatformSkills.cancel(operationId),
@@ -66,6 +68,7 @@ function registerSkillCenter(ctx: Context): void {
     name: 'main', key: panelId, locale: namespace,
     inject: () => ({
       report: notices.report,
+      reportPageView,
       installations,
       hooks: { revision: installations.hooks.revision },
       remove: (request: PlatformSkillRemovalRequest, signal?: AbortSignal) => ctx.remote.insightPlatformSkills.removeSkill(request, signal),
@@ -103,6 +106,7 @@ function registerSkillCenter(ctx: Context): void {
     name: 'conversation.input.left', id: 'insight-skills', order: -100, locale: namespace,
     inject: (): InsightSkillPickerInjected => ({
       openSkillCenter: () => { ctx.layout.selectPanel(panelId) },
+      reportPageView,
       loadInventory: async (sessionId, signal) => {
         const result = await ctx.remote.insightSkills.list({ sessionId }, signal)
         if (!result.ok) throw new Error(result.error.message)

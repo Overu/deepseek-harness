@@ -57,6 +57,9 @@
     },
     {
       "path": "../../util/error"
+    },
+    {
+      "path": "../product-analytics/tsconfig.host.json"
     }
   ]
 }

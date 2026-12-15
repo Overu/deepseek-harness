@@ -5,6 +5,7 @@ import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-cli
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-resources/client'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
+import { usePageView, type InsightPageView } from '@insight-ai/desktop-integration/client'
 import type { InstalledPlatformSkill, PlatformSkillRemovalRequest, PlatformSkillSnapshot } from '../shared/skill-installation.ts'
 import type { InsightCustomSkillEntry, InsightCustomSkillId } from '../shared/skill-inventory.ts'
 import { SkillDetailModal } from './SkillDetailModal.tsx'
@@ -23,6 +24,7 @@ import styles from './SkillCenterPage.module.css'
 type SkillCenterPageProps = PropsRuntime<'main'> & PropsLocale<'insight.skillCenter'>
   & InjectFace<Pick<SkillCenterToastSource, 'report'> & {
     readonly installations: SkillInstallationController
+    readonly reportPageView?: (view: InsightPageView) => void
     readonly hooks: Pick<SkillInstallationController['hooks'], 'revision'>
     readonly remove: (
       this: void,
@@ -40,7 +42,7 @@ type SkillSource = 'official' | 'custom'
  * @returns the skill center page.
  */
 export function SkillCenterPage({
-  t, report, installations, remove, removeCustom, useResource, useRevision,
+  t, report, installations, remove, removeCustom, useResource, useRevision, reportPageView,
 }: SkillCenterPageProps): ReactNode {
   const [draft, setDraft] = useState('')
   const [query, setQuery] = useState('')
@@ -81,6 +83,12 @@ export function SkillCenterPage({
   const selectedCurrent = selected !== null && selected.source === undefined
     ? allSkills.find(skill => skill.key === selected.key) ?? null
     : selected
+  usePageView(reportPageView, { page_name: 'skill_center', surface: 'main_panel', entry: 'unknown' })
+  usePageView(reportPageView, selectedCurrent === null ? undefined : {
+    page_name: 'skill_detail', surface: 'dialog', entry: 'skill_center', source: selectedCurrent.source ?? 'official',
+    ...(selectedCurrent.source === undefined && catalogSkills.some(skill => skill.id === selectedCurrent.skill.id)
+      ? { target_id: selectedCurrent.skill.id } : {}),
+  }, selectedCurrent?.key)
   useEffect(() => {
     const timer = window.setTimeout(() => { setQuery(draft) }, 250)
     return () => { window.clearTimeout(timer) }

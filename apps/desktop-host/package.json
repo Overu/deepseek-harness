@@ -38,6 +38,7 @@
     "@insight-ai/desktop-integration": "workspace:*",
     "@insight-ai/skill-center": "workspace:~",
     "@insight-ai/builtin-skill-extensions": "workspace:~",
+    "@insight-ai/product-analytics": "workspace:~",
     "@deepseek-ai/dsh-shared-texture": "workspace:*",
     "@deepseek-ai/dsh-remote-config": "workspace:*"
   },

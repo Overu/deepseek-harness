@@ -7,6 +7,7 @@ export const INSIGHT_PRODUCT_PACKAGES: Readonly<Record<string, string>> = {
   'packages/insight/media-upload': '@insight-ai/desktop-media-upload-plugin',
   'packages/insight/memory-evolve': 'dsh-memory-evolve',
   'packages/insight/prompt-enhance': 'dsh-prompt-enhance',
+  'packages/insight/product-analytics': '@insight-ai/product-analytics',
   'packages/insight/skill-center': '@insight-ai/skill-center',
   'packages/insight/builtin-skill-extensions': '@insight-ai/builtin-skill-extensions',
 }
@@ -17,12 +18,20 @@ export const INSIGHT_PRODUCT_ROLES = {
   'packages/insight/media-upload': { category: 'insight-product', reason: 'Required authenticated attachment upload tool for the Insight Desktop distribution.' },
   'packages/insight/memory-evolve': { category: 'insight-product', reason: 'Fixed private memory source for the Insight distribution.' },
   'packages/insight/prompt-enhance': { category: 'insight-product', reason: 'Fixed private composer enhancement source for the Insight distribution.' },
+  'packages/insight/product-analytics': { category: 'insight-product', reason: 'Product event collection and authenticated OTLP delivery for the Insight distribution.' },
   'packages/insight/skill-center': { category: 'insight-product', reason: 'Required account platform skill management for the Insight distribution.' },
   'packages/insight/builtin-skill-extensions': { category: 'insight-product', reason: 'Required built-in skill workflow guidance for the Insight Desktop distribution.' },
 } as const
 
 /** Product services in the generated relationship graph. */
 export const INSIGHT_SERVICE_ROLES = [
+  {
+    key: 'insightAnalytics',
+    pkg: '@insight-ai/product-analytics',
+    title: 'Insight product analytics',
+    mode: 'service',
+    note: 'Accepts approved events under one live collection policy and owns authenticated OTLP delivery for the Insight distribution.',
+  },
   {
     key: 'insightPlatformSkills',
     pkg: '@insight-ai/skill-center',
@@ -42,12 +51,22 @@ export const INSIGHT_SERVICE_ROLES = [
 
 /** Documentation owners for product services. */
 export const INSIGHT_SERVICE_PAGES = {
+  insightAnalytics: 'insight.md',
   insightAccount: 'insight.md',
   insightPlatformSkills: 'insight.md',
 } as const
 
-/** Documentation owners for platform skill types. */
+/** Documentation owners for Insight service types. */
 export const INSIGHT_TYPE_PAGES = {
+  InsightAccountProfile: 'insight.md',
+  InsightMetricInput: 'insight.md',
+  InsightQueryPage: 'insight.md',
+  InsightSessionSummary: 'insight.md',
+  InsightSessionPage: 'insight.md',
+  InsightErrorObservation: 'insight.md',
+  InsightAnalyticsEvent: 'insight.md',
+  InsightAnalyticsEventId: 'insight.md',
+  InsightEventMap: 'insight.md',
   InsightSkillId: 'insight.md',
   SkillIdentity: 'insight.md',
   PlatformSkillKey: 'insight.md',
@@ -62,6 +81,10 @@ export const INSIGHT_TYPE_PAGES = {
 
 /** Runtime imports that must share the installed Host instance. */
 export const INSIGHT_PEER_EXPORTS = {
+  // Main uses the installed sender. Host capture shares the active telemetry service and workspace schema.
+  '@insight-ai/product-analytics/desktop': ['createInsightDesktopTelemetry'],
+  '@deepseek-ai/dsh-session-telemetry': ['SessionTelemetryBackend'],
+  '@deepseek-ai/dsh-workspace': ['workspaceDomainState'],
   // Product skill providers share the Host's filesystem implementation and lifecycle.
   '@deepseek-ai/dsh-skill-filesystem': ['FileSystemSkillProvider'],
   // The managed Gateway shares the Host's adapter classes, errors, and model-profile resolution.

@@ -38,6 +38,8 @@ kind: "package-bundle"
 
 iframe 从 `canvas-app` 构建；guidance 归本包拥有。[upstream.json](upstream.json) 记录源码输入和保留的标识。
 
+当[产品分析](../product-analytics/README.zh.md#use-this-package)允许采集时，可见的画布侧栏页签通过 `page_view` 上报画布 ID，入口来源记为未知；iframe 加载不产生额外曝光。
+
 <a id="understand-the-implementation"></a>
 ## 理解实现
 

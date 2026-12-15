@@ -272,6 +272,7 @@ const testPlugins = () => [
   standardDecoratorPlugin(),
   sourceRemotePlugin(import.meta.dirname, '@deepseek-ai/dsh-device-hub'),
   sourceRemotePlugin(import.meta.dirname, '@deepseek-ai/dsh-client-remote-connection'),
+  sourceRemotePlugin(import.meta.dirname, '@insight-ai/product-analytics'),
 ]
 
 export default defineConfig({

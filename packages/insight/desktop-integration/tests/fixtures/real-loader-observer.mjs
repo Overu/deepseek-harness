@@ -10,6 +10,7 @@ const requiredBundleNames = [
   'dsh-memory-evolve',
   'dsh-prompt-enhance',
   '@insight-ai/skill-center',
+  '@insight-ai/product-analytics',
   '@insight-ai/builtin-skill-extensions',
 ]
 

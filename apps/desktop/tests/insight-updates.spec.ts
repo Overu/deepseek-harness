@@ -22,6 +22,8 @@ const fixture = await vi.hoisted(async () => {
     }>,
   }
   const controller = {
+    bindAnalyticsAccount: vi.fn(),
+    recordInstallRestart: vi.fn(),
     automaticCheck: vi.fn(async () => {}), updateState: vi.fn(), dispose: vi.fn(), snapshot: { phase: 'idle' },
     checkForUpdates: vi.fn(async () => {}), checkCandidate: vi.fn(async () => {}), download: vi.fn(async () => {}),
     install: vi.fn(async () => {}), fullInstaller: vi.fn(async () => {}), skip: vi.fn(async () => {}),
@@ -114,7 +116,8 @@ beforeEach(() => {
   fixture.menu.setApplicationMenu.mockReset(); fixture.menu.buildFromTemplate.mockClear()
   vi.mocked(resolveInsightUpdate).mockReset()
   vi.mocked(insightUpdateFeed).mockClear()
-  for (const method of [fixture.controller.automaticCheck, fixture.controller.updateState, fixture.controller.dispose,
+  for (const method of [fixture.controller.bindAnalyticsAccount, fixture.controller.recordInstallRestart,
+    fixture.controller.automaticCheck, fixture.controller.updateState, fixture.controller.dispose,
     fixture.controller.checkForUpdates, fixture.controller.checkCandidate, fixture.controller.download, fixture.controller.install,
     fixture.controller.fullInstaller, fixture.controller.skip]) method.mockReset()
   fixture.controller.automaticCheck.mockResolvedValue(undefined)
@@ -147,7 +150,9 @@ describe('Insight desktop updates', () => {
     service.beginWorkspace()
     const publish = vi.fn((state: DesktopUpdateState) => state)
     const restart = vi.fn(async () => true)
-    service.bindWorkspace(publish, restart)
+    const readAccount = () => ({ userId: 'profile-user', environment: 'test' })
+    service.bindWorkspace(publish, restart, readAccount)
+    expect(fixture.controller.bindAnalyticsAccount).toHaveBeenCalledWith(readAccount)
     expect(fixture.coordinator.instances).toHaveLength(1)
     expect(publish).toHaveBeenCalledWith({ phase: 'idle' })
   })
