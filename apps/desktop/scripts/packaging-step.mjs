@@ -1,6 +1,6 @@
 /** Record in-process and Apple-tool phases in the same journal as packaging subprocesses. */
 import { randomUUID } from 'node:crypto'
-import { recordPackagingEvent, packagingOutputRedactor } from './packaging-run.mjs'
+import { recordPackagingEvent, packagingOutputRedactor, packagingSecrets } from './packaging-run.mjs'
 
 /**
  * Persist a phase outcome, including nested failure details, without logging arguments or environments.
@@ -10,7 +10,7 @@ import { recordPackagingEvent, packagingOutputRedactor } from './packaging-run.m
  * @param {readonly string[]} secrets Credential values removed from errors.
  * @returns {Promise<unknown>} Action result; logging failures also reject the phase.
  */
-export async function packagingStep(directory, stage, action, secrets = Object.entries(process.env).filter(([name]) => /KEY|SECRET|TOKEN|PASSWORD|APPLE_ID/iu.test(name)).map(([, value]) => value ?? '')) {
+export async function packagingStep(directory, stage, action, secrets = packagingSecrets(process.env)) {
   if (directory === undefined) return action()
   const stageId = randomUUID()
   const started = performance.now()

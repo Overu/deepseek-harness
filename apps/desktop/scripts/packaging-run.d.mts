@@ -1,4 +1,10 @@
 /**
+ * Collect credentials to redact from child output and in-process errors.
+ * @param environment Packaging stage environment.
+ * @returns Nonempty credential values.
+ */
+export function packagingSecrets(environment: NodeJS.ProcessEnv): string[]
+/**
  * Persist one credential-free packaging event before its operation.
  * @param directory Private run directory.
  * @param event Whitelisted fields, excluding arguments and environments.
