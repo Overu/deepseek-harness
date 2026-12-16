@@ -7,7 +7,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
+import { isDeepStrictEqual, promisify } from 'node:util'
 import { readAsar } from 'app-builder-lib/out/asar/asar.js'
 import {
   resolveDesktopAppId,
@@ -74,6 +74,12 @@ export function createElectronBuilderConfig(
   }
   const unsigned = env.DSH_DESKTOP_UNSIGNED === '1'
   const insight = resolveInsightPackaging(env, resolvedPlatform, resolvedArch, { requireNativeTarget: !unsigned })
+  const analytics = {}
+  if (insight !== undefined) {
+    if (env.DSH_INSIGHT_ANALYTICS_OTLP_URL?.trim()) analytics.endpoint = env.DSH_INSIGHT_ANALYTICS_OTLP_URL
+    if (env.DSH_INSIGHT_ANALYTICS_AUTHORIZATION?.trim()) analytics.authorization = env.DSH_INSIGHT_ANALYTICS_AUTHORIZATION
+  }
+  const packagedAnalytics = Object.keys(analytics).length === 0 ? undefined : analytics
   const insightRc = env.DSH_INSIGHT_RC_BUILD === '1'
   if (insightRc && insight === undefined) throw new Error('desktop package: internal RC requires the Insight product')
   const appId = insight === undefined ? resolveDesktopAppId(env) : insight.appId
@@ -239,6 +245,11 @@ export function createElectronBuilderConfig(
       writeUpdateInfo: false,
     },
     beforePack: async context => {
+      // Add collector settings after electron-builder writes its effective configuration to disk.
+      if (packagedAnalytics !== undefined) {
+        const config = context.packager.config
+        config.extraMetadata = { ...config.extraMetadata, dshInsightAnalytics: { ...packagedAnalytics } }
+      }
       await verifySharedTextureAddons(fileURLToPath(new URL('..', import.meta.url)), { platform: resolvedPlatform, arch: resolvedArch })
       const office = await officePackageDirectories(buildPaths.dsh, { platform: resolvedPlatform, arch: resolvedArch })
       const patterns = office.map(directory => `**/${relative(buildPaths.dsh, directory).split(sep).join('/')}/**/*`)
@@ -262,6 +273,10 @@ export function createElectronBuilderConfig(
         if (main.includes('--insight-rc-service-environment=') !== insight.developerControls
           || main.includes('开发者选项') !== insight.developerControls) {
           throw new Error('desktop package: assembled Insight application does not match its RC build selection')
+        }
+        const manifest = await archive.readJson('package.json')
+        if (!isDeepStrictEqual(manifest.dshInsightAnalytics, packagedAnalytics)) {
+          throw new Error('desktop package: assembled Insight analytics settings differ from build inputs')
         }
       }
       if (resolvedPlatform === 'darwin' && update !== undefined) {

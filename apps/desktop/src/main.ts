@@ -86,8 +86,8 @@ import { DesktopQuitConfirmation } from './quit-confirmation.ts'
 import { DesktopTray } from './tray.ts'
 import { DesktopBackgroundNotice } from './background-notice.ts'
 
-const desktopProduct = resolveDesktopProduct({ isPackaged: app.isPackaged,
-  manifest: JSON.parse(readFileSync(join(app.getAppPath(), 'package.json'), 'utf8')), environment: process.env })
+const desktopManifest: unknown = JSON.parse(readFileSync(join(app.getAppPath(), 'package.json'), 'utf8'))
+const desktopProduct = resolveDesktopProduct({ isPackaged: app.isPackaged, manifest: desktopManifest, environment: process.env })
 if (desktopProduct.kind === 'insight') {
   app.setName(`${desktopProduct.productName}${app.isPackaged ? '' : ' Dev'}`)
   app.setPath('userData', !app.isPackaged && process.env.DSH_DESKTOP_USER_DATA_DIR !== undefined
@@ -1835,6 +1835,19 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
   publishUpdate(updateState)
 }
 
+function applyPackagedAnalytics(manifest: unknown): void {
+  // Never send a packaged credential to a collector selected by the launch environment.
+  if (process.env.DSH_INSIGHT_ANALYTICS_OTLP_URL !== undefined || process.env.DSH_INSIGHT_ANALYTICS_AUTHORIZATION !== undefined
+    || process.env.DSH_INSIGHT_ANALYTICS_METRICS_URL !== undefined) return
+  if (typeof manifest !== 'object' || manifest === null || !('dshInsightAnalytics' in manifest)) return
+  const settings = manifest.dshInsightAnalytics
+  if (typeof settings !== 'object' || settings === null || !('endpoint' in settings) || !('authorization' in settings)) return
+  const { endpoint, authorization } = settings
+  if (typeof endpoint !== 'string' || !endpoint.trim() || typeof authorization !== 'string' || !authorization.trim()) return
+  process.env.DSH_INSIGHT_ANALYTICS_OTLP_URL = endpoint
+  process.env.DSH_INSIGHT_ANALYTICS_AUTHORIZATION = authorization
+}
+
 const ownsDesktopInstance = claimDesktopSingleInstance(app, () => { focusPrimaryWindow() })
 
 if (ownsDesktopInstance) void app.whenReady().then(async () => {
@@ -1843,6 +1856,7 @@ if (ownsDesktopInstance) void app.whenReady().then(async () => {
   const environmentOverride = insightDeveloperEnabled ? insightDeveloper.launchEnvironment() : undefined
   const environment = environmentOverride ?? resolveAuthEnvironment({ packaged: app.isPackaged })
   process.env.DSH_INSIGHT_SERVICE_ENVIRONMENT = environment.name
+  if (app.isPackaged) applyPackagedAnalytics(desktopManifest)
   const insightUpdates = await createInsightDesktopUpdates()
   const context = await prepareInsightDesktop(desktopProduct, desktopClientVersion(), (callback) => { focusPrimaryWindow = callback },
     environmentOverride,
