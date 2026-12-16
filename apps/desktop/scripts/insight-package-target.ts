@@ -25,6 +25,9 @@ export function packageVariant(
 ): NodeJS.ProcessEnv {
   const selected = Object.fromEntries(Object.entries(environment)
     .filter(([name]) => name.toUpperCase() !== 'DSH_INSIGHT_RC_BUILD'))
+  for (const name of ['DSH_INSIGHT_ANALYTICS_OTLP_URL', 'DSH_INSIGHT_ANALYTICS_AUTHORIZATION']) {
+    if (selected[name] === '') delete selected[name]
+  }
   if (invocation.insightRc) {
     selected.DSH_INSIGHT_RC_BUILD = '1'
     selected.DSH_DESKTOP_PRODUCT = 'insight'

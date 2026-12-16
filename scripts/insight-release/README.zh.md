@@ -33,6 +33,8 @@
 
 GitHub 的 `desktop-release` environment 必须允许 RC 打包使用的来源分支；这些分支会接收既有 macOS 签名和公证凭据。签名准备步骤接收 P12 密码和 Apple API 值，在 `RUNNER_TEMP` 下写入私有文件，只向后续步骤导出文件路径，并在 `always()` 清理步骤删除该私有目录。正常构建必须完成 DSH 签名、公证和打包检查，收集器之后才能记录 `distribution`。显式调试选项记录 `debug-signed`，只创建 draft 调试 Release，不能通过 OSS 发布器。
 
+只有安装包构建步骤接收 `desktop-release` 中可选的变量 `DSH_INSIGHT_ANALYTICS_OTLP_URL` 和密钥 `DSH_INSIGHT_ANALYTICS_AUTHORIZATION`。打包命令逐项忽略空值。这些构建输入不会配置安装后的应用。[产品分析](../../packages/insight/product-analytics/README.zh.md#use-this-package)在启动时读取这两项设置。
+
 Windows job 受产品门控，并按 Insight 产品决定不使用 Authenticode。它仍执行既有 DSH runtime 与打包检查，并生成精确目标 manifest、大小和 SHA-512 输入，后续由已签名更新文档覆盖。正常正式版 Release 要求三个 job 都成功产生制品，工作流不会伪造缺失的 Windows 目标。
 
 正常单目标运行只生成对应架构的 Actions artifact；只有正常全目标运行才可创建公开 Release。finalizer 先创建或复用 draft，上传全部预期附件，只允许重试同名 GitHub `starter` 附件，重新下载每个附件校验大小和 SHA-512，最后才公开已校验 draft。finalize job 使用隔离发布运行时，不重复安装全仓依赖。

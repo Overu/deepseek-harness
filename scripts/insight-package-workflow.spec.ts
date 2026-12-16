@@ -13,6 +13,8 @@ const workflow = yaml.load(await readFile(resolve(root, '.github/workflows/insig
   } } }
   jobs: Record<'validate-input' | 'aggregate-checks' | 'arm64' | 'x64' | 'windows' | 'finalize-release', {
     if?: string
+    environment?: string
+    env?: Record<string, string>
     needs: string | string[]
     'runs-on': string
     permissions?: { contents?: string }
@@ -44,6 +46,24 @@ it('validates branch and version before any platform package or Release job', ()
   expect(workflow.jobs['finalize-release'].if).toContain("needs.validate-input.result == 'success'")
   for (const name of ['arm64', 'x64', 'windows', 'finalize-release'] as const) {
     expect(workflow.jobs[name].steps.some(step => step.run?.includes('git rev-parse HEAD'))).toBe(true)
+  }
+})
+
+it('passes optional analytics settings only to Insight installer commands', () => {
+  const settings = {
+    DSH_INSIGHT_ANALYTICS_OTLP_URL: '${{ vars.DSH_INSIGHT_ANALYTICS_OTLP_URL }}',
+    DSH_INSIGHT_ANALYTICS_AUTHORIZATION: '${{ secrets.DSH_INSIGHT_ANALYTICS_AUTHORIZATION }}',
+  }
+  for (const [name, job] of Object.entries(workflow.jobs)) {
+    const buildsInstaller = ['arm64', 'x64', 'windows'].includes(name)
+    if (buildsInstaller) expect(job.environment).toBe('desktop-release')
+    expect(JSON.stringify(job.env ?? {})).not.toContain('DSH_INSIGHT_ANALYTICS_')
+    const consumers = job.steps.filter(step => JSON.stringify(step).includes('DSH_INSIGHT_ANALYTICS_'))
+    expect(consumers).toHaveLength(buildsInstaller ? 1 : 0)
+    if (buildsInstaller) {
+      expect(consumers[0]?.run).toContain('pnpm run package:desktop:')
+      expect(consumers[0]?.env).toEqual(settings)
+    }
   }
 })
 
