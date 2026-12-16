@@ -41,7 +41,7 @@ Windows job 受产品门控，并按 Insight 产品决定不使用 Authenticode�
 
 来源记录不绑定 GitHub 的 rerun attempt 计数。旧记录可以包含用于审计展示的正整数 attempt，但读取器不把它用于来源授权。最终附件回读或 Release 最后更新失败时，可以在当前 run 已成功完成后重跑失败 job，并在相同 run id 下复用相同 native 字节；不会重新构建、签名或公证应用。记录中的 `qualification` 字段仍为 `distribution` 或 `debug-signed`；它用于区分打包产物类型，不代表 Windows 升级结果。
 
-macOS 26 任务使用 Xcode 26.6 一次构建 arm64 和 x64 两种架构的 Computer Use 辅助程序，并分别签名和公证。两个 macOS 安装包任务通过制品 ID 下载同一份归档，在打包前校验源码摘要和构建标识。arm64 安装包使用 macOS 15 和 Xcode 26.3。
+macOS 26 辅助程序任务使用 Xcode 26.6 一次构建 arm64 和 x64 两种架构的 Computer Use 辅助程序，并分别签名和公证。两个 macOS 安装包任务通过制品 ID 下载同一份归档，在打包前校验源码摘要和构建标识。arm64 安装包使用 macOS 26 和 Xcode 26.3。
 
 -----
 

@@ -162,6 +162,8 @@ it('builds both notarized helpers once and binds each macOS installer to the sam
   expect(helper.if).toBe("inputs.target != 'windows'")
   expect(helper['runs-on']).toBe('macos-26')
   expect(helper.env?.DEVELOPER_DIR).toBe('/Applications/Xcode_26.6.app/Contents/Developer')
+  expect(workflow.jobs.arm64['runs-on']).toBe('macos-26')
+  expect(workflow.jobs.arm64.env?.DEVELOPER_DIR).toBe('/Applications/Xcode_26.3.app/Contents/Developer')
   expect(helper.steps.find(step => step.uses?.startsWith('actions/checkout@'))?.with?.ref).toBe('${{ github.sha }}')
   expect(helper.steps.find(step => step.id === 'inputs')?.run).toBe('node scripts/cua-helper/build-inputs.ts')
   const build = helper.steps.find(step => step.run?.includes('scripts/cua-helper/package.ts --out dist/cua-helper'))
