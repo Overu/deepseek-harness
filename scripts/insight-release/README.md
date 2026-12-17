@@ -41,7 +41,9 @@ A normal single-target run stops after its architecture-specific Actions artifac
 
 The source record does not bind GitHub's rerun-attempt counter. A legacy record may contain a positive attempt number for audit display, but readers do not use it as source authorization. If final attachment readback or the final Release update fails, rerunning the failed job can reuse the same native bytes under the same run id after the current run is completed successfully; it does not rebuild, re-sign, or re-notarize the application. The record's `qualification` field remains `distribution` or `debug-signed`; it classifies package output and is not a Windows upgrade result.
 
-The macOS 26 helper job uses Xcode 26.6 to build, sign and notarize the arm64 and x64 Computer Use helpers together. Both macOS installer jobs download the same archive by artifact ID and verify its source digest and build key before packaging. The arm64 installer uses macOS 26 with Xcode 26.3.
+The macOS 26 helper job uses Xcode 26.6 to build, sign and notarize the arm64 and x64 Computer Use helpers together. Both macOS installer jobs download the same archive by artifact ID and verify its source digest and build key before packaging. Both installers use Apple Silicon with macOS 26 and Xcode 26.3. The x64 job checks Rosetta before installation and keeps the build tools native while targeting Intel.
+
+Use one release branch for successive RCs. GitHub restores caches from the current or default branch. Only the helper saves the macOS workspace pnpm store, which both installers restore. Electron and runtime caches stay separate per target. A changed key can reuse earlier downloads for the same target. Each job still installs from the frozen lockfile.
 
 -----
 

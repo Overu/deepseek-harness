@@ -197,3 +197,41 @@ it('checks the Windows capture helper protocol', () => {
   expect(workflow.jobs.windows.steps.find(step => step.name === 'Check the built capture helper protocol')?.run)
     .toBe('node --test packages/computer-use/app-cast/native/tests/protocol.test.mjs')
 })
+
+it('checks Rosetta on Apple Silicon before installing dependencies and still packages Intel binaries', () => {
+  const intel = workflow.jobs.x64
+  expect(intel['runs-on']).toBe('macos-26')
+  expect(intel.env?.DEVELOPER_DIR).toBe(workflow.jobs.arm64.env?.DEVELOPER_DIR)
+  expect(intel.env?.INSIGHT_MACOS_TARGET).toBe('mac-x64')
+  const rosetta = intel.steps.findIndex(step => step.run?.includes('arch -x86_64 /usr/bin/true'))
+  expect(rosetta).toBeGreaterThanOrEqual(0)
+  expect(intel.steps[rosetta]?.run).toContain('test "$(uname -m)" = arm64')
+  expect(rosetta).toBeLessThan(intel.steps.findIndex(step => step.id === 'dependencies'))
+  expect(intel.steps.find(step => step.name === 'Build signed Insight installers')?.run)
+    .toContain('pnpm run package:desktop:mac:x64')
+})
+
+it('shares the host pnpm store through the helper and isolates runtime downloads by target', () => {
+  for (const name of ['cua-helper', 'arm64', 'x64'] as const) {
+    const { steps } = workflow.jobs[name]
+    const store = steps.findIndex(step => step.id === 'store')
+    expect(steps[store]?.run).toContain('test "$(node -p process.arch)" = arm64')
+    expect(steps[store]?.run).toContain('pnpm store path --silent')
+    expect(steps.find(step => step.uses?.startsWith('actions/setup-node@'))?.with)
+      .toEqual({ 'node-version': '24', 'package-manager-cache': false })
+    const cache = steps.findIndex(step => step.with?.path === '${{ steps.store.outputs.path }}')
+    expect(cache).toBeGreaterThan(store)
+    expect(cache).toBeLessThan(steps.findIndex(step => step.name === 'Install locked dependencies'))
+    expect(steps[cache]?.uses).toMatch(name === 'cua-helper' ? /^actions\/cache@/u : /^actions\/cache\/restore@/u)
+    expect(steps[cache]?.with).toMatchObject({
+      'key': "node-cache-macOS-arm64-pnpm-${{ hashFiles('pnpm-lock.yaml') }}",
+      'restore-keys': 'node-cache-macOS-arm64-pnpm-',
+    })
+  }
+  for (const [job, target] of [['arm64', 'macos-arm64'], ['x64', 'macos-x64'], ['windows', 'windows-x64']] as const) {
+    const cache = workflow.jobs[job].steps.find(step => step.name === 'Restore Electron and Desktop runtime caches')
+    const prefix = `insight-${target}-`
+    expect(cache?.with?.key).toBe(prefix + "${{ hashFiles('pnpm-lock.yaml', 'apps/desktop/package.json') }}")
+    expect(cache?.with?.['restore-keys']).toBe(prefix)
+  }
+})
