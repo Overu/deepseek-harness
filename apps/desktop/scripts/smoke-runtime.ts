@@ -19,7 +19,7 @@ const OFFICE_SKILLS = ['office']
  * @param target - Architecture and platform of the Electron under test.
  * @param product - Desktop product selected by the packaging environment.
  * @param host - Native packaging process.
- * @returns Private profile patch and deadlines for the Host and Office probes.
+ * @returns Private profile patch and deadlines for the payload, Host and Office probes.
  */
 export function runtimeSmokeSettings(
   target: Pick<DesktopRuntimeDescriptor, 'platform' | 'arch'>,
@@ -33,12 +33,14 @@ export function runtimeSmokeSettings(
     const requestOverheadMs = 60_000
     return {
       patch: web + `- id: office-kit\n  config:\n    timeoutMs: ${officeMs}\n`,
-      readyMs: 240_000,
+      payloadMs: 900_000,
+      payloadArgs: ['--rosetta'],
+      processMs: 240_000,
       conversionMs: officeMs + requestOverheadMs,
       operationsMs: 3 * officeMs + requestOverheadMs,
     }
   }
-  return { patch: web, readyMs: 120_000, conversionMs: 120_000, operationsMs: 240_000 }
+  return { patch: web, payloadMs: 120_000, payloadArgs: [], processMs: 120_000, conversionMs: 120_000, operationsMs: 240_000 }
 }
 
 /**
@@ -65,6 +67,7 @@ export function assertOfficeSkillsLoadable(results: ReadonlyArray<{ readonly nam
 export async function smokeDesktopRuntime(
   root: string, node: string, runtime: DesktopRuntimeDescriptor, environment: NodeJS.ProcessEnv, resourcesRuntime: string,
 ): Promise<void> {
+  const settings = runtimeSmokeSettings(runtime, environment.DSH_DESKTOP_PRODUCT)
   const home = mkdtempSync(join(tmpdir(), 'dsh-desktop-smoke-'))
   const profile = join(home, 'profiles', 'desktop')
   const hostEnvironment = {
@@ -103,7 +106,7 @@ export function apply(ctx) {
     const cli = join(root, 'node_modules', '@deepseek-ai', 'dsh-desktop-host', 'lib', 'cli.js')
     const runCli = (args: string[]) => promisify(execFile)(node,
       ['--expose-internals', cli, 'plugin', '--profile', 'desktop', ...args],
-      { cwd: home, env: { ...hostEnvironment, ELECTRON_RUN_AS_NODE: '1' }, timeout: 120_000, windowsHide: true })
+      { cwd: home, env: { ...hostEnvironment, ELECTRON_RUN_AS_NODE: '1' }, timeout: settings.processMs, windowsHide: true })
     await runCli(['add', `file:${installedPlugin}`, '--offline', '--ignore-scripts'])
     const installedEntry = join(profile, 'node_modules', installedName, 'index.js')
     if (readFileSync(installedEntry, 'utf8') !== readFileSync(join(installedPlugin, 'index.js'), 'utf8')) {
@@ -116,7 +119,7 @@ export function apply(ctx) {
     const dependencies = workspaceDependencyPaths(primary, await readPrimaryRuntime(primary))
     await promisify(execFile)(dependencies.python, ['-I', '-B',
       fileURLToPath(new URL('../tests/fixtures/office-conversion-inputs.py', import.meta.url)), home],
-    { env: environment, timeout: 120_000, windowsHide: true })
+    { env: environment, timeout: settings.processMs, windowsHide: true })
     const inputs = ['docx', 'xlsx', 'pptx'].map(extension => ({ extension,
       bytes: readFileSync(join(home, `input.${extension}`)).toString('base64') }))
     const cordis = runtime.sharedPackages.find(entry => entry.name === '@deepseek-ai/cordis')
@@ -208,10 +211,9 @@ export function apply(ctx) {
     manifest.dependencies = { ...manifest.dependencies, [pluginName]: `file:${plugin}` }
     manifest.dsh.profile.bundles.push(pluginName)
     writeFileSync(join(profile, 'package.json'), JSON.stringify(manifest))
-    const settings = runtimeSmokeSettings(runtime, environment.DSH_DESKTOP_PRODUCT)
     writeFileSync(join(profile, 'cordis.patch.yml'), settings.patch)
     const ready = await Promise.race([host.start(), new Promise<never>((_, reject) => {
-      timer = setTimeout(() => { reject(new Error(`desktop runtime: Host readiness exceeded ${settings.readyMs} ms`)) }, settings.readyMs)
+      timer = setTimeout(() => { reject(new Error(`desktop runtime: Host readiness exceeded ${settings.processMs} ms`)) }, settings.processMs)
     })])
     clearTimeout(timer)
     const cookie = ready.authenticationCookie
@@ -222,14 +224,14 @@ export function apply(ctx) {
     const pluginResponse = await fetch(new URL('/desktop-smoke', ready.url), { headers: { cookie } })
     if (await pluginResponse.text() !== 'plugin route ready') throw new Error('desktop runtime: plugin HTTP route failed')
     const installation = await fetch(new URL('/desktop-smoke-install', ready.url), {
-      headers: { cookie }, signal: AbortSignal.timeout(120_000),
+      headers: { cookie }, signal: AbortSignal.timeout(settings.processMs),
     })
     const installationResult = await installation.text()
     const installed = await fetch(new URL('/desktop-smoke-installed', ready.url), { headers: { cookie } })
     if (!installation.ok || !installed.ok || await installed.text() !== 'installed plugin ready') {
       throw new Error(`desktop runtime: bundled pnpm plugin installation failed: ${installationResult}`)
     }
-    const skills = await fetch(new URL('/desktop-smoke-skills', ready.url), { headers: { cookie }, signal: AbortSignal.timeout(120_000) })
+    const skills = await fetch(new URL('/desktop-smoke-skills', ready.url), { headers: { cookie }, signal: AbortSignal.timeout(settings.processMs) })
     if (!skills.ok) throw new Error(`desktop runtime: Office skill loading failed: ${await skills.text()}`)
     const loadedSkills = await skills.json() as { name: string; bytes: number }[]
     assertOfficeSkillsLoadable(loadedSkills)

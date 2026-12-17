@@ -12,6 +12,7 @@ import { checkPnpm } from './pnpm-smoke.mjs'
 
 const runtime = process.argv[2]
 assert.ok(runtime, 'Pass the filtered resources/dsh directory')
+const processTimeoutMs = process.argv[4] === '--rosetta' ? 120_000 : 45_000
 const root = resolve(runtime)
 const descriptor = JSON.parse(readFileSync(join(root, 'desktop-runtime.json'), 'utf8'))
 assert.equal(process.versions.node, descriptor.release.nodeVersion, 'Run with the Electron Node runtime version')
@@ -56,8 +57,8 @@ async function checkPty() {
     const deadline = new Promise((_, reject) => {
       timer = setTimeout(() => {
         timedOut = true
-        reject(new Error('Packaged PTY did not exit within 45 seconds'))
-      }, 45_000)
+        reject(new Error(`Packaged PTY did not exit within ${processTimeoutMs} ms`))
+      }, processTimeoutMs)
     })
     const result = await Promise.race([exit, deadline])
     assert.equal(timedOut, false)
@@ -85,7 +86,7 @@ async function checkSearch() {
   const marker = 'desktop-ripgrep-smoke'
   writeFileSync(join(scratch, name), `${marker}\n`, { flag: 'wx', mode: 0o600 })
   const run = args => execFileSync(executable, ['--no-config', ...args], {
-    cwd: scratch, encoding: 'utf8', timeout: 45_000, windowsHide: true,
+    cwd: scratch, encoding: 'utf8', timeout: processTimeoutMs, windowsHide: true,
     env: Object.fromEntries(Object.entries(process.env).filter(([name]) => /^(?:systemroot|windir)$/iu.test(name))),
   }).trim().replaceAll('\\', '/')
   assert.equal(run(['--no-heading', '--no-filename', '--line-number', '--fixed-strings', '--', marker, name]), `1:${marker}`)
@@ -143,7 +144,7 @@ try {
   const builtin = requireRuntime('node-addon-require-builtin')
   assert.equal(typeof builtin.requireBuiltin('internal/modules/esm/loader').getOrInitializeCascadedLoader, 'function')
   console.error('runtime payload: pnpm')
-  await checkPnpm(resourcesRuntime)
+  await checkPnpm(resourcesRuntime, processTimeoutMs)
   console.error('runtime payload: koffi')
   checkKoffi()
   console.error('runtime payload: sharp')
