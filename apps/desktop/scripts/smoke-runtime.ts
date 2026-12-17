@@ -40,6 +40,7 @@ export async function smokeDesktopRuntime(
 ): Promise<void> {
   const home = mkdtempSync(join(tmpdir(), 'dsh-desktop-smoke-'))
   const profile = join(home, 'profiles', 'desktop')
+  const traceOffice = runtime.platform === 'darwin' && runtime.arch === 'x64'
   const hostEnvironment = {
     ...Object.fromEntries(Object.entries(environment).filter(([name]) => !/^(?:npm|pnpm|corepack)_/iu.test(name))),
     DSH_HOME: home, HOME: home, USERPROFILE: home,
@@ -49,7 +50,8 @@ export async function smokeDesktopRuntime(
     npm_config_store_dir: join(home, 'store'), npm_config_enable_global_virtual_store: 'false',
   }
   const host = new DesktopHostProcess(node, root, profile, {
-    environment: hostEnvironment, primaryRuntime: join(resourcesRuntime, 'primary-runtime'),
+    environment: traceOffice ? { ...hostEnvironment, OFFICE_LOAD_DIAGNOSTICS: '1' } : hostEnvironment,
+    primaryRuntime: join(resourcesRuntime, 'primary-runtime'),
     packageManager: { pnpm: join(resourcesRuntime, 'primary-runtime', 'dependencies', 'pnpm', 'bin', 'pnpm.mjs'), nodeBin: join(resourcesRuntime, 'bin') },
   })
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -98,7 +100,9 @@ export function apply(ctx) {
       name: pluginName, version: '1.0.0', type: 'module', exports: './index.js',
       peerDependencies: { '@deepseek-ai/cordis': cordis.version }, dsh: { bundle: { patch: './bundle.yml' } },
     }))
+    cpSync(new URL('../tests/fixtures/office-smoke.mjs', import.meta.url), join(plugin, 'office-smoke.mjs'))
     writeFileSync(join(plugin, 'index.js'), `
+import { officeProbe } from './office-smoke.mjs'
 import { Context } from '@deepseek-ai/cordis'
 import { inspect } from 'node:util'
 import { readFile } from 'node:fs/promises'
@@ -131,13 +135,14 @@ export function apply(ctx) {
       }
     } }))
   for (const input of ${JSON.stringify(inputs)}) {
+    const probe = officeProbe(input.extension, ${traceOffice})
     ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: '/desktop-smoke-office/' + input.extension,
       async handler(_request, response) {
         try {
           const bytes = Buffer.from(input.bytes, 'base64')
-          const result = await ctx.officeKit.convert({ extension: input.extension, priority: 'foreground',
+          const result = await probe('pdf', () => ctx.officeKit.convert({ extension: input.extension, priority: 'foreground',
             source: { key: 'desktop-smoke-' + input.extension, version: 'fixture', bytes: bytes.length,
-              async read() { return { bytes, version: 'fixture' } } } })
+              async read() { return { bytes, version: 'fixture' } } } }))
           response.end(Buffer.from(result.pdf))
         } catch (error) {
           response.statusCode = 500
@@ -150,14 +155,14 @@ export function apply(ctx) {
           const bytes = Buffer.from(input.bytes, 'base64')
           const source = (operation) => ({ key: 'desktop-smoke-' + operation + '-' + input.extension, version: 'fixture', bytes: bytes.length,
             async read() { return { bytes, version: 'fixture' } } })
-          const rendered = await ctx.officeKit.renderImages({ extension: input.extension, source: source('images'),
-            maxImages: 4, maxPixels: 16777216, maxDimension: 8192, maxBytes: 64 * 1024 * 1024 })
+          const rendered = await probe('images', () => ctx.officeKit.renderImages({ extension: input.extension, source: source('images'),
+            maxImages: 4, maxPixels: 16777216, maxDimension: 8192, maxBytes: 64 * 1024 * 1024 }))
           const format = { docx: 'odt', xlsx: 'ods', pptx: 'odp' }[input.extension]
-          const converted = await ctx.officeKit.convertTo({ extension: input.extension, format,
-            source: source('convert'), output: { owner: 'desktop-smoke', name: 'converted.' + format } })
+          const converted = await probe('convertTo', () => ctx.officeKit.convertTo({ extension: input.extension, format,
+            source: source('convert'), output: { owner: 'desktop-smoke', name: 'converted.' + format } }))
           const recalculated = input.extension === 'xlsx'
-            ? await ctx.officeKit.recalculate({ extension: 'xlsx', format: 'xlsx', source: source('recalculate'),
-              output: { owner: 'desktop-smoke', name: 'recalculated.xlsx' } })
+            ? await probe('recalculate', () => ctx.officeKit.recalculate({ extension: 'xlsx', format: 'xlsx', source: source('recalculate'),
+              output: { owner: 'desktop-smoke', name: 'recalculated.xlsx' } }))
             : undefined
           response.end(JSON.stringify({
             images: rendered.images.map(image => Buffer.from(image.png.subarray(0, 8)).toString('hex')),

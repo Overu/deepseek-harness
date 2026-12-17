@@ -33,13 +33,17 @@
 
 GitHub 的 `desktop-release` environment 必须允许 RC 打包使用的来源分支；这些分支会接收既有 macOS 签名和公证凭据。签名准备步骤接收 P12 密码和 Apple API 值，在 `RUNNER_TEMP` 下写入私有文件，只向后续步骤导出文件路径，并在 `always()` 清理步骤删除该私有目录。正常构建必须完成 DSH 签名、公证和打包检查，收集器之后才能记录 `distribution`。显式调试选项记录 `debug-signed`，只创建 draft 调试 Release，不能通过 OSS 发布器。
 
+只有安装包构建步骤接收 `desktop-release` 中可选的变量 `DSH_INSIGHT_ANALYTICS_OTLP_URL` 和密钥 `DSH_INSIGHT_ANALYTICS_AUTHORIZATION`。打包程序将各非空值写入 `app.asar` 中的 Insight 应用清单，并在签名前回读核对。两项齐全时，[产品分析](../../packages/insight/product-analytics/README.zh.md#use-this-package)随应用自动启动。任何拿到安装包的人都能提取这两个值。请使用 HTTPS，并将采集凭据的权限限制为仅写入。
+
 Windows job 受产品门控，并按 Insight 产品决定不使用 Authenticode。它仍执行既有 DSH runtime 与打包检查，并生成精确目标 manifest、大小和 SHA-512 输入，后续由已签名更新文档覆盖。正常正式版 Release 要求三个 job 都成功产生制品，工作流不会伪造缺失的 Windows 目标。
 
 正常单目标运行只生成对应架构的 Actions artifact；只有正常全目标运行才可创建公开 Release。finalizer 先创建或复用 draft，上传全部预期附件，只允许重试同名 GitHub `starter` 附件，重新下载每个附件校验大小和 SHA-512，最后才公开已校验 draft。finalize job 使用隔离发布运行时，不重复安装全仓依赖。
 
 来源记录不绑定 GitHub 的 rerun attempt 计数。旧记录可以包含用于审计展示的正整数 attempt，但读取器不把它用于来源授权。最终附件回读或 Release 最后更新失败时，可以在当前 run 已成功完成后重跑失败 job，并在相同 run id 下复用相同 native 字节；不会重新构建、签名或公证应用。记录中的 `qualification` 字段仍为 `distribution` 或 `debug-signed`；它用于区分打包产物类型，不代表 Windows 升级结果。
 
-arm64 job 使用 macOS 15 Apple Silicon runner，并显式选择 Xcode 26.3；Release 创建前仍执行签名、公证和制品验证。
+macOS 26 辅助程序任务使用 Xcode 26.6 一次构建 arm64 和 x64 两种架构的 Computer Use 辅助程序，并分别签名和公证。两个 macOS 安装包任务通过制品 ID 下载同一份归档，在打包前校验源码摘要和构建标识。arm64 安装包使用 macOS 26 和 Xcode 26.3。x64 安装包使用 `macos-15-intel`。
+
+同一版本的各个 RC 使用同一个发布分支。GitHub 从当前分支或默认分支恢复缓存。辅助程序任务保存 arm64 的 pnpm 存储，供 arm64 安装包任务恢复。Intel 任务单独恢复和保存 x64 的 pnpm 存储。Electron 和运行时缓存按目标隔离，缓存键变化时可复用同一目标先前的下载。各任务仍按锁文件安装依赖，禁止更新锁文件。
 
 -----
 

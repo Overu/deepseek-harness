@@ -39,6 +39,9 @@ vi.mock('node:crypto', async importOriginal => ({
 }))
 
 const require = createRequire(import.meta.url)
+const { createTransformer } = require('app-builder-lib/out/fileTransformer.js') as {
+  createTransformer: (directory: string, config: Configuration, metadata: Configuration['extraMetadata']) => (file: string) => Promise<string>
+}
 // The locked builder omits declarations for its AsarPackager implementation.
 const { AsarPackager } = require('app-builder-lib/out/asar/asarUtil.js') as {
   AsarPackager: new (packager: object, configuration: object) => {
@@ -52,8 +55,9 @@ afterEach(async () => {
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true })
 })
 
-function unsignedWindowsConfig(appId: string, source: string) {
+function unsignedWindowsConfig(appId: string, source: string, environment: NodeJS.ProcessEnv = {}) {
   return createElectronBuilderConfig({
+    ...environment,
     DSH_DESKTOP_APP_ID: appId, DSH_DESKTOP_MANDATORY_UPDATE_TEST_ORIGIN: 'https://policy.example.com',
     DSH_DESKTOP_MANDATORY_UPDATE_CONFIG: JSON.stringify({ allowedAuthOrigins: ['https://login.example.com'] }),
     DSH_DESKTOP_UNSIGNED: '1',
@@ -91,6 +95,7 @@ async function fixture(external: boolean) {
     await writeFile(join(directory, 'cli.js'), 'export {}')
   }
   const config = {
+    extraMetadata: {},
     files: [{ from: source, to: 'dsh', filter: ['**/*'] },
       { from: join(source, 'node_modules'), to: 'dsh/node_modules', filter: ['**/*'] }],
     asarUnpack: ['**/*.node'],
@@ -107,7 +112,7 @@ async function fixture(external: boolean) {
   return { root, appDir, source, resources, config, context, names }
 }
 
-async function packageFixture(input: Awaited<ReturnType<typeof fixture>>) {
+async function packageFixture(input: Awaited<ReturnType<typeof fixture>>, applicationFiles: string[] = []) {
   const destination = join(input.resources, 'app')
   const matchers = getFileMatchers(input.config, 'asarUnpack', destination, {
     defaultSrc: input.appDir, globalOutDir: dirname(input.resources), customBuildOptions: {},
@@ -126,9 +131,15 @@ async function packageFixture(input: Awaited<ReturnType<typeof fixture>>) {
     }
   }
   await visit(mapping.from)
+  const sets = [{ src: mapping.from, destination: join(destination, 'dsh'), files, metadata }]
+  if (applicationFiles.length > 0) {
+    const applicationMetadata = new Map<string, Stats>()
+    for (const file of applicationFiles) applicationMetadata.set(file, await lstat(file))
+    sets.push({ src: input.appDir, destination, files: applicationFiles, metadata: applicationMetadata })
+  }
   await new AsarPackager({ info: { getWorkspaceRoot: async () => input.root } }, {
     defaultDestination: destination, resourcePath: input.resources, options: {}, unpackPattern: matchers[0]!.createFilter(),
-  }).pack([{ src: mapping.from, destination: join(destination, 'dsh'), files, metadata }])
+  }).pack(sets)
 }
 
 it('includes the diagnostic worker in the archive selected by the shipping file rules', async () => {
@@ -179,14 +190,13 @@ it.each([
   expect(config.artifactName).toBe(`${internal ? 'insight-internal-rc' : 'insight'}-\${version}-\${os}-\${arch}-unsigned.\${ext}`)
   expect(config.directories.output).toMatch(internal
     ? /[\\/]internal-rc[\\/]unsigned-artifacts$/u : /[\\/]win-x64[\\/]unsigned-artifacts$/u)
-  const destination = join(input.resources, 'app')
   const entry = join(input.appDir, 'lib', 'main.js')
+  const manifest = join(input.appDir, 'package.json')
+  await writeFile(manifest, JSON.stringify(config.extraMetadata))
   await mkdir(dirname(entry))
   const pack = async (source: string): Promise<void> => {
     await writeFile(entry, source)
-    await new AsarPackager({ info: { getWorkspaceRoot: async () => input.root } }, {
-      defaultDestination: destination, resourcePath: input.resources, options: {}, unpackPattern: () => false,
-    }).pack([{ src: input.appDir, destination, files: [entry], metadata: new Map([[entry, await lstat(entry)]]) }])
+    await packageFixture(input, [entry, manifest])
   }
   const flag = 'console.log("--insight-rc-service-environment=")'
   const menu = 'console.log("开发者选项")'
@@ -196,6 +206,50 @@ it.each([
   }
   await pack(developerControls ? `${flag}; ${menu}` : 'export {}')
   await expect(config.afterPack(input.context)).resolves.toBeUndefined()
+})
+
+it.each([
+  ['https://collector.example/v1/logs', 'Basic fixture', { endpoint: 'https://collector.example/v1/logs', authorization: 'Basic fixture' }],
+  ['https://collector.example/v1/logs', '', { endpoint: 'https://collector.example/v1/logs' }],
+  ['  ', 'Basic fixture', { authorization: 'Basic fixture' }],
+  [undefined, undefined, undefined],
+] as const)('packages optional Insight collector settings independently (#%#)', async (endpoint, authorization, expected) => {
+  const input = await fixture(false)
+  const config = createElectronBuilderConfig({ DSH_DESKTOP_PRODUCT: 'insight', INSIGHT_DESKTOP_VERSION: '1.3.0',
+    DSH_DESKTOP_UNSIGNED: '1', DSH_INSIGHT_ANALYTICS_OTLP_URL: endpoint, DSH_INSIGHT_ANALYTICS_AUTHORIZATION: authorization,
+  }, 'win32', 'x64', input.source)
+  expect(config.extraMetadata).not.toHaveProperty('dshInsightAnalytics')
+  const builder = input.context.packager.config
+  Object.assign(input.config.extraMetadata, config.extraMetadata)
+  await config.beforePack(input.context)
+  const entry = join(input.appDir, 'lib', 'main.js')
+  const manifest = join(input.appDir, 'package.json')
+  await mkdir(dirname(entry))
+  await writeFile(entry, 'export {}')
+  await writeFile(manifest, '{}')
+  if (expected !== undefined) {
+    await packageFixture(input, [entry, manifest])
+    await expect(config.afterPack(input.context)).rejects.toThrow('analytics settings differ from build inputs')
+  }
+  const transform = createTransformer(input.appDir, builder, builder.extraMetadata)
+  await writeFile(manifest, await transform(manifest))
+  await packageFixture(input, [entry, manifest])
+  await expect(config.afterPack(input.context)).resolves.toBeUndefined()
+  const archive = await readAsar(join(input.resources, 'app.asar'))
+  const installed: unknown = await archive.readJson('package.json')
+  if (expected === undefined) expect(installed).not.toHaveProperty('dshInsightAnalytics')
+  else expect(installed).toHaveProperty('dshInsightAnalytics', expected)
+  expect(installed).toHaveProperty('dshDesktopProduct', 'insight')
+})
+
+it('omits Insight collector settings from the official product even when supplied', async () => {
+  const input = await fixture(false)
+  const config = unsignedWindowsConfig('com.example.desktop', input.source, {
+    DSH_INSIGHT_ANALYTICS_OTLP_URL: 'https://collector.example/v1/logs', DSH_INSIGHT_ANALYTICS_AUTHORIZATION: 'Basic fixture',
+  })
+  Object.assign(input.config.extraMetadata, config.extraMetadata)
+  await config.beforePack(input.context)
+  expect(input.context.packager.config.extraMetadata).not.toHaveProperty('dshInsightAnalytics')
 })
 
 it.each([false, true])('unpacks PE files through builder source patterns (external=%s)', async (external) => {

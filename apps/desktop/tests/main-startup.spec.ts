@@ -1944,6 +1944,36 @@ describe('desktop main startup', () => {
     expect(JSON.parse(readFileSync(path, 'utf8'))).toMatchObject({ updates: { channel: 'nightly' } })
   })
 
+  const collector = { endpoint: 'https://collector.example/v1/logs', authorization: 'Basic fixture' }
+  const other = 'https://other.example/v1/logs'
+  it.each([
+    [collector, undefined, undefined, undefined, [collector.endpoint, collector.authorization]],
+    [{ endpoint: collector.endpoint }, undefined, undefined, undefined, [undefined, undefined]],
+    [{ authorization: collector.authorization }, undefined, undefined, undefined, [undefined, undefined]],
+    [collector, other, undefined, undefined, [other, undefined]],
+    [collector, undefined, '', undefined, [undefined, '']],
+    [collector, undefined, undefined, 'https://other.example/v1/metrics', [undefined, undefined]],
+  ] as const)('keeps the same collector pair at Main and Host startup (#%#)', async (settings, url, auth, metrics, expected) => {
+    selectInsightProduct()
+    harness.applicationManifest = { ...harness.applicationManifest, dshInsightAnalytics: settings }
+    vi.stubEnv('DSH_INSIGHT_ANALYTICS_OTLP_URL', url)
+    vi.stubEnv('DSH_INSIGHT_ANALYTICS_AUTHORIZATION', auth)
+    vi.stubEnv('DSH_INSIGHT_ANALYTICS_METRICS_URL', metrics)
+    const read = (env: NodeJS.ProcessEnv) => [env.DSH_INSIGHT_ANALYTICS_OTLP_URL, env.DSH_INSIGHT_ANALYTICS_AUTHORIZATION]
+    const atLaunch: (string | undefined)[][] = []
+    insightUpdates.create.mockImplementationOnce(async () => {
+      atLaunch.push(read(process.env))
+      return insightUpdates.service
+    })
+    insightStartup.prepare.mockResolvedValueOnce(insightContext())
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    expect(atLaunch).toEqual([expected])
+    harness.prepared.resolve()
+    await harness.hostStarted.promise
+    expect(read(harness.hosts[0]!.options.environment!)).toEqual(expected)
+  })
+
   it('sets the existing environment variable before starting telemetry and login', async () => {
     selectInsightProduct()
     const environments: (string | undefined)[] = []

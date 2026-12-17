@@ -28,7 +28,7 @@ kind: "package-bundle"
 | --- | --- |
 | `DSH_INSIGHT_ANALYTICS_OTLP_URL` | 完整 HTTP(S) Logs 地址，通常以 `/v1/logs` 结尾。 |
 | `DSH_INSIGHT_ANALYTICS_METRICS_URL` | 可选 Metrics 地址；Logs 使用非标准路径时必填。 |
-| `DSH_INSIGHT_ANALYTICS_AUTHORIZATION` | 由部署环境提供的完整采集服务认证头。 |
+| `DSH_INSIGHT_ANALYTICS_AUTHORIZATION` | 完整的采集服务认证头。 |
 | `INSIGHT_DESKTOP_VERSION` | 作为 `service.version` 导出的因赛产品版本。 |
 | `DSH_HOME` | 账号隔离的 Host 数据目录，用于轻量运行标记及原有 Session 存储。 |
 
@@ -36,7 +36,7 @@ Logs 和 Metrics 在每条观测中保留可信的 `user_id`（可用时）和�
 
 发送器在观测发生时捕获资源和账号字段，重试保留原值。Main 观察器通过 `bindAnalyticsAccount` 接受实例持有的账号回调；调用方必须在账号撤销后立即返回 undefined。Main 在开始观测前读取产品选定的 `DSH_INSIGHT_SERVICE_ENVIRONMENT`；账号绑定只控制用户归属。登录前的观测不关联用户，但保留该环境。未记录环境的旧 Main 中断标记使用 `unknown`。
 
-采集默认关闭。内置组合包在采集地址和认证值均非空时开启采集。要关闭采集，请在部署环境中移除这两项设置并重启 Desktop。关闭采集不会删除本地会话历史或已发送到采集服务的记录。已配置的地址和产品版本在加载时校验，不使用备用采集服务。Host 配置控制队列和请求限制、批量大小、重试次数和间隔、采样、内存历史和查询分页大小。Main 读取对应的 `DSH_INSIGHT_ANALYTICS_*` 限制。默认队列最多接纳 2048 条观测且不超过 16 MiB，每条最多尝试导出三次（含首次）。运行和产品记录的查询历史在配置的保留期限内，按序列化字节量保留最多 2 MiB；这不是精确的 JavaScript 堆内存上限。`spoolDirectory` 选择 Host 运行标记位置，不存储遥测载荷。不得提交采集凭据或将其写入诊断日志。
+Logs 地址和认证值均非空时，Main 和 Host 自动开启采集。安装后的 Insight 默认使用[构建时写入的配置](../../../scripts/insight-release/README.zh.md)。若启动环境设置了 Logs 地址、Metrics 地址或认证值中的任一项，则仅使用运行时配置，防止内置凭据发往其他地址。要关闭采集，请在启动时将认证值显式设为空字符串。关闭采集不会删除本地会话历史或已发送到采集服务的记录。已配置的地址和产品版本在加载时校验，不使用备用采集服务。Host 配置控制队列和请求限制、批量大小、重试次数和间隔、采样、内存历史和查询分页大小。Main 读取对应的 `DSH_INSIGHT_ANALYTICS_*` 限制。默认队列最多接纳 2048 条观测且不超过 16 MiB，每条最多尝试导出三次（含首次）。运行和产品记录的查询历史在配置的保留期限内，按序列化字节量保留最多 2 MiB；这不是精确的 JavaScript 堆内存上限。`spoolDirectory` 选择 Host 运行标记位置，不存储遥测载荷。不得提交采集凭据或将其写入诊断日志。
 
 渲染 FPS 按 `sampleIntervalMillis` 在本地采样（默认 1000 毫秒），仅当周期 P50 严格低于 `fpsThreshold`（默认 30 FPS）时上报；正常周期不发指标 RPC。不采集长任务次数。
 
