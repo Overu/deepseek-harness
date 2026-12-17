@@ -15,6 +15,33 @@ import type { DesktopRuntimeDescriptor } from '../src/runtime-tree.ts'
 const OFFICE_SKILLS = ['office']
 
 /**
+ * Allow for x64 process translation only in the temporary packaging profile.
+ * @param target - Architecture and platform of the Electron under test.
+ * @param product - Desktop product selected by the packaging environment.
+ * @param host - Native packaging process.
+ * @returns Private profile patch and deadlines for the Host and Office probes.
+ */
+export function runtimeSmokeSettings(
+  target: Pick<DesktopRuntimeDescriptor, 'platform' | 'arch'>,
+  product: string | undefined,
+  host: Pick<NodeJS.Process, 'platform' | 'arch'> = process,
+) {
+  const web = '- id: webserver\n  config:\n    host: 127.0.0.1\n    port: 0\n'
+  if (product === 'insight' && host.platform === 'darwin' && host.arch === 'arm64'
+    && target.platform === 'darwin' && target.arch === 'x64') {
+    const officeMs = 240_000
+    const requestOverheadMs = 60_000
+    return {
+      patch: web + `- id: office-kit\n  config:\n    timeoutMs: ${officeMs}\n`,
+      readyMs: 240_000,
+      conversionMs: officeMs + requestOverheadMs,
+      operationsMs: 3 * officeMs + requestOverheadMs,
+    }
+  }
+  return { patch: web, readyMs: 120_000, conversionMs: 120_000, operationsMs: 240_000 }
+}
+
+/**
  * Require the bundled `office` skill to be listed and loaded with a nonempty body.
  * @param results - Host probe results; `bytes` is the loaded body length, 0 when unlisted or not loaded.
  * @throws Error listing every result when the bundled `office` skill is missing or empty.
@@ -181,9 +208,10 @@ export function apply(ctx) {
     manifest.dependencies = { ...manifest.dependencies, [pluginName]: `file:${plugin}` }
     manifest.dsh.profile.bundles.push(pluginName)
     writeFileSync(join(profile, 'package.json'), JSON.stringify(manifest))
-    writeFileSync(join(profile, 'cordis.patch.yml'), '- id: webserver\n  config:\n    host: 127.0.0.1\n    port: 0\n')
+    const settings = runtimeSmokeSettings(runtime, environment.DSH_DESKTOP_PRODUCT)
+    writeFileSync(join(profile, 'cordis.patch.yml'), settings.patch)
     const ready = await Promise.race([host.start(), new Promise<never>((_, reject) => {
-      timer = setTimeout(() => { reject(new Error('desktop runtime: Host readiness exceeded 120 seconds')) }, 120_000)
+      timer = setTimeout(() => { reject(new Error(`desktop runtime: Host readiness exceeded ${settings.readyMs} ms`)) }, settings.readyMs)
     })])
     clearTimeout(timer)
     const cookie = ready.authenticationCookie
@@ -208,7 +236,7 @@ export function apply(ctx) {
     console.log('desktop runtime: packaged Office skills listed and loaded')
     for (const { extension } of inputs) {
       const converted = await fetch(new URL(`/desktop-smoke-office/${extension}`, ready.url), {
-        headers: { cookie }, signal: AbortSignal.timeout(120_000),
+        headers: { cookie }, signal: AbortSignal.timeout(settings.conversionMs),
       })
       if (!converted.ok) throw new Error(`desktop runtime: ${extension} conversion failed: ${await converted.text()}`)
       const pdf = Buffer.from(await converted.arrayBuffer())
@@ -219,7 +247,7 @@ export function apply(ctx) {
     }
     for (const { extension } of inputs) {
       const operations = await fetch(new URL(`/desktop-smoke-office-operations/${extension}`, ready.url), {
-        headers: { cookie }, signal: AbortSignal.timeout(240_000),
+        headers: { cookie }, signal: AbortSignal.timeout(settings.operationsMs),
       })
       if (!operations.ok) throw new Error(`desktop runtime: ${extension} Office operations failed: ${await operations.text()}`)
       const result = await operations.json() as { images: string[]; converted: string; recalculated: string | null }
