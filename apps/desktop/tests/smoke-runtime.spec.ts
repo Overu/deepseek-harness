@@ -9,8 +9,7 @@ import WebServer from '@deepseek-ai/dsh-host-webserver'
 import * as Connection from '@deepseek-ai/dsh-client-connection'
 import * as DesktopAuthentication from '@deepseek-ai/dsh-host-authentication-desktop'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { load } from 'js-yaml'
-import { assertOfficeSkillsLoadable, runtimeSmokeSettings, smokeDesktopRuntime } from '../scripts/smoke-runtime.ts'
+import { assertOfficeSkillsLoadable, smokeDesktopRuntime } from '../scripts/smoke-runtime.ts'
 import { runtimeFixture } from './runtime-fixture.ts'
 
 const boundary = vi.hoisted(() => ({
@@ -34,24 +33,6 @@ afterEach(() => {
   boundary.stop.mockClear()
   boundary.run.mockReset()
   vi.restoreAllMocks()
-})
-
-it('extends Office conversion time only for an Intel payload running under Rosetta', () => {
-  const intel = { platform: 'darwin', arch: 'x64' } as const
-  const silicon = { platform: 'darwin', arch: 'arm64' } as const
-  const web = { id: 'webserver', config: { host: '127.0.0.1', port: 0 } }
-  const translated = runtimeSmokeSettings(intel, 'insight', silicon)
-  expect(load(translated.patch)).toEqual([web, { id: 'office-kit', config: { timeoutMs: 240_000 } }])
-  expect(load(runtimeSmokeSettings(intel, undefined, silicon).patch)).toEqual([web])
-  expect(translated.payloadArgs).toEqual(['--rosetta'])
-  expect(translated.payloadMs).toBeGreaterThan(6 * 120_000)
-  expect(translated.conversionMs).toBeGreaterThan(240_000)
-  expect(translated.operationsMs).toBeGreaterThan(3 * 240_000)
-  for (const target of [intel, silicon, { platform: 'win32', arch: 'x64' } as const]) {
-    const native = runtimeSmokeSettings(target, 'insight', target)
-    expect(load(native.patch)).toEqual([web])
-    expect(native).toMatchObject({ payloadArgs: [], payloadMs: 120_000, processMs: 120_000, conversionMs: 120_000, operationsMs: 240_000 })
-  }
 })
 
 const loadedSkills = [

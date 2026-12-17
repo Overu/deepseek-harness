@@ -10,10 +10,9 @@ import { delimiter, join } from 'node:path'
 /**
  * Exercise offline installation and package scripts without a system pnpm or Node installation.
  * @param {string} resourcesRuntime - Packaged runtime directory outside ASAR.
- * @param {number} timeoutMs - Deadline for each Electron invocation.
  * @returns {Promise<void>} Resolves after execution and removal of the private installation.
  */
-export async function checkPnpm(resourcesRuntime, timeoutMs = 45_000) {
+export async function checkPnpm(resourcesRuntime) {
   assert.ok(process.versions.electron, 'Run the package-manager smoke with Electron Node mode')
   assert.equal(existsSync(join(resourcesRuntime, 'pnpm')), false, 'Desktop must ship only primary-runtime pnpm')
   const primary = join(resourcesRuntime, 'primary-runtime')
@@ -45,7 +44,7 @@ console.log('desktop-node-script-ok')
     const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => /^(?:systemroot|windir|comspec|LD_LIBRARY_PATH)$/iu.test(name)))
     const systemBin = process.platform === 'win32' ? join(process.env.SystemRoot, 'System32') : '/usr/bin:/bin'
     const run = args => execFileSync(process.execPath, ['--expose-internals', pnpm, ...args], {
-      cwd: scratch, encoding: 'utf8', timeout: timeoutMs, windowsHide: true,
+      cwd: scratch, encoding: 'utf8', timeout: 45_000, windowsHide: true,
       env: { ...environment, pnpm_config_verify_deps_before_run: 'false',
         ELECTRON_RUN_AS_NODE: '1', DSH_DESKTOP_NODE_EXECUTABLE: process.execPath,
         PATH: `${join(resourcesRuntime, 'bin')}${delimiter}${systemBin}`,

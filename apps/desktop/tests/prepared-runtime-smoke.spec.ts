@@ -13,10 +13,7 @@ vi.mock('node:child_process', async (importOriginal) => {
   return { ...await importOriginal<typeof import('node:child_process')>(),
     execFile: Object.assign(vi.fn(), { [promisify.custom]: payload }) }
 })
-vi.mock('../scripts/smoke-runtime.ts', async importOriginal => ({
-  ...await importOriginal<typeof import('../scripts/smoke-runtime.ts')>(),
-  smokeDesktopRuntime: vi.fn(async () => {}),
-}))
+vi.mock('../scripts/smoke-runtime.ts', () => ({ smokeDesktopRuntime: vi.fn(async () => {}) }))
 
 const roots: string[] = []
 const hostArch = Object.getOwnPropertyDescriptor(process, 'arch')!
@@ -25,7 +22,6 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
   vi.clearAllMocks()
   vi.restoreAllMocks()
-  vi.unstubAllEnvs()
 })
 
 it('retains payload progress and termination details when the child fails', async () => {
@@ -58,16 +54,11 @@ it('smokes an x64 target verified on an arm64 build host without revalidating ag
   await expect(verifyDesktopRuntime(root, fixture.release.version, { ...target, arch: process.arch }))
     .rejects.toThrow(/incompatible/u)
   const descriptor = await verifyDesktopRuntime(root, fixture.release.version, target)
-  vi.stubEnv('DSH_DESKTOP_PRODUCT', 'insight')
   const electron = join(root, 'target-electron')
   const resources = join(root, 'runtime')
   await smokePreparedRuntime(root, electron, resources, descriptor)
   expect(payload.mock.calls[0]![0]).toBe(electron)
   expect(payload.mock.calls[0]![1]).toEqual(expect.arrayContaining([root, resources]))
-  const translated = process.platform === 'darwin'
-  expect(payload.mock.calls[0]![2]).toMatchObject({ timeout: translated ? 900_000 : 120_000 })
-  if (translated) expect(payload.mock.calls[0]![1]).toContain('--rosetta')
-  else expect(payload.mock.calls[0]![1]).not.toContain('--rosetta')
   expect(smokeDesktopRuntime).toHaveBeenCalledWith(root, electron, descriptor, expect.any(Object), resources)
   const environment = vi.mocked(smokeDesktopRuntime).mock.calls[0]![3]
   expect(existsSync(environment.NARB_NATIVE_CACHE_DIR!)).toBe(false)

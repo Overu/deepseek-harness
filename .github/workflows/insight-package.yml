@@ -296,7 +296,7 @@ jobs:
   x64:
     needs: [validate-input, cua-helper]
     if: inputs.target == 'all' || inputs.target == 'x64'
-    runs-on: macos-26
+    runs-on: macos-15-intel
     environment: desktop-release
     timeout-minutes: 180
     defaults:
@@ -307,7 +307,6 @@ jobs:
       INSIGHT_DESKTOP_VERSION: ${{ inputs.version }}
       DSH_PACKAGING_PRESET: test
       INSIGHT_MACOS_TARGET: mac-x64
-      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
       INSIGHT_SKIP_NOTARIZATION: ${{ inputs.debug_skip_notarization }}
     steps:
       - uses: actions/checkout@v7.0.1
@@ -317,21 +316,24 @@ jobs:
           clean: true
       - name: Confirm the Insight package commit
         run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-      - name: Check Apple Silicon and Rosetta execution
-        run: |
-          test "$(uname -m)" = arm64
-          arch -x86_64 /usr/bin/true
-          xcodebuild -version
-          xcrun swift --version
       - uses: pnpm/action-setup@v5.0.0
       - uses: actions/setup-node@v7.0.0
         with:
           node-version: '24'
           package-manager-cache: false
-      - *locate-mac-store
-      - name: Restore Apple Silicon workspace dependencies
-        uses: actions/cache/restore@v6.1.0
-        with: *mac-store
+      - name: Locate the Intel pnpm store
+        id: store
+        run: |
+          test "$(uname -m)" = x86_64
+          test "$(node -p process.arch)" = x64
+          store=$(pnpm store path --silent)
+          echo "path=$store" >> "$GITHUB_OUTPUT"
+      - name: Restore Intel workspace dependencies
+        uses: actions/cache@v6.1.0
+        with:
+          path: ${{ steps.store.outputs.path }}
+          key: node-cache-macOS-x64-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: node-cache-macOS-x64-pnpm-
       - name: Restore Electron and Desktop runtime caches
         uses: actions/cache@v4.2.4
         with:
