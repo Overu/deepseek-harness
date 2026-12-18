@@ -1,6 +1,6 @@
 /** Insight workspace APIs exposed by the sandboxed Desktop preload. */
 import { ipcRenderer } from 'electron'
-import { INSIGHT_DESKTOP_IPC, type InsightAccountApi } from '@insight-ai/desktop-integration/protocol'
+import { INSIGHT_DESKTOP_IPC, type InsightAccountApi, type NotificationBridge } from '@insight-ai/desktop-integration/protocol'
 import { SCHEME, type DshDesktopProductApi } from './ipc.ts'
 
 /**
@@ -9,10 +9,19 @@ import { SCHEME, type DshDesktopProductApi } from './ipc.ts'
  * @returns The product API without channel selection.
  */
 export function createInsightProductApi(product: DshDesktopProductApi): Omit<DshDesktopProductApi, 'updates'> & {
+  readonly notifications: NotificationBridge
   readonly updates: Omit<DshDesktopProductApi['updates'], 'channels'>
 } {
   return {
     ...product,
+    notifications: {
+      update: view => ipcRenderer.invoke(INSIGHT_DESKTOP_IPC.notificationView, view),
+      onActivate(listener) {
+        const receive = (_event: Electron.IpcRendererEvent, id: Parameters<typeof listener>[0]): void => { listener(id) }
+        ipcRenderer.on(INSIGHT_DESKTOP_IPC.notificationActivate, receive)
+        return () => { ipcRenderer.off(INSIGHT_DESKTOP_IPC.notificationActivate, receive) }
+      },
+    },
     updates: {
       status: product.updates.status,
       open: product.updates.open,

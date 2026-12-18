@@ -1,7 +1,18 @@
-/** Account credentials and service addresses for trusted Host plugins. */
+/** Account services and desktop notifications for trusted Host plugins. */
 import { InsightAccount } from './host/account-service.ts'
+import type { SessionNotification } from './shared/notifications.ts'
+
+export type { SessionNotification } from './shared/notifications.ts'
 
 declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /**
+     * Request a desktop notification that opens the specified session on click.
+     * @mode emit
+     * @param notice - Safe display text and destination chosen by the originating Host plugin.
+     */
+    'insight/notification'(notice: SessionNotification): void
+  }
   interface Context {
     insightAccount: InsightAccount
   }

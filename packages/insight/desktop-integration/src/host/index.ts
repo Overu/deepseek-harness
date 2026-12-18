@@ -1,4 +1,4 @@
-/** Cordis plugin mounting the Host-only Insight account-token capability. */
+/** Insight Desktop Host services and live task notifications. */
 import { FiberState, type Context, type Volatile } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent'
 import type { Session } from '@deepseek-ai/dsh-session'
@@ -7,6 +7,8 @@ import { InsightAccount } from '../host.ts'
 import { installInsightDefaultModel, type SavedModelSelection } from '../default-model.ts'
 import type { AuthEnvironment } from '../shared/auth-contracts.ts'
 import { toolArgumentFailure } from '../shared/tool-argument-failure.ts'
+import { installNotificationTransport } from './notifications.ts'
+import { installTaskNotifications } from './task-notifications.ts'
 import { startInsightBusinessServices } from './business-services.ts'
 import { createInsightModelGatewayAdapter, INSIGHT_MODEL_PROVIDER, type InsightGatewayAdapter } from './model-gateway.ts'
 
@@ -57,6 +59,8 @@ export const Config = Schema.object({
  * @returns when all child providers are active, or rejects after rolling back their resources.
  */
 export async function apply(ctx: Context, config: Config): Promise<void> {
+  installNotificationTransport(ctx)
+  let taskFiber!: ReturnType<Context['plugin']>
   let accountFiber!: ReturnType<Context['plugin']>
   let gatewayFiber!: ReturnType<Context['inject']>
   let businessFiber!: ReturnType<Context['inject']>
@@ -68,6 +72,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     if (fiber === ctx.fiber && fiber.state === FiberState.UNLOADING) gateway?.beginShutdown()
   })
   const dispose = ctx.effect(function* () {
+    taskFiber = ctx.plugin(installTaskNotifications)
+    yield taskFiber.dispose
+
     accountFiber = ctx.plugin((accountCtx) => {
       new InsightAccount(accountCtx, { requestTimeoutMs: config.requestTimeoutMs })
     })
@@ -130,6 +137,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     yield businessFiber.dispose
   }, 'insight-desktop: account and business consumers')
   try {
+    await taskFiber
     await accountFiber
     await gatewayFiber
     await businessFiber

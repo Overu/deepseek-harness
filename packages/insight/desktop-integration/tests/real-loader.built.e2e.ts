@@ -124,6 +124,7 @@ function startProfile(root: string) {
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
   })
   children.push(child)
+  const notifications: unknown[] = []
   const active = Promise.withResolvers<undefined>()
   const composition = Promise.withResolvers<CompositionObservation>()
   const modelSelection = Promise.withResolvers<unknown>()
@@ -145,6 +146,7 @@ function startProfile(root: string) {
   })
   child.on('message', (message: unknown) => {
     if (!record(message) || typeof message.kind !== 'string') return
+    if (message.kind === 'insight-notification') notifications.push(message)
     if (message.kind === 'insight-loader-active') active.resolve(undefined)
     if (message.kind === 'insight-loader-composition' && compositionRecord(message.observation)) composition.resolve(message.observation)
     if (message.kind === 'insight-loader-tool-argument-retry') toolArgumentRetry.resolve(message.observation)
@@ -163,7 +165,7 @@ function startProfile(root: string) {
     if (message.kind === 'insight-loader-model-selection') modelSelection.resolve(message.observation)
   })
   return {
-    child, active: active.promise, composition: composition.promise, modelSelection: modelSelection.promise,
+    child, notifications, active: active.promise, composition: composition.promise, modelSelection: modelSelection.promise,
     request: request.promise, toolArgumentRetry: toolArgumentRetry.promise, recordedCanvasFailure: recordedCanvasFailure.promise,
   }
 }
@@ -303,6 +305,11 @@ it.skipIf(process.env.DSH_EXAMPLE_MODE !== 'lib' || !builtArtifactsAvailable)(
       },
     ])
 
+    const anySession: unknown = expect.any(String)
+    expect(loader.notifications).toEqual(['任务已完成', '任务执行失败'].map(title => ({
+      kind: 'insight-notification', sessionId: anySession, title, body: '点击打开对应会话',
+    })))
+    loader.notifications.length = 0
     loader.child.send('observe-recorded-canvas-failure')
     const recorded = await loader.recordedCanvasFailure
     expect(Array.isArray(recorded)).toBe(true)
@@ -324,8 +331,40 @@ it.skipIf(process.env.DSH_EXAMPLE_MODE !== 'lib' || !builtArtifactsAvailable)(
       for (const request of requests) expect(request).toMatchObject({ strict: true })
       for (const context of contexts) expect(context).toMatchObject({ name: 'insight-tool-argument-retry',
         text: parserFeedback })
-      return { scenario: entry.scenario, requests, writes: entry.writes, calls, failures, contexts, endings: entry.endings }
+      return {
+        scenario: entry.scenario, sessionId: entry.sessionId, requests, writes: entry.writes,
+        calls, failures, contexts, endings: entry.endings,
+      }
     })
+    const reminders = loader.notifications.map((notice) => {
+      if (!record(notice) || typeof notice.sessionId !== 'string') throw new Error('Invalid notification')
+      const session = summary.find(entry => entry.sessionId === notice.sessionId)
+      return { scenario: session?.scenario, title: notice.title, body: notice.body }
+    })
+    expect(reminders).toMatchInlineSnapshot(`
+      [
+        {
+          "body": "点击打开对应会话",
+          "scenario": "recovered",
+          "title": "任务已完成",
+        },
+        {
+          "body": "点击打开对应会话",
+          "scenario": "failed",
+          "title": "任务执行失败",
+        },
+        {
+          "body": "点击打开对应会话",
+          "scenario": "next-turn",
+          "title": "任务执行失败",
+        },
+        {
+          "body": "点击打开对应会话",
+          "scenario": "next-turn",
+          "title": "任务已完成",
+        },
+      ]
+    `)
     const secondTurnRequests = [{ writes: 0 }, { writes: 1 }, { writes: 2 }, { writes: 2, feedback: true },
       { writes: 2 }, { writes: 2, feedback: true }, { writes: 3 }]
     expect(summary).toMatchObject([

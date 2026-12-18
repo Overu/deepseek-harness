@@ -107,7 +107,12 @@
     "@deepseek-ai/dsh-client-test-runtime": "workspace:*",
     "@deepseek-ai/dsh-error": "workspace:*",
     "@deepseek-ai/dsh-attachment-local": "workspace:*",
-    "@insight-ai/product-analytics": "workspace:~"
+    "@insight-ai/product-analytics": "workspace:~",
+    "@deepseek-ai/dsh-api-session-controller": "workspace:*",
+    "@deepseek-ai/dsh-client-ui-session": "workspace:*",
+    "@deepseek-ai/dsh-client-ui-workspace": "workspace:*",
+    "@deepseek-ai/dsh-client-ui-approval": "workspace:*",
+    "@deepseek-ai/dsh-client-ui-user-questions": "workspace:*"
   },
   "scripts": {
     "bundle": "tsdown",

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { installMandatoryUpdateOverlay } from '../src/preload-mandatory-overlay.ts'
 import { syncWindowsAppearance } from '../src/preload-windows.ts'
 import { DESKTOP_IPC, type DshDesktopProductApi } from '../src/ipc.ts'
-import { INSIGHT_DESKTOP_IPC, type InsightAccountApi } from '@insight-ai/desktop-integration/protocol'
+import { INSIGHT_DESKTOP_IPC, type InsightAccountApi, type NotificationBridge } from '@insight-ai/desktop-integration/protocol'
 
 const electron = vi.hoisted(() => ({
   contextBridge: { exposeInMainWorld: vi.fn() },
@@ -65,6 +65,7 @@ it('limits product documents to update status and a native confirmation action',
   expect(electron.ipcRenderer.invoke.mock.calls).toEqual([[DESKTOP_IPC.updatesStatus], [DESKTOP_IPC.updatesOpen]])
   expect(api).not.toHaveProperty('plugins')
   expect(api).not.toHaveProperty('backend')
+  expect(api).not.toHaveProperty('notifications')
   expect(api.updates).not.toHaveProperty('install')
   const listener = vi.fn()
   const dispose = api.updates.subscribe(listener)
@@ -382,6 +383,24 @@ it('exposes nightly confirmation separately from public channel selection', asyn
   ])
 })
 
+
+it('exposes only view updates and session activations to the Insight notification client', async () => {
+  vi.stubGlobal('location', new URL('dsh-app://app/'))
+  vi.stubGlobal('process', { ...process, isMainFrame: true, argv: ['electron', '--insight-desktop=1'] })
+  await import('../src/preload-app.ts')
+  const api = electron.contextBridge.exposeInMainWorld.mock.calls.find(([name]) => name === 'dshDesktop')?.[1] as { notifications: NotificationBridge }
+  const view = { current: null, approvals: [] }
+  await api.notifications.update(view)
+  expect(electron.ipcRenderer.invoke).toHaveBeenCalledWith(INSIGHT_DESKTOP_IPC.notificationView, view)
+  const listener = vi.fn()
+  const stop = api.notifications.onActivate(listener)
+  const handler = electron.ipcRenderer.on.mock.calls.find(([name]) => name === INSIGHT_DESKTOP_IPC.notificationActivate)?.[1] as
+    (event: object, id: string) => void
+  handler({}, 'target')
+  expect(listener.mock.calls).toEqual([['target']])
+  stop()
+  expect(electron.ipcRenderer.off).toHaveBeenCalledWith(INSIGHT_DESKTOP_IPC.notificationActivate, handler)
+})
 
 it('keeps Insight update actions without exporting official channel choices', async () => {
   vi.stubGlobal('location', new URL('dsh-app://app/'))

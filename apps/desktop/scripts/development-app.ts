@@ -39,13 +39,16 @@ export function prepareDevelopmentApp(options: DevelopmentAppOptions): string {
   const executable = join(bundle, 'Contents', 'MacOS', 'HarnessDev')
   const stamp = join(bundle, 'Contents', 'Resources', 'dsh-development.json')
   const launcher = developmentLauncher(options, bundle)
-  const identity = JSON.stringify({ ...options, launcher, plist: readFileSync(join(source, 'Contents', 'Info.plist'), 'utf8') })
+  const suffix = createHash('sha256').update(options.appRoot).digest('hex').slice(0, 12)
+  const bundleId = `${options.productAppId ?? 'com.deepseek.harness'}.dev.${suffix}`
+  const electronId = options.productAppId === undefined ? undefined : bundleId
+  const identity = JSON.stringify({ ...options, launcher, electronId, plist: readFileSync(join(source, 'Contents', 'Info.plist'), 'utf8') })
   if (!existsSync(stamp) || readFileSync(stamp, 'utf8') !== identity) {
     rmSync(bundle, { recursive: true, force: true })
     execFileSync('/usr/bin/ditto', [source, bundle])
     const plist = join(bundle, 'Contents', 'Info.plist')
     const values = {
-      CFBundleIdentifier: `${options.productAppId ?? 'com.deepseek.harness'}.dev.${createHash('sha256').update(options.appRoot).digest('hex').slice(0, 12)}`,
+      CFBundleIdentifier: bundleId,
       CFBundleName: `${productName} Dev`,
       CFBundleDisplayName: `${productName} Dev`,
       CFBundleExecutable: 'HarnessDev',
@@ -59,6 +62,12 @@ export function prepareDevelopmentApp(options: DevelopmentAppOptions): string {
     writeFileSync(executable, launcher, { mode: 0o755 })
     writeFileSync(stamp, identity, { mode: 0o600 })
     execFileSync('/usr/bin/codesign', ['--force', '--deep', '--sign', '-', bundle], { stdio: 'pipe' })
+    if (electronId !== undefined) {
+      // macOS checks the running Electron binary's identifier against the bundle containing the HarnessDev launcher.
+      const binary = join(bundle, 'Contents', 'MacOS', 'Electron')
+      execFileSync('/usr/bin/codesign', ['--force', '--sign', '-', '--identifier', electronId, binary], { stdio: 'pipe' })
+      execFileSync('/usr/bin/codesign', ['--force', '--sign', '-', bundle], { stdio: 'pipe' })
+    }
   }
   execFileSync('/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister', ['-f', bundle])
   return executable

@@ -85,6 +85,13 @@ const harness = await vi.hoisted(async () => {
   }
   const windows: FakeWindow[] = []
   let windowFailure: Error | undefined
+  class NativeNotification extends EventEmitter {
+    static isSupported = () => true
+    readonly show = vi.fn()
+    readonly close = vi.fn()
+    constructor(readonly options: { title: string; body: string }) { super(); notices.push(this) }
+  }
+  const notices: NativeNotification[] = []
   const powerMonitor = new EventEmitter()
   const hosts: FakeHost[] = []
   const desktopPathCalls: (string | undefined)[] = []
@@ -233,6 +240,8 @@ const harness = await vi.hoisted(async () => {
     getVersion: () => '1.0.0',
     getAppPath: (): string => 'desktop-test-app',
     setName: vi.fn(),
+    setAppUserModelId: vi.fn(),
+    setToastActivatorCLSID: vi.fn(),
     setPath: vi.fn(),
     setAppLogsPath: vi.fn(),
     getPath: vi.fn<(name: string) => string>(),
@@ -272,7 +281,7 @@ const harness = await vi.hoisted(async () => {
   const shellDialog = { isOpen: false, focus: vi.fn() }
   return {
     failWindow(error: Error) { windowFailure = error },
-    windows, views, hosts, handlers, app, FakeWindow, FakeView, FakeHost, powerMonitor, nativeTheme, analytics,
+    notices, NativeNotification, windows, views, hosts, handlers, app, FakeWindow, FakeView, FakeHost, powerMonitor, nativeTheme, analytics,
     desktopPathCalls, projectManagerArguments,
     trays, FakeTray, backgroundNotice, shellDialog,
     menu, popup, socketHeaders: vi.fn(), connectWelcome: vi.fn(), removeLegacyHostCookies: vi.fn(async () => {}), hostCookies: {},
@@ -335,6 +344,7 @@ const harness = await vi.hoisted(async () => {
       windows.length = 0; desktopPathCalls.length = 0; projectManagerArguments.length = 0
       views.length = 0; hosts.length = 0; handlers.clear(); app.removeAllListeners()
       trays.length = 0
+      notices.length = 0
       backgroundNotice.markerPath = undefined
       shellDialog.isOpen = false
       powerMonitor.removeAllListeners()
@@ -378,6 +388,7 @@ vi.mock('../src/policy-test-auth.ts', () => ({ DesktopPolicyTestAuth: class {
 vi.mock('electron', () => ({
   app: harness.app,
   BrowserWindow: harness.FakeWindow,
+  Notification: harness.NativeNotification,
   WebContentsView: harness.FakeView,
   dialog: harness.dialog,
   shell: { openExternal: harness.openExternal, openPath: harness.openPath, showItemInFolder: harness.showItemInFolder },
@@ -1924,6 +1935,37 @@ describe('desktop main startup', () => {
     harness.prepared.resolve()
     await harness.hostStarted.promise
     expect(harness.hosts[0]!.options.environment).toMatchObject({ DSH_HOME: 'insight-account-home', DSH_INSIGHT_SERVICE_ENVIRONMENT: 'test' })
+  })
+
+  it.each(['darwin', 'win32'])('restores the owned Insight workspace on a native click on %s', async (platform) => {
+    vi.stubGlobal('process', { ...process, platform })
+    selectInsightProduct()
+    insightStartup.prepare.mockResolvedValueOnce(insightContext())
+    const host = await readyForUpdate()
+    if (platform === 'win32') {
+      expect(harness.app.setAppUserModelId).toHaveBeenCalledWith('com.insight-aigc.desktop')
+      expect(harness.app.setToastActivatorCLSID).toHaveBeenCalledOnce()
+    } else {
+      expect(harness.app.setAppUserModelId).not.toHaveBeenCalled()
+      expect(harness.app.setToastActivatorCLSID).not.toHaveBeenCalled()
+    }
+    const window = harness.windows[0]!
+    await window.shown.promise
+    const sender = window.webContents
+    const receive = host.options.channels![1]!.attach({ connected: true, send: vi.fn(), kill: vi.fn() },
+      { fail: vi.fn(), stopping: () => false })
+    const update = harness.handlers.get(INSIGHT_DESKTOP_IPC.notificationView)!
+    const view = { current: 'other', approvals: [] }
+    expect(() => update({ sender, senderFrame: { url: sender.mainFrame.url } }, view)).toThrow()
+    update({ sender, senderFrame: sender.mainFrame }, view)
+    window.minimized = true
+    expect(receive({ kind: 'insight-notification', sessionId: 'finished', title: 'Export ready', body: 'Open the file' })).toBe(true)
+    const notice = harness.notices.at(-1)!
+    expect(notice.show).toHaveBeenCalledOnce()
+    expect(notice.options).toEqual({ title: 'Export ready', body: 'Open the file' })
+    notice.emit('click')
+    expect(window.restore).toHaveBeenCalledOnce()
+    expect(sender.send).toHaveBeenCalledWith(INSIGHT_DESKTOP_IPC.notificationActivate, 'finished')
   })
 
   it('keeps official channel settings outside the Insight update service', async () => {

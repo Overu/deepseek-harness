@@ -336,7 +336,7 @@ async function observeRecordedCanvasFailure(ctx) {
         }
         await followup()
         if (scenario === 'next-turn') await followup()
-        results.push({ scenario, requests, writes,
+        results.push({ scenario, sessionId: agent.session.id, requests, writes,
           calls: events.filter(event => event.type === 'tool/call').map(event => ({ id: event.data.callId, turn: event.data.turn })),
           failures: events.filter(event => event.type === 'assistant/attempt').map(event => ({
             turn: event.data.turn, reason: event.data.stream.findLast(item => item.type === 'chunk' && item.chunk.type === 'finish')?.chunk.reason,
