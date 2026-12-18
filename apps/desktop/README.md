@@ -191,7 +191,7 @@ Before starting the Host, Desktop removes every case variant of `DSH_PRODUCT_REQ
 
 Installed Insight loads the [collector settings](../../packages/insight/product-analytics/README.md#use-this-package) into the Main process environment before telemetry starts. The Host, login shell and other child processes can inherit them.
 
-Insight requests current-account credentials over a dedicated Host channel. [Insight profile preparation](../../packages/insight/desktop-integration/README.md) runs under the profile lock before and after initialization. Login precedes Host startup, and signing out or stopping the Host cancels pending requests. A separate adapter selects signed stable and candidate updates for Insight. Its workspace omits the official channel picker. `insight-workspace-account.ts` coordinates sign-out and credential expiry. `insight-preload-workspace.ts` exposes account actions only to the trusted workspace main frame.
+Insight requests current-account credentials over a dedicated Host channel. [Insight profile preparation](../../packages/insight/desktop-integration/README.md) runs under the profile lock before and after initialization. Login precedes Host startup, and signing out or stopping the Host cancels pending requests. The standalone Insight login window loads the default DSH checkmark for the agreement checkbox before the workspace theme is available. A separate adapter selects signed stable and candidate updates for Insight. Its workspace omits the official channel picker. `insight-workspace-account.ts` coordinates sign-out and credential expiry. `insight-preload-workspace.ts` exposes account actions only to the trusted workspace main frame.
 
 <a id="insight-bundled-skills"></a>
 
