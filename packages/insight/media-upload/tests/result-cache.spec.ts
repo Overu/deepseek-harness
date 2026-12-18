@@ -1,16 +1,17 @@
 import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import type { Agent } from '@deepseek-ai/dsh-agent'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { mediaAgent } from './fixtures/media-agent.ts'
+import { createDetachedSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import { apply, Config } from '../src/index.ts'
 import { prepareResultDirectory, saveLayeringManifest } from '../src/result-cache.ts'
 
 const host = 'game-ai-editor-videoassets-test.oss-cn-guangzhou.aliyuncs.com'
 const config = Config({ serviceEnvironment: 'test' })
-const agent = { session: Session.create(SessionId('cache-session')) } as Agent
-
-function manifestContext() {
+async function manifestContext() {
   const ctx = new Context()
+  await ctx.plugin(MemorySessionDataService)
+  const agent = mediaAgent(await createDetachedSession(ctx, { id: SessionId('cache-session') }))
   const files = new Map<string, string>()
   const writeText = vi.fn(async (target: { displayPath: string }, content: string) => {
     files.set(target.displayPath, content)
@@ -25,12 +26,12 @@ function manifestContext() {
   } as never)
   ctx.provide('workingDirectory', { get: () => 'C:/workspace' } as never)
   ctx.provide('sandboxPolicy', { resolve: () => ({ mode: 'workspace-write', workspaceRoot: 'C:/workspace' }) } as never)
-  return { ctx, files, writeText }
+  return { ctx, agent, files, writeText }
 }
 
 describe('sandboxed image-layering URL manifest', () => {
   it('writes and verifies PSD and image URLs without fetching their bytes', async () => {
-    const { ctx, files, writeText } = manifestContext()
+    const { ctx, agent, files, writeText } = await manifestContext()
     const fetcher = vi.fn()
     vi.stubGlobal('fetch', fetcher)
     try {
@@ -48,7 +49,7 @@ describe('sandboxed image-layering URL manifest', () => {
   })
 
   it('rejects an unconfigured host before writing a manifest', async () => {
-    const { ctx, writeText } = manifestContext()
+    const { ctx, agent, writeText } = await manifestContext()
     try {
       await expect(saveLayeringManifest(ctx, agent, config, 'task-1',
         ['https://other.example/result.psd'], new AbortController().signal))
@@ -58,7 +59,7 @@ describe('sandboxed image-layering URL manifest', () => {
   })
 
   it('requires an explicit result host in production', async () => {
-    const { ctx } = manifestContext()
+    const { ctx, agent } = await manifestContext()
     const url = `https://${host}/result.psd`
     try {
       await expect(saveLayeringManifest(ctx, agent, Config({ serviceEnvironment: 'production' }),

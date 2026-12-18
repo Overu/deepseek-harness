@@ -3,8 +3,9 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { CanvasCreatedLinks } from './CanvasCreatedLinks.tsx'
 import { registerCanvasMessageLinks } from './canvas-message-links.ts'
 import type { Context } from '@deepseek-ai/cordis'
+import type { InsightPageView } from '@insight-ai/desktop-integration/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
-import type {} from '@deepseek-ai/dsh-client-ui-slots'
+import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
@@ -111,7 +112,9 @@ export function apply(ctx: Context): void {
   registerCanvasMessageLinks(ctx)
   ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
     name: 'sidebar.right.pane.tab', key: PACKAGE_ID,
-    inject: sessionId => ({ references, referenceSessionId: String(sessionId), onCanvasNavigation: (id: string,
-      status) => { opener.settled(id, status) } }),
+    inject: sessionId => ({ references, referenceSessionId: String(sessionId),
+      reportPageView: (view: InsightPageView) => { ctx.get('insightAnalytics')?.track('page_view', view) },
+      onCanvasNavigation: (id: string,
+        status) => { opener.settled(id, status) } }),
   }, CanvasTab)), 'desktop-canvas: tab body')
 }

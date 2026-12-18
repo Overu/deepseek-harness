@@ -7,7 +7,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
+import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { EnhanceError } from '../shared/protocol.ts'
 import type { PromptEnhanceKey } from './locales.ts'
 import type { PanelState } from './ui-state.ts'

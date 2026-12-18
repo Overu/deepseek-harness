@@ -44,7 +44,7 @@ export function registerResultDownload(ctx: Context, config: Config, query: Resu
         }
         const text = event.data.message.content.find(part => part.type === 'text')
         if (text?.type !== 'text') return new Response('Result is unavailable in this Session.', { status: 404 })
-        const delivery = parseLayeringDelivery(JSON.parse(text.text) as unknown)
+        const delivery = parseLayeringDelivery(JSON.parse(text.text))
         if (delivery?.accountScope !== ctx.insightAccount.getAccountScope()) {
           return new Response('Result is unavailable for this account.', { status: 403 })
         }

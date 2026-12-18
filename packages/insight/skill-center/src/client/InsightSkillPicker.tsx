@@ -1,8 +1,9 @@
 /** Categorized, explicit-draft skill picker for the Insight composition. */
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { Button, IconCheckOutlineRegular, IconChevronDownOutlineRegular, Menu } from '@deepseek-ai/dsh-client-ui-primitives'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { Button, IconCheckOutlineRegular, IconChevronDownOutlineRegular, Menu } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { usePageView, type InsightPageView } from '@insight-ai/desktop-integration/client'
 import type { InsightSkillInventorySnapshot } from '../shared/skill-inventory.ts'
 import { isCustomSkillOrigin } from '../shared/skill-inventory.ts'
 import css from './InsightSkillPicker.module.css'
@@ -15,6 +16,8 @@ export interface InsightSkillPickerInjected {
   readonly loadInventory: InsightSkillInventoryLoader
   /** Open the skill center in the main content panel. */
   readonly openSkillCenter: () => void
+  /** Record a displayed skill surface when analytics is available. */
+  readonly reportPageView?: (view: InsightPageView) => void
 }
 
 type Props = Pick<PropsRuntime<'conversation.input.left'>, 'sessionId' | 'useInput' | 'inputActions'>
@@ -65,7 +68,7 @@ function nextSelectable(
  * composer transaction consequently preserves a draft after failure
  * and clears it only after successful submission.
  */
-export function InsightSkillPicker({ sessionId, useInput, inputActions, loadInventory, openSkillCenter, t }: Props) {
+export function InsightSkillPicker({ sessionId, useInput, inputActions, loadInventory, openSkillCenter, reportPageView, t }: Props) {
   const [open, setOpen] = useState(false)
   const [openSession, setOpenSession] = useState<SessionId | undefined>()
   const [snapshots, setSnapshots] = useState<ReadonlyMap<SessionId, InsightSkillInventorySnapshot>>(() => new Map())
@@ -81,6 +84,13 @@ export function InsightSkillPicker({ sessionId, useInput, inputActions, loadInve
   const selectedSkills = useInput(input => input.selectedSkills)
   const disabled = useInput(input => input.phase !== 'plain')
   const menuOpen = open && openSession === sessionId
+  const closeMenu = useCallback(() => { setOpen(false) }, [])
+  const openDirectory = useCallback(() => { setOpen(false); openSkillCenter() }, [openSkillCenter])
+  const inventory = snapshots.get(sessionId)
+  usePageView(reportPageView, menuOpen ? {
+    page_name: 'skill_picker', surface: 'menu', entry: 'composer',
+    ...(inventory?.complete ? { option_count: inventory.entries.filter(entry => !isCustomSkillOrigin(entry.origin)).length } : {}),
+  } : undefined)
 
   useEffect(() => {
     if (lastSession.current === sessionId) return
@@ -189,7 +199,7 @@ export function InsightSkillPicker({ sessionId, useInput, inputActions, loadInve
     <IconChevronDownOutlineRegular size={14} className={css.chevron} />
   </button>
   return <div data-insight-skill-picker>
-    <Menu open={menuOpen} anchor={trigger} onClose={() => { setOpen(false) }} side="top" align="start" portal
+    <Menu open={menuOpen} anchor={trigger} onClose={closeMenu} side="top" align="start" portal
       className={css.anchor} listClassName={css.menu}>
       <div className={css.content} role="dialog" aria-label="选择技能">
         <input ref={search} className={css.search} role="combobox" aria-label="搜索技能" placeholder="搜索技能" aria-controls={listboxId}
@@ -263,10 +273,7 @@ export function InsightSkillPicker({ sessionId, useInput, inputActions, loadInve
           {loading === sessionId && current === undefined ? <p className={css.status} role="status">正在读取技能目录</p> : null}
           {current !== undefined && entries.length === 0 ? <div className={css.empty}>
             <p className={css.status} role="status">没有匹配的技能</p>
-            {current.complete && failure?.sessionId !== sessionId ? <Button variant="outline" size="sm" onClick={() => {
-              setOpen(false)
-              openSkillCenter()
-            }}>{t('goToSkillCenter')}</Button> : null}
+            {current.complete && failure?.sessionId !== sessionId ? <Button variant="outline" size="sm" onClick={openDirectory}>{t('goToSkillCenter')}</Button> : null}
           </div> : null}
         </div>
       </div>

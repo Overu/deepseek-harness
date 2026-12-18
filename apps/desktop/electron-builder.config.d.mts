@@ -25,7 +25,7 @@ export interface DesktopElectronBuilderConfig {
   readonly extraResources: readonly [
     { readonly from: string, readonly to: 'runtime' },
     { readonly from: string, readonly to: 'icon.png' },
-    ...({ readonly from: string, readonly to: 'branding' } | { readonly from: string, readonly to: 'tray.ico' })[],
+    ...({ readonly from: string, readonly to: 'branding' | 'insight-update' | 'tray.ico' })[],
   ]
   readonly mac: {
     readonly icon?: string
@@ -78,8 +78,8 @@ export interface DesktopElectronBuilderConfig {
  * @param env - Packaging environment.
  * @param hostPlatform - Build-host platform used when no explicit target is present.
  * @param hostArch - Build-host architecture used when no explicit target is present.
- * @param preparedRuntime - Verified private qualification runtime; ordinary releases use target-owned resources.
- * @param preparedRuntimeVersion - Version that private runtime declares, which qualification rewrites away from the product version.
+ * @param preparedRuntime - Optional isolated dsh runtime directory; omitted uses target-owned resources.
+ * @param preparedRuntimeVersion - Version declared by the isolated runtime.
  * @returns electron-builder configuration.
  */
 export function createElectronBuilderConfig(

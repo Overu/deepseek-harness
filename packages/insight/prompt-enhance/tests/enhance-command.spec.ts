@@ -9,8 +9,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import type { CommandDefinition, CommandInvocation } from '@deepseek-ai/dsh-commands'
-import { CommandId } from '@deepseek-ai/dsh-commands/brand'
+import { CommandId, type CommandDefinition, type CommandInvocation } from '@deepseek-ai/dsh-commands'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import { DEFAULT_CONFIG, type Config } from '../src/config'
 import { registerEnhanceCommand } from '../src/enhance-command'

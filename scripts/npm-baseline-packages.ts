@@ -6,6 +6,7 @@ import { INSIGHT_PRODUCT_PACKAGES } from './insight-package-policy.ts'
 
 const PACKAGE_PATTERNS = [
   'vendor/*/package.json',
+  'vendor/im/*/package.json',
   'packages/*/*/package.json',
   'apps/*/package.json',
 ] as const

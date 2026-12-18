@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Add an Enhance action to the DSH composer to rewrite a draft through the Insight session route, review the result, apply it, or undo it. Insight integration profiles can apply this bundle explicitly; it does not modify a shipped profile. The original draft remains available until the user applies the result.
+Add an Enhance action to the DSH composer to rewrite a draft through the Insight session route, review the result, apply it, or undo it. The Insight Desktop profile includes this private bundle; the official Desktop profile does not. The original draft remains available until the user applies the result.
 
 ## Table of Contents
 

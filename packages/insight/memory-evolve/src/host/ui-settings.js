@@ -52,8 +52,8 @@ export function installUiSettings(ctx, deps) {
     cancel = webCtx.effect(() => webCtx.webServer.register({
       kind: 'prefix',
       path: '/memory-evolve/api/ui-settings',
-      handler: async (req, res) => {
-        if (!authorizeMemoryRequest(webCtx, req, res)) return
+      handler: async (req, res, peer) => {
+        if (!authorizeMemoryRequest(peer, res)) return
         const url = new URL(req.url ?? '/', 'http://localhost')
         if (req.method === 'GET' && url.pathname === '/memory-evolve/api/ui-settings/state') {
           sendJson(res, 200, { enabled: true })

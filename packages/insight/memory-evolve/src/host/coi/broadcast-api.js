@@ -39,8 +39,8 @@ function sendJson(res, status, body) {
  */
 export function installBroadcastApi(ctx, svc) {
   const base = '/memory-evolve/api/broadcast'
-  const handler = async (req, res) => {
-    if (!authorizeMemoryRequest(ctx, req, res)) return
+  const handler = async (req, res, peer) => {
+    if (!authorizeMemoryRequest(peer, res)) return
     const url = new URL(req.url ?? '/', 'http://localhost')
     const path = url.pathname
     try {

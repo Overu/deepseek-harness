@@ -638,8 +638,8 @@ export function installBookmarks(ctx, config) {
     cancel = webCtx.effect(() => webCtx.webServer.register({
       kind: 'prefix',
       path: base,
-      handler: async (req, res) => {
-        if (!authorizeMemoryRequest(webCtx, req, res)) return
+      handler: async (req, res, peer) => {
+        if (!authorizeMemoryRequest(peer, res)) return
         const url = new URL(req.url ?? '/', 'http://localhost')
         const path = url.pathname
         try {

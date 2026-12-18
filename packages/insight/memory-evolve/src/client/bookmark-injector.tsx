@@ -28,7 +28,7 @@
  * 中间轮不打星（与官方 turnTail 只渲染轮尾的语义一致）。
  */
 import { createRoot, type Root } from 'react-dom/client'
-import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
+import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { errorText } from './error-utils.ts'
 import { TurnBookmarkButton } from './TurnBookmarkButton.tsx'
 

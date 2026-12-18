@@ -1,12 +1,12 @@
 import type { ComponentType } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ComposerAttachmentsProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { canvasAddress, parseCanvasId } from '../shared/protocol.ts'
 import { CanvasReferenceDock, CANVAS_REFERENCES_NS } from './CanvasReferenceDock.tsx'
 import type { CanvasNodeReference, CanvasNodeReferences } from './canvas-node-references.ts'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SlotMap {
     /**
      * Session-scoped Canvas reference dock below native attachments.

@@ -24,7 +24,7 @@ export interface SkillCatalogItem extends SkillIdentity {
   readonly source?: string
 }
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface ResourceProtocolMap {
     /** The installable official Insight skills published to the desktop channel. */
     'insight-skill-catalog': readonly SkillCatalogItem[]

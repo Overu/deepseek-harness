@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { createPackagingRun, packagingOutputRedactor } from '../scripts/packaging-run.mjs'
 
 const environment = Object.fromEntries(Object.entries(process.env)
-  .filter(([name]) => !/KEY|SECRET|TOKEN|PASSWORD|^NODE_OPTIONS$/iu.test(name)))
+  .filter(([name]) => !/KEY|SECRET|TOKEN|PASSWORD|AUTHORIZATION|^DSH_INSIGHT_ANALYTICS_OTLP_URL$|^NODE_OPTIONS$/iu.test(name)))
 
 describe('packaging run records', () => {
   it('redacts credential values across every byte split', () => {
@@ -25,13 +25,16 @@ describe('packaging run records', () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-package-record-'))
     try {
       const run = createPackagingRun(root, { target: 'fixture' })
-      await expect(run.run('failure', process.execPath, ['-e', "process.stdout.write(process.env.TEST_SECRET_KEY);process.stderr.write('fixture failure');process.exitCode=1"], {
-        cwd: root, env: { ...environment, TEST_SECRET_KEY: 'test-secret-value' },
+      const script = 'process.stdout.write(process.env.TEST_SECRET_KEY);'
+        + 'process.stderr.write(process.env.DSH_INSIGHT_ANALYTICS_OTLP_URL + " " + process.env.DSH_INSIGHT_ANALYTICS_AUTHORIZATION);process.exitCode=1'
+      await expect(run.run('failure', process.execPath, ['-e', script], {
+        cwd: root, env: { ...environment, TEST_SECRET_KEY: 'test-secret-value',
+          DSH_INSIGHT_ANALYTICS_OTLP_URL: 'https://collector.example/v1/logs', DSH_INSIGHT_ANALYTICS_AUTHORIZATION: 'Basic fixture' },
       })).rejects.toThrow('failure failed')
       await expect(run.run('not-started', process.execPath, ['--version'], { cwd: root, env: environment })).rejects.toThrow('run is blocked')
       run.finish(false)
       expect(await readFile(join(run.directory, 'stdout.log'), 'utf8')).toBe('[REDACTED]')
-      expect(await readFile(join(run.directory, 'stderr.log'), 'utf8')).toBe('fixture failure')
+      expect(await readFile(join(run.directory, 'stderr.log'), 'utf8')).toBe('[REDACTED] [REDACTED]')
       const events = await readFile(join(run.directory, 'events.jsonl'), 'utf8')
       expect(events).toContain('stage-end')
       expect(events).not.toContain('not-started')

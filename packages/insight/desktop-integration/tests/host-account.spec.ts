@@ -82,6 +82,41 @@ function lastRequest(transport: TestTransport): Extract<InsightAccountHostMessag
 }
 
 describe('InsightAccount', () => {
+  it('obtains profile facts through the account IPC without exposing credentials', async () => {
+    const { transport, service } = fixture()
+    const profile = { userId: 'user-a', environment: 'test', productVersion: '1.0', platform: 'darwin' }
+    const pending = service.getProfile()
+    const request = lastRequest(transport)
+    expect(request.operation).toBe('profile')
+    transport.emit({ kind: 'insight-account-response', requestId: request.requestId, result: { ok: true, profile } })
+    await expect(pending).resolves.toEqual(profile)
+  })
+
+  it('rejects a response for a different account operation', async () => {
+    const { transport, service } = fixture()
+    const profile = { userId: 'user-a', environment: 'test', productVersion: '1.0', platform: 'darwin' }
+    const pendingProfile = service.getProfile()
+    const profileRequest = lastRequest(transport)
+    const pendingToken = service.getAccessToken()
+    const tokenRequest = lastRequest(transport)
+    transport.emit({ kind: 'insight-account-response', requestId: profileRequest.requestId, result: { ok: true, accessToken: 'token' } })
+    transport.emit({ kind: 'insight-account-response', requestId: tokenRequest.requestId, result: { ok: true, profile } })
+    await expect(pendingProfile).rejects.toMatchObject({ reason: 'failed' })
+    await expect(pendingToken).rejects.toMatchObject({ reason: 'failed' })
+  })
+
+  it('cancels profile requests and ignores late responses', async () => {
+    const { transport, service } = fixture()
+    const controller = new AbortController()
+    const pending = service.getProfile(controller.signal)
+    const request = lastRequest(transport)
+    controller.abort()
+    expect(transport.sent.at(-1)).toEqual({ kind: 'insight-account-cancel', requestId: request.requestId })
+    transport.emit({ kind: 'insight-account-response', requestId: request.requestId, result: { ok: true,
+      profile: { userId: 'late', environment: 'test', productVersion: '1.0', platform: 'darwin' } } })
+    await expect(pending).rejects.toMatchObject({ reason: 'cancelled' })
+  })
+
   it('provides Host-only token access and resolves a matching response', async () => {
     const { ctx, transport } = fixture()
     expect(ctx.insightAccount).toBeInstanceOf(InsightAccount)

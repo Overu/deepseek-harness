@@ -3,7 +3,7 @@ import type { ResourceProvider } from '@deepseek-ai/dsh-client-resources/client'
 import { RemoteError, type RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { InsightCustomSkillSnapshot } from '../shared/skill-inventory.ts'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface ResourceProtocolMap {
     /** Account and shared skills discovered by the Host. */
     'insight-custom-skills': InsightCustomSkillSnapshot

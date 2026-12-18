@@ -2,6 +2,7 @@
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { EventEmitter } from 'node:events'
 import { Readable } from 'node:stream'
 import { expect, it } from 'vitest'
 import { apply } from '../src/host/index.js'
@@ -11,7 +12,8 @@ type SkillTool = {
   execute(args: { action: 'create'; name: string; body: string }, exec: object): Promise<{ ok: boolean; message: string }>
 }
 
-type ConfigRoute = (request: Readable, response: { writeHead(status: number): void; end(): void }) => Promise<void>
+type ConfigRoute = (request: Readable, response: { writeHead(status: number): void; end(): void },
+  peer: { principal: { kind: 'owner' }; signal: AbortSignal }) => Promise<void>
 
 function mount(memoryDir: string, skillDir: string) {
   const tools = new Map<string, SkillTool>()
@@ -24,7 +26,7 @@ function mount(memoryDir: string, skillDir: string) {
       return dispose
     },
     on: () => () => {},
-    get: (name: string) => name === 'connection' ? { requestRejection: () => undefined } : undefined,
+    get: () => undefined,
     inject(names: readonly string[], setup: (context: object) => void) {
       if (names.length === 1 && names[0] === 'webServer') setup(ctx)
     },
@@ -50,7 +52,9 @@ function mount(memoryDir: string, skillDir: string) {
       const body = Buffer.from(JSON.stringify({ patch: { skillReviewEnabled: enabled } }))
       const request = Object.assign(Readable.from([body]), { method: 'POST', url: '/memory-evolve/api/config' })
       let status: number | undefined
-      await configRoute(request, { writeHead(code) { status = code }, end() {} })
+      const responseEvents = new EventEmitter()
+      await configRoute(request, Object.assign(responseEvents, { writeHead(code: number) { status = code },
+        end() { responseEvents.emit('finish') } }), { principal: { kind: 'owner' }, signal: new AbortController().signal })
       expect(status).toBe(200)
     },
     async expectSkill(name: string, installed: boolean) {

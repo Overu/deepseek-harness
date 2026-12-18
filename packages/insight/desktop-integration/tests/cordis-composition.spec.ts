@@ -10,7 +10,7 @@ const suppressed = [
   'entry-customization',
   'ui-brand-official',
   'ui-settings-account',
-  'account-controller',
+  'ui-account-notifications',
   'product-analytics',
   'desktop-product-telemetry',
   'deepseek-account',
@@ -23,6 +23,7 @@ const suppressed = [
 
 const basePatch = fileURLToPath(new URL('../../../bundle/base/cordis.patch.yml', import.meta.url))
 const webPatch = fileURLToPath(new URL('../../../bundle/web-app/cordis.patch.yml', import.meta.url))
+const desktopHostPatch = fileURLToPath(new URL('../../../../apps/desktop-host/cordis.patch.yml', import.meta.url))
 const insightPatch = fileURLToPath(new URL('../cordis.patch.yml', import.meta.url))
 const mediaUploadPatch = fileURLToPath(new URL('../../media-upload/cordis.patch.yml', import.meta.url))
 const insightEntry = pathToFileURL(fileURLToPath(new URL('../lib/index.js', import.meta.url))).href
@@ -48,6 +49,7 @@ function composedInsightEntries() {
   return composeEntries([
     loadOverlayPatches('insight-composition', basePatch),
     loadOverlayPatches('insight-composition', webPatch),
+    loadOverlayPatches('insight-composition', desktopHostPatch),
     loadOverlayPatches('insight-composition', insightPatch),
   ])
 }
@@ -73,16 +75,33 @@ describe('Insight Desktop profile composition', () => {
     expect(loadedConfig).toEqual({ serviceEnvironment: environment, generationResultHosts: expectedHosts })
   })
 
-  it.each(['skillProxyMaxActiveRequests', 'skillProxyMaxBufferedRequestBytes', 'skillProxyRequestTimeoutMs'])(
+  it.each(['imageOffloadCountQuantum', 'skillProxyMaxActiveRequests', 'skillProxyMaxBufferedRequestBytes', 'skillProxyRequestTimeoutMs'])(
     'rejects fractional %s before mounting business services', (field) => {
       const config = {
-        requestTimeoutMs: 10_000, serviceEnvironment: 'test' as const, skillProxyMaxActiveRequests: 8,
+        requestTimeoutMs: 10_000, imageOffloadCountQuantum: 10, serviceEnvironment: 'test' as const, skillProxyMaxActiveRequests: 8,
         skillProxyMaxBufferedRequestBytes: 16_777_216, skillProxyRequestTimeoutMs: 1_250_000,
       }
       expect(Integration.Config(config)).toMatchObject(config)
       expect(() => Integration.Config({ ...config, [field]: 1.5 })).toThrow()
     },
   )
+
+  it('uses the bundle image limit step for saved profiles and respects explicit overrides', () => {
+    const saved = {
+      requestTimeoutMs: 10_000, serviceEnvironment: 'test' as const,
+      skillProxyMaxActiveRequests: 8, skillProxyMaxBufferedRequestBytes: 16_777_216, skillProxyRequestTimeoutMs: 1_250_000,
+    }
+    expect(Integration.Config(saved).imageOffloadCountQuantum).toBe(10)
+    expect(Integration.Config({ ...saved, imageOffloadCountQuantum: 4 }).imageOffloadCountQuantum).toBe(4)
+    expect(() => Integration.Config({ ...saved, imageOffloadCountQuantum: 0 })).toThrow()
+  })
+
+  it('rejects an image offload step greater than the request image count limit', () => {
+    expect(() => Integration.Config({
+      requestTimeoutMs: 10_000, imageOffloadCountQuantum: 51, serviceEnvironment: 'test',
+      skillProxyMaxActiveRequests: 8, skillProxyMaxBufferedRequestBytes: 16_777_216, skillProxyRequestTimeoutMs: 1_250_000,
+    })).toThrow()
+  })
 
   it('exports exactly the Cordis entrypoint required by its bundle row', () => {
     expect(Object.keys(Integration).sort()).toEqual(['Config', 'apply', 'inject', 'name'])
@@ -93,8 +112,26 @@ describe('Insight Desktop profile composition', () => {
     const upstream = composeEntries([
       loadOverlayPatches('upstream-composition', basePatch),
       loadOverlayPatches('upstream-composition', webPatch),
+      loadOverlayPatches('upstream-composition', desktopHostPatch),
     ])
     for (const id of suppressed) expect(upstream.find(entry => entry.id === id)?.disabled).not.toBe(true)
+    expect(upstream.find(entry => entry.id === 'remote-config')?.disabled).toBe(false)
+  })
+
+  it('applies product image limits to new and saved profiles while allowing explicit overrides', () => {
+    const entries = composedInsightEntries()
+    expect(entries.find(entry => entry.id === 'attachment-local')?.config).toEqual({
+      normalizedImageMaxPixels: 16_777_216, normalizedImageMaxBytes: 52_428_800,
+    })
+    const savedProfile = composeEntries([
+      [{ insert: entries }],
+      [{ id: 'attachment-local', config: { normalizedImageMaxPixels: 1024, normalizedImageMaxBytes: 4096 } }],
+    ])
+    expect(savedProfile.find(entry => entry.id === 'attachment-local')?.config).toEqual({
+      normalizedImageMaxPixels: 1024, normalizedImageMaxBytes: 4096,
+    })
+    const upstream = composeEntries([loadOverlayPatches('upstream-images', basePatch)])
+    expect(upstream.find(entry => entry.id === 'attachment-local')?.config).toBeUndefined()
   })
 
   it('loads Insight while leaving every upstream account, brand, and telemetry row disabled', async () => {
@@ -106,6 +143,7 @@ describe('Insight Desktop profile composition', () => {
         gatewayDefaultModel: true,
         modelSelection: {},
         requestTimeoutMs: 10_000,
+        imageOffloadCountQuantum: 10,
         skillProxyMaxActiveRequests: 8,
         skillProxyMaxBufferedRequestBytes: 16_777_216,
         skillProxyRequestTimeoutMs: 1_250_000,
@@ -114,6 +152,7 @@ describe('Insight Desktop profile composition', () => {
     expect(integration?.disabled).not.toBe(true)
     expect(entries.find(entry => entry.id === 'agent-default-model')).toMatchObject({ disabled: true })
     expect(entries.find(entry => entry.id === 'session-log-deepseek')?.config).toEqual({ enabled: false })
+    expect(entries.find(entry => entry.id === 'remote-config')?.disabled).toBe(true)
     expect(entries.find(entry => entry.id === 'web')?.config).toMatchObject({
       searchProvider: 'insight-enterprise-search', fetchProvider: 'http',
     })

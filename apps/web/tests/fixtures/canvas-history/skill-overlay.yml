@@ -1,0 +1,5 @@
+# Keep the browser fixture local and prevent automatic catalogue installation.
+- id: insight-skill-center
+  config:
+    presetSkillIds: []
+    legacySkillDirs: []

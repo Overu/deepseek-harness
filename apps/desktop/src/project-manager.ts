@@ -22,19 +22,14 @@ import {
 import type { DesktopPaths } from './paths.ts'
 import type { DesktopRelease } from './release.ts'
 import { readDesktopRuntime } from './runtime-tree.ts'
-import {
-  initProfile,
-  readProfileManifest,
-  removeLinkProjections,
-  sanitizeProfile,
-  writeProfileBundles,
-} from '@deepseek-ai/dsh-app-boot'
+import { initProfile, readProfileManifest, writeProfileBundles, removeLinkProjections, sanitizeProfile } from '@deepseek-ai/dsh-app-boot'
 import { PROFILE_TEMPLATES, type ProfileTemplate } from '@deepseek-ai/dsh-official-bundles'
 
 const PROJECT_NAME = '@deepseek-ai/dsh-desktop-runtime'
 const DSH_PACKAGE = '@deepseek-ai/dsh'
 const CORE_BUILD_PACKAGE = '@deepseek-ai/dsh-subprocess-local'
 const WEB_PROFILE = PROFILE_TEMPLATES.web as ProfileTemplate
+const DESKTOP_BUNDLES = [...WEB_PROFILE.bundles, DESKTOP_HOST_PACKAGE]
 const WORKSPACE_SETTINGS = 'nodeLinker: hoisted\nautoInstallPeers: false\n'
 function writeJson(path: string, value: unknown): void {
   writeFileSync(path, `${JSON.stringify(value, undefined, 2)}\n`, { mode: 0o600 })
@@ -62,17 +57,33 @@ function migrateProfileSettings(projectDir: string): void {
   }
 }
 
+/** Product preparation performed while the Desktop profile owner holds its lock. */
+export interface DesktopProfilePreparation {
+  /**
+   * Preserve product-owned profile data before initialization writes.
+   * @param profileDir - Locked external desktop profile directory.
+   */
+  beforeInitialize?(profileDir: string): void | Promise<void>
+  /**
+   * Prepare the initialized profile before starting its Host; failure stops startup.
+   * @param profileDir - Locked external desktop profile directory.
+   */
+  prepare(profileDir: string): void | Promise<void>
+}
+
 /** Initializes the Desktop profile and disables third-party bundles during recovery. */
 export class DesktopProjectManager {
   /**
    * @param paths - Electron-owned package state and reserved desktop profile paths.
    * @param runtime - location of the bundled application runtime.
    * @param extraBundles - Product-owned bundles that remain enabled in every profile state.
+   * @param preparation - Optional product preparation under the profile lock; omission leaves profile patches untouched.
    */
   constructor(
     readonly paths: DesktopPaths,
     readonly runtime: { readonly dsh: string },
     private readonly extraBundles: readonly string[] = [],
+    private readonly preparation?: DesktopProfilePreparation,
   ) {}
 
   /**
@@ -90,11 +101,13 @@ export class DesktopProjectManager {
    * Load application metadata and prepare the external plugin profile without installing packages.
    */
   async applyRelease(): Promise<void> {
-    await this.withLock(() => {
+    await this.withLock(async () => {
       // Validation only: an unreadable or mismatched runtime descriptor stops preparation before the Host starts.
       readDesktopRuntime(this.runtime.dsh)
+      await this.preparation?.beforeInitialize?.(this.paths.profile)
       migrateProfileSettings(this.paths.profile)
       createPluginProfile(this.paths.profile, this.extraBundles)
+      await this.preparation?.prepare(this.paths.profile)
       removeLinkProjections(this.paths.profile)
     })
   }
@@ -148,7 +161,7 @@ export function createRuntimeProjectMetadata(projectDir: string, release: Deskto
     private: true,
     version: '0.0.0',
     dependencies: desktopCorePackageOverrides(packageSet),
-    dsh: { profile: { bundles: [...WEB_PROFILE.bundles] } },
+    dsh: { profile: { bundles: [...DESKTOP_BUNDLES] } },
   }
   writeJson(join(projectDir, 'package.json'), manifest)
   writeFileSync(
@@ -173,18 +186,14 @@ export function createDevelopmentProjectMetadata(projectDir: string, release: De
       [DSH_PACKAGE]: release.version,
       [DESKTOP_HOST_PACKAGE]: release.version,
     },
-    dsh: { profile: { bundles: [...WEB_PROFILE.bundles] } },
+    dsh: { profile: { bundles: [...DESKTOP_BUNDLES] } },
   }
   writeJson(join(projectDir, 'package.json'), manifest)
   writeFileSync(join(projectDir, 'pnpm-workspace.yaml'), workspaceFile(), { mode: 0o600 })
 }
 
 function requiredBundles(extraBundles: readonly string[]): string[] {
-  const bundles = [...WEB_PROFILE.bundles]
-  for (const bundle of extraBundles) {
-    if (!bundles.includes(bundle)) bundles.push(bundle)
-  }
-  return bundles
+  return [...new Set([...DESKTOP_BUNDLES, ...extraBundles])]
 }
 
 /**
@@ -194,10 +203,13 @@ function requiredBundles(extraBundles: readonly string[]): string[] {
  */
 export function createPluginProfile(projectDir: string, extraBundles: readonly string[] = []): void {
   initProfile(projectDir, requiredBundles(extraBundles))
-  if (extraBundles.length === 0) return
   const manifest = readProfileManifest('dsh', projectDir)
   const bundles = manifest.dsh?.profile?.bundles ?? []
   const updated = [...bundles]
+  if (!updated.includes(DESKTOP_HOST_PACKAGE)) {
+    const hostIndex = updated.findLastIndex(name => WEB_PROFILE.bundles.includes(name)) + 1
+    updated.splice(hostIndex, 0, DESKTOP_HOST_PACKAGE)
+  }
   for (const bundle of extraBundles) {
     if (!updated.includes(bundle)) updated.push(bundle)
   }

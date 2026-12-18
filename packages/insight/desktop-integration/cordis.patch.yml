@@ -5,6 +5,7 @@
         gatewayDefaultModel: true
         modelSelection: {}
         requestTimeoutMs: 10000
+        imageOffloadCountQuantum: 10
         skillProxyMaxActiveRequests: 8
         skillProxyMaxBufferedRequestBytes: 16777216
         skillProxyRequestTimeoutMs: 1250000
@@ -20,6 +21,9 @@
   disabled: true
 
 - id: ui-settings-session-log
+  disabled: true
+
+- id: remote-config
   disabled: true
 
 - id: session-log-deepseek
@@ -41,13 +45,16 @@
 - id: ui-settings-account
   disabled: true
 
-- id: account-controller
+- id: ui-account-notifications
   disabled: true
 
 - id: product-analytics
   disabled: true
 
 - id: desktop-product-telemetry
+  disabled: true
+
+- id: session-telemetry-otel
   disabled: true
 
 # These two rows form the upstream account-provider path. No remaining enabled
@@ -66,3 +73,9 @@
 
 - id: web-search-deepseek
   disabled: true
+
+# Product image normalization limits; upstream defaults remain unchanged.
+- id: attachment-local
+  config:
+    normalizedImageMaxPixels: 16777216
+    normalizedImageMaxBytes: 52428800

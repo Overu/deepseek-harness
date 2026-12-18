@@ -38,6 +38,8 @@ kind: "package-bundle"
 
 iframe 从 `canvas-app` 构建；guidance 归本包拥有。[upstream.json](upstream.json) 记录源码输入和保留的标识。
 
+当[产品分析](../product-analytics/README.zh.md#use-this-package)允许采集时，可见的画布侧栏页签通过 `page_view` 上报画布 ID，入口来源记为未知；iframe 加载不产生额外曝光。
+
 <a id="understand-the-implementation"></a>
 ## 理解实现
 
@@ -50,7 +52,7 @@ Insight 桌面打包在打包插件前重建 Canvas iframe。本地页面开发�
 
 Canvas 使用 [Desktop Integration 的网关配置](../desktop-integration/README.zh.md#understand-the-implementation)，并负责自己的 Web、抠图和模型参数 CDN 地址。
 
-已认证的桥接请求在已有 Web 来源外接受精确的 `dsh-app://app` 来源，仍执行 Connection 认证和 Canvas 所有权检查。关闭时先停止接入、取消消费者并等待分发与结果写入，再等待 OSS 上传结束，最后关闭桥接和存储资源。停止本地跟踪不承诺取消已被云端接受的操作。
+已认证的桥接请求在已有 Web 来源外接受精确的 `dsh-app://app` 来源，仍执行 Connection 认证和 Canvas 所有权检查。Canvas HTTP 路由要求 WebServer 已准入的 owner Peer；Peer 被撤销时关闭活动响应和事件流，认证不可用时返回 503。关闭时先停止接入、取消消费者并等待分发与结果写入，再等待 OSS 上传结束，最后关闭桥接和存储资源。停止本地跟踪不承诺取消已被云端接受的操作。
 
 Client 分别报告 UI 请求的 Session，Host 维护实际绑定。UI 切换会话后，只要该 Session 的 Agent、inbox、Canvas Job 或已提交运行仍可能继续访问画布，Host 就保留原 Client；Session 空闲后，Host 再发送带修订号的绑定快照。attach 握手要求匹配的 Host Session capability，因此旧页面必须重新加载，不会接收其无法解释的保留事件。
 

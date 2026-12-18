@@ -3,7 +3,7 @@
  * 「⧉ 复制会话ID」+「✎ 别名」两个按钮并排。strict-session slot 自动
  * 注入 sessionId；t 由插件闭包传入。
  */
-import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
+import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { JSX } from 'react'
 import { CopySessionIdButton } from './CopySessionIdButton.tsx'
 import { AliasButton } from './AliasButton.tsx'

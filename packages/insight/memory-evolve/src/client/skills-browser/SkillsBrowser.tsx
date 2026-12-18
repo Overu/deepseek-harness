@@ -25,7 +25,7 @@ import {
   IconLoadingOutlineMedium,
   IconWarningOutlineMedium,
   IconDataOutlineMedium,
-} from '@deepseek-ai/dsh-client-ui-primitives'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {
   SkillSummary,
   FsEntry,
@@ -1304,6 +1304,15 @@ export function SkillsBrowser({ t, sessionId }: SkillsBrowserProps): JSX.Element
     return list
   }, [root, roots])
 
+  const toggleDisabled = useCallback((skill: SkillSummary) => { void handleToggleDisabled(skill) }, [handleToggleDisabled])
+  const retrySkills = useCallback(() => { void loadSkills() }, [loadSkills])
+  const previousPage = useCallback(() => { setPage(p => Math.max(1, p - 1)) }, [])
+  const nextPage = useCallback(() => { setPage(p => p + 1) }, [])
+  const saveFile = useCallback(() => { void handleSave() }, [handleSave])
+  const addDirectory = useCallback(() => { void handleAddDir() }, [handleAddDir])
+  const removeDirectory = useCallback((path: string) => { void handleRemoveDir(path) }, [handleRemoveDir])
+  const closeDirectories = useCallback(() => { setDirsOpen(false) }, [])
+
   // 设置弹窗分区布局：左栏（搜索/刷新工具条 + 技能列表 45% + 目录树 55%），右栏编辑器
   return (
     <div className="sb-root">
@@ -1366,11 +1375,11 @@ export function SkillsBrowser({ t, sessionId }: SkillsBrowserProps): JSX.Element
             page={page}
             onSourceFilter={setSourceFilter}
             onStatusFilter={setStatusFilter}
-            onToggleDisabled={skill => void handleToggleDisabled(skill)}
+            onToggleDisabled={toggleDisabled}
             onSelect={handleSelectSkill}
-            onRetry={() => void loadSkills()}
-            onPrevPage={() =>{  setPage(p => Math.max(1, p - 1)) }}
-            onNextPage={() =>{  setPage(p => p + 1) }}
+            onRetry={retrySkills}
+            onPrevPage={previousPage}
+            onNextPage={nextPage}
           />
           {actionError !== null && (
             <div className="sb-action-error">
@@ -1420,7 +1429,7 @@ export function SkillsBrowser({ t, sessionId }: SkillsBrowserProps): JSX.Element
             onDraftChange={setDraft}
             onEdit={handleEdit}
             onCancel={handleCancelEdit}
-            onSave={() => void handleSave()}
+            onSave={saveFile}
           />
         )}
       </div>
@@ -1456,9 +1465,9 @@ export function SkillsBrowser({ t, sessionId }: SkillsBrowserProps): JSX.Element
           input={dirInput}
           mutating={dirMutating}
           onInputChange={setDirInput}
-          onAdd={() => void handleAddDir()}
-          onRemove={path => void handleRemoveDir(path)}
-          onClose={() =>{  setDirsOpen(false) }}
+          onAdd={addDirectory}
+          onRemove={removeDirectory}
+          onClose={closeDirectories}
         />
       )}
       {pendingAction !== null && (

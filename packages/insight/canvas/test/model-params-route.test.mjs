@@ -1,7 +1,10 @@
+import { admitBrowser } from './fixtures/browser-admission.mjs'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import test from 'node:test'
-import { modelParamsHandler } from '../src/host/model-params-route.ts'
+import { modelParamsHandler as createHandler } from '../src/host/model-params-route.ts'
+import { withBrowserAdmission } from './fixtures/browser-admission.mjs'
+const modelParamsHandler = withBrowserAdmission(createHandler)
 
 const path = '/desktop-canvas/api/model-params'
 
@@ -21,7 +24,7 @@ test('model params route requires the browser session before contacting the CDN'
   let called = false
   const res = response()
   await modelParamsHandler(
-    { requestRejection: () => 401 },
+    { admit: admitBrowser(() => 401) },
     async () => { called = true; throw new Error('unexpected request') }
   )({ method: 'GET', url: path }, res)
   assert.equal(res.status, 401)
@@ -38,7 +41,7 @@ test('model params route reads only the fixed CDN for the selected environment',
   } } })
   try {
     const handler = modelParamsHandler(
-      { requestRejection: () => undefined },
+      { admit: admitBrowser(() => undefined) },
       async (url, options) => {
         calls.push({ url, options })
         return new Response(config, { headers: { 'content-type': 'application/json' } })
@@ -68,7 +71,7 @@ test('model params route reads only the fixed CDN for the selected environment',
 test('model params route rejects alternate paths and methods and does not relay bad CDN data', async () => {
   let called = 0
   const handler = modelParamsHandler(
-    { requestRejection: () => undefined },
+    { admit: admitBrowser(() => undefined) },
     async () => { called++; return new Response('<html>error</html>') }
   )
   for (const [method, url, status] of [
@@ -91,7 +94,7 @@ test('model params route rejects alternate paths and methods and does not relay 
 test('model params route rejects an oversized CDN response', async () => {
   const res = response()
   await modelParamsHandler(
-    { requestRejection: () => undefined },
+    { admit: admitBrowser(() => undefined) },
     async () => new Response('{}', { headers: { 'content-length': '30000001' } })
   )({ method: 'GET', url: path }, res)
   assert.equal(res.status, 502)

@@ -55,6 +55,22 @@ it('registers sidebar and conversation actions while services exist, and removes
   })
   conversationActions.browsePlugins()
   expect(openList).toHaveBeenCalledOnce()
+  const track = vi.fn()
+  ctx.provide('productAnalytics', { track } as never)
+  sidebarActions.createPlugin()
+  conversationActions.createPlugin()
+  conversationActions.browsePlugins()
+  expect(track.mock.calls).toEqual([
+    ['more_menu_item_click', { region: 'sidebar', action: 'create_plugin' }],
+    ['more_menu_item_click', { region: 'conversation', action: 'create_plugin' }],
+    ['more_menu_item_click', { region: 'conversation', action: 'browse_plugins' }],
+  ])
+  const [firstCreate, secondCreate] = startSession.mock.invocationCallOrder.slice(2)
+  const secondBrowse = openList.mock.invocationCallOrder[1]
+  if (firstCreate === undefined || secondCreate === undefined || secondBrowse === undefined) throw new Error('Missing menu action')
+  expect(track.mock.invocationCallOrder[0]).toBeLessThan(firstCreate)
+  expect(track.mock.invocationCallOrder[1]).toBeLessThan(secondCreate)
+  expect(track.mock.invocationCallOrder[2]).toBeLessThan(secondBrowse)
   await navigation.dispose()
   expect(conversationActions.hooks.pluginNavigation.getSnapshot()).toBe(false)
   await services.dispose()

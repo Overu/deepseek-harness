@@ -26,7 +26,7 @@ kind: "package-bundle"
 
 **自定义技能**与专家技能选择器展示相同的用户安装项，来自账号 `$DSH_HOME/skills` 目录和共享 Agent 技能目录。点击卡片上的**详情**后可选择**删除技能**，确认后会删除该技能的安装目录或独立技能文件。删除通过符号链接安装的技能只会移除链接，保留目标文件。搜索按展示名称、技术名或简介筛选当前标签页，切换标签页时保留搜索词。读取失败时显示**重试**。此包提供中文和英文文案，其他语言使用语言注册表的回退机制。
 
-目录请求默认在 15 秒后超时，包含所有分页及其 JSON 正文读取。可在 `cordis.yml` 的插件配置中通过 `catalogRequestTimeoutMs` 修改这一正数毫秒预算；页面重新加载后生效。`catalogMaxResponseBytes` 限制 Host 缓冲的单个接口响应，默认 30 MiB。
+Host 只接受 WebServer 已认证的所有者发起的目录和分类请求，撤销该连接身份时会取消未完成的请求。目录请求默认在 15 秒后超时，包含所有分页及其 JSON 正文读取。可在 `cordis.yml` 的插件配置中通过 `catalogRequestTimeoutMs` 修改这一正数毫秒预算；页面重新加载后生效。`catalogMaxResponseBytes` 限制 Host 缓冲的单个接口响应，默认 30 MiB。
 
 搜索框后方的双手背景铺满顶部区域，并随其宽度变化重新绘制。指针扫过双手时，经过的点阵会亮起。启用减少动态效果后，双手保持静止，只有指针附近的点阵亮起。
 
@@ -48,6 +48,8 @@ Host 还会分别限制单个技能归档的请求时长、压缩字节数、归
 
 安装记录位于 `$DSH_HOME/platform-skills/installed/<technical-name>.json`，包含 `id`（技术名）、`version` 和相对 `payload` 路径。移除历史位于 `auto-install-history/<technical-name>.json`，仅包含 `id`。内容在 `payloads/<technical-name>/` 下按版本 UUID 隔离。不迁移以 UUID 为键的开发阶段记录；重新安装前应备份并删除旧平台技能目录。
 
+当[产品分析](../product-analytics/README.zh.md#use-this-package)允许采集时，技能中心、详情弹窗和专家技能选择器通过统一的 `page_view` 事件上报曝光。
+
 <a id="understand-the-implementation"></a>
 ## 理解实现
 
@@ -56,7 +58,7 @@ Host 还会分别限制单个技能归档的请求时长、压缩字节数、归
 
 专家目录作为 Cordis 子插件运行，声明会话查询和工作目录依赖；其 Remote 方法与安装器读取同一个账号平台技能服务。
 
-[包补丁](cordis.patch.yml)挂载 Host 配置和浏览器插件。[浏览器入口](src/client/index.ts)向现有侧边栏面板列表、带键主面板和专家技能输入选择器注册内容，并等待各插槽声明。侧边栏负责选中状态和折叠导航。插件注册可取消的 Client 资源提供方来读取目录接口；Host 自行注册 `/insight-skill-center/api/skills` 和 `/insight-skill-center/api/skill-categories`，通过公共 `insightAccount` 服务获取凭证，并仅向桌面端选定的网关转发目录读取请求，以 `businessChannel=A` 和 `source=OFFICIAL` 请求 `GET /game-ai-editor-center/api/skills`，每页 50 条并获取全部分页，使用每条记录的 `skillId` 作为安装技术名，将 `summary`、`packageVersion`、`packageUrl` 和 `description` 映射到现有展示与安装字段；校验 JSON，仅保留已启用、技术名唯一且具有已发布安装包的记录，并按 `sort` 排序。分类通过 `GET /game-ai-editor-center/api/skill-categories?businessChannels=A` 读取，页面根据返回的 `filters` 和目录中的 `sceneCodes/source` 在本地筛选，始终保留官方来源限制。Host 记录每个账号已提交的平台技能版本，并在技能发现目录外准备下载内容；仅当全部文件及安装记录均已准备完成后才发布技能，更新会在替换版本提交前保留此前的已提交版本。页面通过已注册的 Client 服务读取目录与安装状态，搜索和选中状态由组件持有，并在取消操作完成后才关闭进度。输入框、按钮、弹窗行为和反馈使用 DSH 基础组件；语义主题变量跟随应用外观，包括通过 portal 渲染到 body 的浮层。Shell 浮层独立于页面承载临时反馈。卸载插件会释放注册和字典。布局根据主面板宽度适配，并避让 macOS 标题栏。
+[包补丁](cordis.patch.yml)挂载 Host 配置和浏览器插件。[浏览器入口](src/client/index.ts)向现有侧边栏面板列表、带键主面板和专家技能输入选择器注册内容，并等待各插槽声明。侧边栏负责选中状态和折叠导航。插件注册可取消的 Client 资源提供方来读取目录接口。目录路由要求 owner Peer，Peer 被撤销时关闭活动响应，认证不可用时返回 503。Host 自行注册 `/insight-skill-center/api/skills` 和 `/insight-skill-center/api/skill-categories`，通过公共 `insightAccount` 服务获取凭证，并仅向桌面端选定的网关转发目录读取请求，以 `businessChannel=A` 和 `source=OFFICIAL` 请求 `GET /game-ai-editor-center/api/skills`，每页 50 条并获取全部分页，使用每条记录的 `skillId` 作为安装技术名，将 `summary`、`packageVersion`、`packageUrl` 和 `description` 映射到现有展示与安装字段；校验 JSON，仅保留已启用、技术名唯一且具有已发布安装包的记录，并按 `sort` 排序。分类通过 `GET /game-ai-editor-center/api/skill-categories?businessChannels=A` 读取，页面根据返回的 `filters` 和目录中的 `sceneCodes/source` 在本地筛选，始终保留官方来源限制。Host 记录每个账号已提交的平台技能版本，并在技能发现目录外准备下载内容；仅当全部文件及安装记录均已准备完成后才发布技能，更新会在替换版本提交前保留此前的已提交版本。页面通过已注册的 Client 服务读取目录与安装状态，搜索和选中状态由组件持有，并在取消操作完成后才关闭进度。输入框、按钮、弹窗行为和反馈使用 DSH 基础组件；语义主题变量跟随应用外观，包括通过 portal 渲染到 body 的浮层。Shell 浮层独立于页面承载临时反馈。卸载插件会释放注册和字典。布局根据主面板宽度适配，并避让 macOS 标题栏。
 
 </details>
 

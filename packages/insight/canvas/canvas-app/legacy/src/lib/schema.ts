@@ -52,7 +52,7 @@ const nodes: { [key: string]: NodeSpec } = {
         class: 'mention-tag inline-flex items-center px-2 h-6 gap-1 mx-1 rounded-full bg-white/10 text-white text-sm cursor-grab active:cursor-grabbing select-none transition-all',
       };
 
-      const content: any[] = ['span', domAttrs];
+      const content: [string, typeof domAttrs, ...DOMOutputSpec[]] = ['span', domAttrs];
       const kind = mediaKind || 'image';
 
       if (avatar) {
@@ -67,7 +67,7 @@ const nodes: { [key: string]: NodeSpec } = {
 
       content.push(`${label}`);
 
-      return content as unknown as DOMOutputSpec;
+      return content;
     },
   },
 };

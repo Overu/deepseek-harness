@@ -74,3 +74,17 @@ test('drain waits for completion work spawned by admitted operations after admis
   await Promise.all([work, closing])
   assert.equal(drained, true)
 })
+
+
+test('HTTP activity wrappers preserve the admitted Peer for the route owner', async () => {
+  const activities = new CanvasActivities()
+  let route, received
+  const peer = { signal: new AbortController().signal }
+  activities.route({ webServer: { register(value) { route = value; return () => {} } } },
+    { kind: 'exact', path: '/peer', handler(_request, _response, value) { received = value } })
+  const res = new EventEmitter()
+  await route.handler({}, res, peer)
+  assert.equal(received, peer)
+  res.emit('close')
+  await activities.dispose()
+})

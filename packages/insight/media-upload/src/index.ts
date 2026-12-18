@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import type {} from '@deepseek-ai/dsh-subagent'
 import type {} from '@deepseek-ai/dsh-fs'
 import type {} from '@deepseek-ai/dsh-working-directory'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
@@ -23,7 +24,7 @@ import { registerImageLayeringTools } from './image-layering.ts'
 export const name = 'insight-media-upload'
 /** Host capabilities required before the tool can be registered. */
 export const inject = ['tools', 'attachments', 'insightAccount',
-  'agents', 'sessionProjections', 'jobs', 'fs', 'workingDirectory', 'sandboxPolicy', 'insightPlatformSkills',
+  'subagents', 'sessionProjections', 'jobs', 'fs', 'workingDirectory', 'sandboxPolicy', 'insightPlatformSkills',
   'connection', 'sessionQuery']
 
 /** Product environment and bounded network deadlines. */
@@ -130,7 +131,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       const work = (async () => {
         signal.throwIfAborted()
         const agent = exec.agent
-        if (!agent || !ctx.agents.roots().includes(agent)) throw new UploadFailure('AGENT_REQUIRED', 'Use this tool in the original user conversation.')
+        if (!agent || ctx.subagents.rootOf(agent) !== agent) throw new UploadFailure('AGENT_REQUIRED', 'Use this tool in the original user conversation.')
         const source = selectUploadSource(agent, args.attachmentIndex, projection)
         const turnSeq = uploadTurnSeq(agent, projection)
         if (turnSeq === undefined) throw new UploadFailure('AGENT_REQUIRED', 'The upload turn has ended.')
@@ -167,12 +168,12 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   }, {
     list(exec) {
       const agent = exec.agent
-      if (!agent || !ctx.agents.roots().includes(agent)) throw new Error('Use image layering in the original user conversation.')
+      if (!agent || ctx.subagents.rootOf(agent) !== agent) throw new Error('Use image layering in the original user conversation.')
       return listLayeringSources(agent, projection)
     },
     select(exec, sourceRef) {
       const agent = exec.agent
-      if (!agent || !ctx.agents.roots().includes(agent)) throw new Error('Use image layering in the original user conversation.')
+      if (!agent || ctx.subagents.rootOf(agent) !== agent) throw new Error('Use image layering in the original user conversation.')
       return selectLayeringSource(agent, sourceRef, projection)
     },
     async upload(exec, file) {

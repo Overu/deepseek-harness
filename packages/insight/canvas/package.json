@@ -1,6 +1,6 @@
 {
   "name": "@insight-ai/desktop-canvas-plugin",
-  "version": "0.2.2-rc.1",
+  "version": "0.3.0-rc.2",
   "private": true,
   "type": "module",
   "engines": {
@@ -29,9 +29,13 @@
         "@deepseek-ai/dsh-client-ui-conversation",
         "@deepseek-ai/dsh-client-ui-attachment",
         "@deepseek-ai/dsh-client-ui-chat",
-        "@deepseek-ai/dsh-client-locale"
+        "@deepseek-ai/dsh-client-locale",
+        "@insight-ai/desktop-integration"
       ],
-      "platform": "web"
+      "platform": "web",
+      "external": [
+        "@insight-ai/desktop-integration/client"
+      ]
     }
   },
   "files": [
@@ -72,7 +76,7 @@
     "@deepseek-ai/dsh-user-questions": "workspace:*",
     "@types/node": "24.10.1",
     "esbuild": "0.25.12",
-    "react": "18.3.1",
+    "react": "^19.3.1",
     "tsx": "4.20.6",
     "typescript": "5.9.2",
     "@deepseek-ai/dsh-agent": "workspace:*",
@@ -82,17 +86,17 @@
     "@deepseek-ai/dsh-tool-jobs": "workspace:*",
     "@deepseek-ai/dsh-tools": "workspace:*",
     "@deepseek-ai/dsh-client-ui-attachment": "workspace:*",
-    "@insight-ai/desktop-integration": "workspace:*"
+    "@insight-ai/desktop-integration": "workspace:~"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
     "@deepseek-ai/dsh-tools": "workspace:*",
-    "@insight-ai/desktop-integration": "workspace:*"
+    "@insight-ai/desktop-integration": "workspace:~"
   },
   "dependencies": {
     "ali-oss": "6.20.0",
     "mediabunny": "1.51.0",
-    "zod": "4.4.3",
+    "zod": "4.6.6",
     "@deepseek-ai/dsh-util-crypto": "workspace:*",
     "@deepseek-ai/dsh-llm": "workspace:*",
     "@deepseek-ai/dsh-storage-domain": "workspace:*"

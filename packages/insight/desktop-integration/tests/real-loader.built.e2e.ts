@@ -1,12 +1,13 @@
 /** Built-profile evidence for the complete Insight desktop composition. */
 import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { resolveExampleLaunch } from '@deepseek-ai/dsh-loader-smoke'
 import { afterEach, expect, it } from 'vitest'
+import { INSIGHT_REQUIRED_BUNDLES } from '../src/desktop/product-environment.ts'
 
 const repoRoot = fileURLToPath(new URL('../../../../', import.meta.url))
 const cliSource = join(repoRoot, 'apps/cli/src/bin.ts')
@@ -19,9 +20,11 @@ const requiredBundles = [
   ['dsh-memory-evolve', 'packages/insight/memory-evolve'],
   ['dsh-prompt-enhance', 'packages/insight/prompt-enhance'],
   ['@insight-ai/skill-center', 'packages/insight/skill-center'],
+  ['@insight-ai/product-analytics', 'packages/insight/product-analytics'],
   ['@insight-ai/builtin-skill-extensions', 'packages/insight/builtin-skill-extensions'],
 ] as const
 const requiredBundleNames = requiredBundles.map(([name]) => name)
+const desktopHostBundle = ['@deepseek-ai/dsh-desktop-host', 'apps/desktop-host'] as const
 const requiredBundlesEnvironment = JSON.stringify(requiredBundleNames)
 const profileRegistry = 'https://registry.insight.example/'
 const builtArtifactsAvailable = requiredBundles.every(([, directory]) =>
@@ -55,6 +58,12 @@ interface CompositionObservation {
   readonly registry: string | null
   readonly clientEntries: Array<{ readonly id: string; readonly status: number; readonly contentType: string | null }>
   readonly builtinSkillExtensions: string | undefined
+  readonly attachmentNormalization: { readonly maxPixels: number; readonly maxDimension: number; readonly maxBytes: number }
+  readonly remoteConfigMounted: boolean
+  readonly visibleSessions: number
+  readonly installedSkills: number
+  readonly customSkills: number
+  readonly defaultModel: { readonly provider: string; readonly model: string; readonly reasoningEffort?: string }
 }
 
 afterEach(async () => {
@@ -68,27 +77,19 @@ afterEach(async () => {
 })
 
 /** Start a built real `dsh` Web profile with every required Insight bundle and an IPC observer profile patch. */
-async function launch(): Promise<{
-  readonly child: ChildProcess
-  readonly active: Promise<undefined>
-  readonly composition: Promise<CompositionObservation>
-  readonly modelSelection: Promise<unknown>
-  readonly request: Promise<string>
-  readonly toolArgumentRetry: Promise<unknown>
-  readonly recordedCanvasFailure: Promise<unknown>
-}> {
+async function launch() {
   const root = await mkdtemp(join(tmpdir(), 'dsh-insight-real-loader-'))
   roots.push(root)
   const profile = join(root, 'home', 'profiles', 'insight-loader')
-  await Promise.all(requiredBundles.map(async ([name, directory]) => {
+  await Promise.all([desktopHostBundle, ...requiredBundles].map(async ([name, directory]) => {
     const destination = join(profile, 'node_modules', ...name.split('/'))
     await mkdir(join(destination, '..'), { recursive: true })
     await symlink(join(repoRoot, directory), destination, process.platform === 'win32' ? 'junction' : 'dir')
   }))
   await writeFile(join(profile, 'package.json'), JSON.stringify({
     name: 'insight-loader-profile', private: true,
-    dependencies: Object.fromEntries(requiredBundles.map(([name, directory]) => [name, `file:${join(repoRoot, directory)}`])),
-    dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', ...requiredBundleNames] } },
+    dependencies: Object.fromEntries([desktopHostBundle, ...requiredBundles].map(([name, directory]) => [name, `file:${join(repoRoot, directory)}`])),
+    dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', desktopHostBundle[0], ...requiredBundleNames] } },
   }) + '\n')
   await writeFile(join(profile, 'cordis.patch.yml'), JSON.stringify([{
     id: 'plugin-manager', config: { registry: profileRegistry },
@@ -96,6 +97,11 @@ async function launch(): Promise<{
     insert: [{ id: 'insight-loader-observer', name: observer }],
   }]) + '\n')
 
+  return { ...startProfile(root), profile, root }
+}
+
+/** Start a fresh Host process against a new or previously used fixture home. */
+function startProfile(root: string) {
   const launch = resolveExampleLaunch({
     srcBin: cliSource,
     mode: 'lib',
@@ -118,6 +124,7 @@ async function launch(): Promise<{
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
   })
   children.push(child)
+  const notifications: unknown[] = []
   const active = Promise.withResolvers<undefined>()
   const composition = Promise.withResolvers<CompositionObservation>()
   const modelSelection = Promise.withResolvers<unknown>()
@@ -139,6 +146,7 @@ async function launch(): Promise<{
   })
   child.on('message', (message: unknown) => {
     if (!record(message) || typeof message.kind !== 'string') return
+    if (message.kind === 'insight-notification') notifications.push(message)
     if (message.kind === 'insight-loader-active') active.resolve(undefined)
     if (message.kind === 'insight-loader-composition' && compositionRecord(message.observation)) composition.resolve(message.observation)
     if (message.kind === 'insight-loader-tool-argument-retry') toolArgumentRetry.resolve(message.observation)
@@ -157,7 +165,7 @@ async function launch(): Promise<{
     if (message.kind === 'insight-loader-model-selection') modelSelection.resolve(message.observation)
   })
   return {
-    child, active: active.promise, composition: composition.promise, modelSelection: modelSelection.promise,
+    child, notifications, active: active.promise, composition: composition.promise, modelSelection: modelSelection.promise,
     request: request.promise, toolArgumentRetry: toolArgumentRetry.promise, recordedCanvasFailure: recordedCanvasFailure.promise,
   }
 }
@@ -217,12 +225,15 @@ function record(value: unknown): value is Record<string, unknown> {
 /** Narrow the one IPC result this test consumes, before allowing it into assertions. */
 function compositionRecord(value: unknown): value is CompositionObservation {
   return record(value) && Array.isArray(value.bundles) && Array.isArray(value.rejectedBundleChanges)
-    && record(value.web) && Array.isArray(value.clientEntries)
+    && record(value.web) && Array.isArray(value.clientEntries) && typeof value.remoteConfigMounted === 'boolean'
+    && record(value.attachmentNormalization) && typeof value.attachmentNormalization.maxPixels === 'number'
+    && typeof value.attachmentNormalization.maxDimension === 'number' && typeof value.attachmentNormalization.maxBytes === 'number'
 }
 
 it.skipIf(process.env.DSH_EXAMPLE_MODE !== 'lib' || !builtArtifactsAvailable)(
   'loads the built Insight composition and retries malformed tool arguments once',
   async () => {
+    expect(requiredBundleNames).toEqual(INSIGHT_REQUIRED_BUNDLES)
     const loader = await launch()
     await expect(loader.active).resolves.toBeUndefined()
     loader.child.send('observe-insight-composition')
@@ -250,6 +261,10 @@ it.skipIf(process.env.DSH_EXAMPLE_MODE !== 'lib' || !builtArtifactsAvailable)(
     expect(observation.web).toEqual({ configuredProvider: 'insight-enterprise-search', registeredProvider: true })
     expect(observation.uploadToolRegistered).toBe(true)
     expect(observation.officeToolsRegistered).toBe(true)
+    expect(observation.remoteConfigMounted).toBe(false)
+    expect(observation.attachmentNormalization).toEqual({
+      maxPixels: 16_777_216, maxDimension: 8192, maxBytes: 52_428_800,
+    })
     expect(observation.registry).toBe(profileRegistry)
     expect(observation.clientEntries.map(({ contentType: _contentType, ...entry }) => entry)).toEqual(requiredBundleNames
       .filter(id => id !== '@insight-ai/desktop-media-upload-plugin' && id !== '@insight-ai/builtin-skill-extensions').map(id => ({
@@ -286,10 +301,15 @@ it.skipIf(process.env.DSH_EXAMPLE_MODE !== 'lib' || !builtArtifactsAvailable)(
         calls: [],
         attempts: 2,
         context: [feedback],
-        turnEnd: { kind: 'error', error: { code: 'MALFORMED_RESPONSE' } },
+        turnEnd: { kind: 'error', error: { code: 'INVALID_TOOL_ARGUMENTS' } },
       },
     ])
 
+    const anySession: unknown = expect.any(String)
+    expect(loader.notifications).toEqual(['任务已完成', '任务执行失败'].map(title => ({
+      kind: 'insight-notification', sessionId: anySession, title, body: '点击打开对应会话',
+    })))
+    loader.notifications.length = 0
     loader.child.send('observe-recorded-canvas-failure')
     const recorded = await loader.recordedCanvasFailure
     expect(Array.isArray(recorded)).toBe(true)
@@ -305,14 +325,46 @@ it.skipIf(process.env.DSH_EXAMPLE_MODE !== 'lib' || !builtArtifactsAvailable)(
       const calls: unknown[] = entry.calls
       const contexts: unknown[] = entry.contexts
       for (const failure of failures) {
-        expect(failure).toMatchObject({ reason: { kind: 'error', failure: { code: 'MALFORMED_RESPONSE',
+        expect(failure).toMatchObject({ reason: { kind: 'error', failure: { code: 'INVALID_TOOL_ARGUMENTS',
           message: parserPosition } } })
       }
       for (const request of requests) expect(request).toMatchObject({ strict: true })
       for (const context of contexts) expect(context).toMatchObject({ name: 'insight-tool-argument-retry',
         text: parserFeedback })
-      return { scenario: entry.scenario, requests, writes: entry.writes, calls, failures, contexts, endings: entry.endings }
+      return {
+        scenario: entry.scenario, sessionId: entry.sessionId, requests, writes: entry.writes,
+        calls, failures, contexts, endings: entry.endings,
+      }
     })
+    const reminders = loader.notifications.map((notice) => {
+      if (!record(notice) || typeof notice.sessionId !== 'string') throw new Error('Invalid notification')
+      const session = summary.find(entry => entry.sessionId === notice.sessionId)
+      return { scenario: session?.scenario, title: notice.title, body: notice.body }
+    })
+    expect(reminders).toMatchInlineSnapshot(`
+      [
+        {
+          "body": "点击打开对应会话",
+          "scenario": "recovered",
+          "title": "任务已完成",
+        },
+        {
+          "body": "点击打开对应会话",
+          "scenario": "failed",
+          "title": "任务执行失败",
+        },
+        {
+          "body": "点击打开对应会话",
+          "scenario": "next-turn",
+          "title": "任务执行失败",
+        },
+        {
+          "body": "点击打开对应会话",
+          "scenario": "next-turn",
+          "title": "任务已完成",
+        },
+      ]
+    `)
     const secondTurnRequests = [{ writes: 0 }, { writes: 1 }, { writes: 2 }, { writes: 2, feedback: true },
       { writes: 2 }, { writes: 2, feedback: true }, { writes: 3 }]
     expect(summary).toMatchObject([
@@ -323,18 +375,18 @@ it.skipIf(process.env.DSH_EXAMPLE_MODE !== 'lib' || !builtArtifactsAvailable)(
       { scenario: 'failed', requests: [{ writes: 0 }, { writes: 1 }, { writes: 2 }, { writes: 2, feedback: true }],
         writes: [{ expectedVersion: '0' }, { expectedVersion: '1' }],
         calls: [{ id: 'canvas_call_0' }, { id: 'canvas_call_1' }], failures: [{}, {}], contexts: [{}],
-        endings: [{ kind: 'error', error: { code: 'MALFORMED_RESPONSE' } }] },
+        endings: [{ kind: 'error', error: { code: 'INVALID_TOOL_ARGUMENTS' } }] },
       { scenario: 'next-turn', requests: secondTurnRequests,
         writes: [{ expectedVersion: '0' }, { expectedVersion: '1' }, { expectedVersion: '2' }],
         calls: [{ id: 'canvas_call_0' }, { id: 'canvas_call_1' }, { id: 'canvas_call_5' }], failures: [{}, {}, {}],
-        contexts: [{}, {}], endings: [{ kind: 'error', error: { code: 'MALFORMED_RESPONSE' } }, { kind: 'completed' }] },
+        contexts: [{}, {}], endings: [{ kind: 'error', error: { code: 'INVALID_TOOL_ARGUMENTS' } }, { kind: 'completed' }] },
     ])
   },
   45_000,
 )
 
 it.skipIf(process.env.DSH_EXAMPLE_MODE !== 'lib' || !builtArtifactsAvailable)(
-  'selects Qwen in the Host, applies the gateway reasoning default and completes a streamed tool conversation',
+  'streams a Qwen tool conversation and lists it with both skill inventories after restarting with a legacy profile',
   async () => {
     const loader = await launch()
     await loader.active
@@ -357,6 +409,26 @@ it.skipIf(process.env.DSH_EXAMPLE_MODE !== 'lib' || !builtArtifactsAvailable)(
       turnEnd: { kind: 'completed' },
     })
     await expect(loader.request).resolves.toMatch(/^[0-9a-f-]{36}$/iu)
+
+    await stop(loader.child)
+    const patch = join(loader.profile, 'cordis.patch.yml')
+    const legacy = JSON.stringify([{
+      id: 'insight-desktop-integration',
+      name: pathToFileURL(join(loader.profile, 'node_modules/@insight-ai/desktop-integration/lib/index.js')).href,
+      config: {
+        gatewayDefaultModel: true, modelSelection: { ...selected, reasoningEffort: 'low' },
+        serviceEnvironment: 'test', requestTimeoutMs: 10_000, skillProxyMaxActiveRequests: 8,
+        skillProxyMaxBufferedRequestBytes: 16_777_216, skillProxyRequestTimeoutMs: 1_250_000,
+      },
+    }, { insert: [{ id: 'insight-loader-observer', name: observer }] }]) + '\n'
+    await writeFile(patch, legacy)
+    const restarted = startProfile(loader.root)
+    await restarted.active
+    restarted.child.send('observe-insight-composition')
+    await expect(restarted.composition).resolves.toMatchObject({
+      visibleSessions: 1, installedSkills: 0, customSkills: 0, defaultModel: { ...selected, reasoningEffort: 'low' },
+    })
+    expect(await readFile(patch, 'utf8')).toBe(legacy)
   },
   45_000,
 )

@@ -21,9 +21,9 @@ test('reference messages use the public content Factory with authorized images a
     bundle: true, write: false, format: 'cjs', platform: 'browser', jsx: 'automatic', external: ['react', 'react/*', '@deepseek-ai/*'] })
   const jsx = (type, props) => typeof type === 'function' ? type(props) : { type, props }
   const sandbox = { URL, TextEncoder, module: { exports: {} }, require: name => {
-    if (name === 'react') return { useRef: () => ({ current: null }) }
+    if (name === 'react') return { useRef: () => ({ current: null }), useCallback: fn => fn }
     if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx }
-    if (name === '@deepseek-ai/dsh-client-ui-primitives') return { HoverCard: 'hover-card' }
+    if (name === '@deepseek-ai/dsh-client-ui-primitives/client') return { HoverCard: 'hover-card' }
     throw Error('Unexpected import: ' + name)
   } }
   sandbox.exports = sandbox.module.exports

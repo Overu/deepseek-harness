@@ -7,7 +7,8 @@ import { assembleAssistantStream, lastAssistantStreamChunk, type AssistantStream
  */
 export function toolArgumentFailure(stream: readonly AssistantStreamRecord[]): { name: string; detail: string } | undefined {
   const reason = lastAssistantStreamChunk(stream, 'finish')?.reason
-  if (reason?.kind !== 'error' || reason.failure.code !== 'MALFORMED_RESPONSE') return undefined
+  if (reason?.kind !== 'error'
+    || reason.failure.code !== 'INVALID_TOOL_ARGUMENTS' && reason.failure.code !== 'MALFORMED_RESPONSE') return undefined
   for (const block of assembleAssistantStream(stream).blocks()) {
     if (block.type !== 'tool-call' || block.name === '' || block.arguments.trim() === '') continue
     try {

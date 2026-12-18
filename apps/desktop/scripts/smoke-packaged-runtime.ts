@@ -1,10 +1,11 @@
 /** Validate the assembled application, including native Office conversion outside ASAR. */
 import { fileURLToPath } from 'node:url'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { parseArgs } from 'node:util'
-import { desktopArtifactOutput, resolveDesktopBuildTarget, resolveDesktopTargetBuildPaths } from './desktop-build-paths.mjs'
+import { desktopArtifactOutput, resolveDesktopBuildTarget, resolveDesktopTargetBuildPaths, unpackedDesktopPaths } from './desktop-build-paths.mjs'
 import { readDesktopRuntime, verifyDesktopRuntime } from '../src/runtime-tree.ts'
-import { INSIGHT_REQUIRED_BUNDLES, resolveDesktopProduct } from '../src/product.ts'
+import { resolveDesktopProduct } from '../src/product.ts'
+import { INSIGHT_REQUIRED_BUNDLES } from '@insight-ai/desktop-integration/desktop'
 import { verifyWindowsCode } from './windows-runtime-signature.mjs'
 import { smokePreparedRuntime } from './smoke-prepared-runtime.ts'
 import { resolveDesktopPackageTarget } from './package-target.ts'
@@ -20,6 +21,10 @@ export function resolvePackagedApplicationPaths(
   environment: NodeJS.ProcessEnv,
 ): { readonly application: string; readonly resources: string; readonly executable: string } {
   const windows = target === 'win-x64'
+  if (target === 'linux-x64') {
+    const { executable, resources } = unpackedDesktopPaths(artifacts, target)
+    return { application: dirname(executable), resources, executable }
+  }
   const product = resolveDesktopProduct({ isPackaged: false, environment })
   const productName = product.kind === 'insight' ? product.productName : 'DeepSeek Harness'
   const windowsExecutableName = product.kind === 'insight' ? INSIGHT_WINDOWS_EXECUTABLE_NAME : productName

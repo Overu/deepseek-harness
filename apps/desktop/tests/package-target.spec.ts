@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { packageVariant } from '../scripts/insight-package-target.ts'
 import {
   desktopElectronBuilderArguments,
   desktopElectronBuilderEnvironment,
@@ -10,6 +11,21 @@ import {
 } from '../scripts/package-target.ts'
 
 describe('desktop package target', () => {
+  it.each([
+    ['', ''], ['http://collector.example/v1/logs', ''], ['', 'Basic fixture'], ['http://collector.example/v1/logs', 'Basic fixture'],
+  ])('omits empty analytics inputs independently (%s, %s)', (url, authorization) => {
+    const selected = packageVariant({
+      DSH_DESKTOP_PRODUCT: 'insight',
+      DSH_INSIGHT_ANALYTICS_OTLP_URL: url,
+      DSH_INSIGHT_ANALYTICS_AUTHORIZATION: authorization,
+    }, parseDesktopPackageInvocation(['win-x64'], 'win32', 'x64'))
+    expect(selected).toStrictEqual({
+      DSH_DESKTOP_PRODUCT: 'insight',
+      ...(url ? { DSH_INSIGHT_ANALYTICS_OTLP_URL: url } : {}),
+      ...(authorization ? { DSH_INSIGHT_ANALYTICS_AUTHORIZATION: authorization } : {}),
+    })
+  })
+
   it('keeps the DSH runtime version separate from an explicitly selected Insight product version', () => {
     expect(resolveDesktopPackagingProductVersion({}, '0.2.2')).toBe('0.2.2')
     expect(resolveDesktopPackagingProductVersion({ DSH_DESKTOP_PRODUCT: 'insight', INSIGHT_DESKTOP_VERSION: '1.3.0' }, '0.2.2'))
@@ -30,12 +46,19 @@ describe('desktop package target', () => {
     })
   })
 
+  it('builds official Ubuntu AppImages by default', () => {
+    const invocation = parseDesktopPackageInvocation([], 'linux', 'x64')
+    expect(invocation.unsigned).toBe(false)
+    expect(desktopElectronBuilderArguments(invocation.target, false)).toContain('--linux')
+    expect(desktopElectronBuilderArguments(invocation.target, true)).toContain('--dir')
+  })
+
   it('allows an Apple Silicon host to build the Intel target through Rosetta', () => {
     expect(resolveDesktopPackageTarget('mac-x64', 'darwin', 'arm64').arch).toBe('x64')
   })
 
   it('rejects unsupported targets and hosts before building', () => {
-    expect(() => resolveDesktopPackageTarget('linux-x64', 'linux', 'x64')).toThrow(/unsupported target/u)
+    expect(() => resolveDesktopPackageTarget('linux-x64', 'linux', 'arm64')).toThrow(/Linux x64/u)
     expect(() => resolveDesktopPackageTarget('win-x64', 'darwin', 'arm64')).toThrow(/Windows x64/u)
     expect(() => resolveDesktopPackageTarget('mac-arm64', 'darwin', 'x64')).toThrow(/Apple Silicon/u)
     expect(() => resolveDesktopPackageTarget('mac-arm64', 'linux', 'arm64')).toThrow(/macOS/u)

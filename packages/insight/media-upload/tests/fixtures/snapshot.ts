@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import * as MediaUpload from '../../src/index.ts'
 
 export const name = 'insight-media-upload-snapshot-fixture'
-export const inject = ['tools', 'attachments', 'agents', 'sessionProjections']
+export const inject = ['tools', 'attachments', 'subagents', 'sessionProjections']
 
 /** Register production tools with inert account, skill and route providers for tool discovery only. */
 export async function apply(ctx: Context): Promise<void> {

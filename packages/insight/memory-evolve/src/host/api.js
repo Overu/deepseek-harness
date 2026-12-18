@@ -109,8 +109,8 @@ export function installApi(ctx, deps) {
   // 未提供时自建（兼容测试等直接调用场景）
   const aliases = deps.aliases ?? new AliasStore(deps.config.memoryDir)
 
-  const handler = async (req, res) => {
-    if (!authorizeMemoryRequest(ctx, req, res)) return
+  const handler = async (req, res, peer) => {
+    if (!authorizeMemoryRequest(peer, res)) return
     const url = new URL(req.url ?? '/', 'http://localhost')
     const path = url.pathname
     const segments = path.split('/').filter(Boolean)

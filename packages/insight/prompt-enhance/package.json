@@ -2,7 +2,7 @@
   "name": "dsh-prompt-enhance",
   "private": true,
   "description": "Prompt enhancement for the DSH composer",
-  "version": "0.2.2-rc.1",
+  "version": "0.3.0-rc.2",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/types/index.d.ts",
@@ -57,8 +57,8 @@
     "@deepseek-ai/dsh-session": "workspace:*",
     "@deepseek-ai/dsh-settings": "workspace:*",
     "@testing-library/react": "^16.3.3",
-    "react": "^18.2.0",
-    "react-dom": "^18.2.0"
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "files": [
     "lib/index.js",

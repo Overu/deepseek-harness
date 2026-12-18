@@ -62,8 +62,8 @@ function sendJson(res, status, body) {
  * @param {object} svc - { scheduler, sessions, adapters, templates, tasks, config, runtimeConfig, updateRuntimeConfig, resolveCwd }
  */
 export function installCoiApi(ctx, svc) {
-  const handler = async (req, res) => {
-    if (!authorizeMemoryRequest(ctx, req, res)) return
+  const handler = async (req, res, peer) => {
+    if (!authorizeMemoryRequest(peer, res)) return
     const url = new URL(req.url ?? '/', 'http://localhost')
     const path = url.pathname
     const segments = path.split('/').filter(Boolean) // [memory-evolve, api, coi, ...]

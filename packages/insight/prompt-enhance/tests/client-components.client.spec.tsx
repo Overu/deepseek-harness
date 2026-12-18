@@ -11,7 +11,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, cleanup, act } from '@testing-library/react'
 import { useSyncExternalStore } from 'react'
-import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
+import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { EnhanceButton, type EnhanceButtonProps } from '../src/client/EnhanceButton'
 import { UndoBar, type UndoBarProps } from '../src/client/UndoBar'
 import { requestEnhance, requestEnhanceStream } from '../src/client/enhance-client'

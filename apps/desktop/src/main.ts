@@ -1,8 +1,12 @@
-import { installFileActions } from './file-actions.ts'
-import type { ProductEventMap, ProductEvent } from '@deepseek-ai/dsh-client-product-analytics/types'
-import { WINDOWS_TITLEBAR_HEIGHT } from './windows-layout.ts'
 /** Electron shell: desktop project ownership, custom protocol, windows, and lifecycle. */
 
+import { installFileActions } from './file-actions.ts'
+import { configurationFailure, channelSaveFailure, configurationMessage } from './update-configuration.ts'
+import type { DesktopChannelState, DesktopChannelChangeResult } from '@deepseek-ai/dsh-client-ui-settings-general/types'
+import { DesktopUpdateSettings, type DesktopUpdateConfigVersion } from './update-settings.ts'
+import { isDesktopUpdateChannel } from './settings-file.ts'
+import type { ProductEventMap, ProductEvent } from '@deepseek-ai/dsh-client-product-analytics/types'
+import { WINDOWS_TITLEBAR_HEIGHT } from './windows-layout.ts'
 import { access, readFile, writeFile } from 'node:fs/promises'
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -17,22 +21,28 @@ import {
   powerMonitor,
   nativeImage,
   nativeTheme,
-  net,
+  Notification,
   protocol,
   session,
   shell,
+  type IpcMainEvent,
   type IpcMainInvokeEvent,
   type MenuItemConstructorOptions,
   type RelaunchOptions,
 } from 'electron'
-import { INSIGHT_REQUIRED_BUNDLES, resolveDesktopProduct } from './product.ts'
+import { resolveDesktopProduct } from './product.ts'
 import { prepareInsightDesktop, InsightLoginClosedError, type InsightDesktopContext } from './insight-startup.ts'
-import { closeInsightAccount } from './insight-account-exit.ts'
+import {
+  InsightNotificationChannel, INSIGHT_TOAST_CLSID,
+  InsightHostCredentialChannel, INSIGHT_REQUIRED_BUNDLES, insightHostEnvironment, InsightProfilePreparation, resolveAuthEnvironment,
+} from '@insight-ai/desktop-integration/desktop'
+import { INSIGHT_DESKTOP_IPC, type InsightAccountProfile } from '@insight-ai/desktop-integration/protocol'
+import { bindInsightWorkspaceAccount } from './insight-workspace-account.ts'
 import { insightDeveloper, insightDeveloperEnabled } from './insight-developer.ts'
 import { insightNativeLocale, insightWindowTitle } from './insight-native-brand.ts'
-import { INSIGHT_DESKTOP_IPC } from '@insight-ai/desktop-integration/protocol'
 import { resolveDesktopPaths } from './paths.ts'
 import { DesktopProjectManager } from './project-manager.ts'
+import { createDesktopSharedTextures } from './shared-texture/main.ts'
 import { DesktopHostFatalError, DesktopHostProcess, DesktopHostUncleanExitError } from './host-process.ts'
 import { DesktopPlatformView, PLATFORM_IPC, platformBounds } from './platform-view.ts'
 import { installDesktopFileDrag } from './file-drag.ts'
@@ -43,13 +53,13 @@ import { DesktopBackendController } from './backend-controller.ts'
 import { DESKTOP_IPC, SCHEME, assertDesktopSender, type DesktopUpdateState } from './ipc.ts'
 import { readDeviceInfo } from './device-info.ts'
 import { desktopUpdateReadyConfirmation, formatDesktopMessage, resolveDesktopLocale, resolveDesktopStartupLocale } from './locale.ts'
+import type { DesktopMessages } from './locale.ts'
 import { claimDesktopSingleInstance } from './single-instance.ts'
-import { desktopUpdateChannel } from './update-channel.ts'
 import { DesktopUpdateCoordinator } from './update-coordinator.ts'
 import { createInsightDesktopUpdates, type InsightDesktopUpdates } from './insight-updates.ts'
 import { prepareDesktopUpdateWindow } from './update-window.ts'
 import { DesktopCommandManager } from './command-management.ts'
-import { serveWebDocument, authenticateWebHost, forwardWebRequest } from './web-document.ts'
+import { serveWebDocument, forwardWebRequest, removeLegacyHostCookies } from './web-document.ts'
 import { DesktopFatalRecovery } from './fatal-recovery.ts'
 import { pruneCrashReports, RendererConsoleTail, writeCrashReport, type CrashReportSource } from './crash-report.ts'
 import { OperationJournal } from './operation-journal.ts'
@@ -78,9 +88,13 @@ import { DesktopQuitConfirmation } from './quit-confirmation.ts'
 import { DesktopTray } from './tray.ts'
 import { DesktopBackgroundNotice } from './background-notice.ts'
 
-const desktopProduct = resolveDesktopProduct({ isPackaged: app.isPackaged,
-  manifest: JSON.parse(readFileSync(join(app.getAppPath(), 'package.json'), 'utf8')), environment: process.env })
+const desktopManifest: unknown = JSON.parse(readFileSync(join(app.getAppPath(), 'package.json'), 'utf8'))
+const desktopProduct = resolveDesktopProduct({ isPackaged: app.isPackaged, manifest: desktopManifest, environment: process.env })
 if (desktopProduct.kind === 'insight') {
+  if (app.isPackaged && process.platform === 'win32') {
+    app.setAppUserModelId(desktopProduct.appId)
+    app.setToastActivatorCLSID(INSIGHT_TOAST_CLSID)
+  }
   app.setName(`${desktopProduct.productName}${app.isPackaged ? '' : ' Dev'}`)
   app.setPath('userData', !app.isPackaged && process.env.DSH_DESKTOP_USER_DATA_DIR !== undefined
     ? resolve(process.env.DSH_DESKTOP_USER_DATA_DIR)
@@ -224,6 +238,7 @@ protocol.registerSchemesAsPrivileged([{
 }])
 
 interface RuntimeResources {
+  readonly frameReceiverPath: string
   readonly nodeBin: string
   readonly node: string
   readonly pnpm: string
@@ -239,7 +254,9 @@ function runtimeResources(): RuntimeResources {
       : join(process.resourcesPath, 'runtime', 'primary-runtime', 'dependencies', 'pnpm', 'bin', 'pnpm.mjs'))
   const dsh = (development ? process.env.DSH_DESKTOP_DSH_DIR : undefined)
     ?? (development ? join(app.getAppPath(), '.desktop-build', 'development', 'project') : join(app.getAppPath(), 'dsh'))
-  return { node, nodeBin, pnpm, dsh }
+  const nativeRoot = development ? app.getAppPath() : join(process.resourcesPath, 'app.asar.unpacked')
+  const frameReceiverPath = join(nativeRoot, 'lib', 'native', `${process.platform}-${process.arch}`, 'frame-forwarding.node')
+  return { node, nodeBin, pnpm, dsh, frameReceiverPath }
 }
 
 function developmentPrimaryRuntime(): string {
@@ -263,9 +280,10 @@ function developmentHostInspectPort(enabled: boolean): number | undefined {
 /**
  * Opaque chrome fallback matching the built-in sidebar palette (the resolved
  * `--dsw-static-neutral-bluish-900` / `-50` tokens). An approximation for
- * custom themes: Windows swaps in the renderer's measured palette over the
- * windowsAppearance IPC, and macOS shows it only while minimized or hidden.
- * @returns the sidebar fill hex for the active system color scheme.
+ * custom themes: Windows captions use the renderer's measured palette over
+ * windowsAppearance IPC. The Windows workspace base stays opaque and follows
+ * the effective light/dark theme; macOS uses it only while minimized or hidden.
+ * @returns the sidebar fill hex for the effective application color scheme.
  */
 function chromeFallbackFill(): string {
   return nativeTheme.shouldUseDarkColors ? '#1b1b1c' : '#f9fafb'
@@ -294,6 +312,7 @@ function createWindow(preload: string, show = false, primary = false): BrowserWi
     minHeight: 600,
     show,
     ...(process.platform === 'win32' && primary ? {
+      backgroundColor: chromeFallbackFill(),
       titleBarStyle: 'hidden' as const,
       titleBarOverlay: { height: WINDOWS_TITLEBAR_HEIGHT, color: chromeFallbackFill(),
         symbolColor: nativeTheme.shouldUseDarkColors ? '#f9fafb' : '#0f1115' },
@@ -308,6 +327,9 @@ function createWindow(preload: string, show = false, primary = false): BrowserWi
       // 'followWindow' washes the sidebar out behind an unfocused window.
       visualEffectState: 'active' as const,
       backgroundColor: '#00000000',
+      // A click on an inactive window also reaches the page, so one click
+      // both activates the window and performs the clicked action.
+      acceptFirstMouse: true,
     } : {}),
     webPreferences: {
       preload,
@@ -342,6 +364,13 @@ function createWindow(preload: string, show = false, primary = false): BrowserWi
     // Reloads and navigations re-register the preload listener; resend the
     // current state so a fullscreen reload does not fall back to windowed CSS.
     window.webContents.on('did-finish-load', sendFullscreen)
+  }
+  if (process.platform === 'win32' && primary) {
+    const updateBackground = (): void => {
+      if (!window.isDestroyed()) window.setBackgroundColor(chromeFallbackFill())
+    }
+    nativeTheme.on('updated', updateBackground)
+    window.once('closed', () => { nativeTheme.removeListener('updated', updateBackground) })
   }
   if (process.platform === 'darwin') {
     // Deminiaturize reattaches the NSVisualEffectView material late
@@ -406,7 +435,7 @@ function createWindow(preload: string, show = false, primary = false): BrowserWi
 
 async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDesktopUpdates): Promise<void> {
   if (insight !== undefined && !insight.active) throw new InsightLoginClosedError('Insight account no longer active')
-  const desktopSettings = readDesktopSettings(app.getPath('userData'))
+  const desktopSettings = await readDesktopSettings(app.getPath('userData'))
   void pruneCrashReports(app.getPath('logs'))
   const journalDirectory = process.env.DSH_DESKTOP_UPDATE_JOURNAL_DIR
   const updateJournal = journalDirectory === undefined ? undefined : new DesktopUpdateJournal(journalDirectory, app.getVersion())
@@ -417,7 +446,8 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
     ? developmentPrimaryRuntime()
     : join(process.resourcesPath, 'runtime', 'primary-runtime')
   const activeProject = paths.profile
-  const manager = new DesktopProjectManager(paths, resources, insight === undefined ? [] : INSIGHT_REQUIRED_BUNDLES)
+  const manager = new DesktopProjectManager(paths, resources, insight === undefined ? [] : INSIGHT_REQUIRED_BUNDLES,
+    insight === undefined ? undefined : new InsightProfilePreparation(insight.dshHome))
   if (insight !== undefined) recovery.setPluginRecovery(async () => { await manager.disableAllPlugins() })
   // Dock and Finder launches inherit only launchd's environment; every Host shares one login-shell read.
   const loginShellRead = new AbortController()
@@ -430,23 +460,22 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
     return result.environment
   })
   let hostEnvironment: NodeJS.ProcessEnv = process.env
+  const readInsightProfile = (): InsightAccountProfile | undefined => {
+    if (insight === undefined || !insight.active || insight.summary.userId === undefined) return undefined
+    return { userId: insight.summary.userId, environment: insight.info.environment,
+      productVersion: insight.info.productVersion, platform: insight.info.platform }
+  }
   const prepareHostEnvironment = async (): Promise<void> => {
     const inherited = await loginShell
     if (insight !== undefined && !insight.active) throw new InsightLoginClosedError('Insight account no longer active')
-    const productEnvironment = Object.fromEntries(Object.entries(inherited)
-      .filter(([key]) => {
-        const normalized = key.toUpperCase()
-        return normalized !== 'DSH_PRODUCT_REQUIRED_BUNDLES' && normalized !== 'DSH_INSIGHT_SKILL_PROXY_NODE'
-          && !(insight !== undefined && (normalized === 'DSH_BUNDLED_SKILL_DIR' || normalized === 'DSH_INSIGHT_LEGACY_SKILL_DIR'
-            || normalized === 'DSH_INSIGHT_SERVICE_ENVIRONMENT'))
-      }))
-    const skillProxyNode = join(primaryRuntime, 'dependencies', 'node', 'bin', process.platform === 'win32' ? 'node.exe' : 'node')
-    hostEnvironment = insight === undefined ? productEnvironment : { ...productEnvironment,
-      DSH_HOME: insight.dshHome, DSH_INSIGHT_SERVICE_ENVIRONMENT: insight.info.environment,
-      DSH_PRODUCT_REQUIRED_BUNDLES: JSON.stringify(INSIGHT_REQUIRED_BUNDLES), DSH_INSIGHT_SKILL_PROXY_NODE: skillProxyNode,
-      DSH_INSIGHT_LEGACY_SKILL_DIR: development ? fileURLToPath(new URL('../../../bundled-skills', import.meta.url))
+    hostEnvironment = insightHostEnvironment(inherited, insight === undefined ? undefined : {
+      dshHome: insight.dshHome,
+      serviceEnvironment: insight.info.environment,
+      productVersion: insight.info.productVersion,
+      skillProxyNode: join(primaryRuntime, 'dependencies', 'node', 'bin', process.platform === 'win32' ? 'node.exe' : 'node'),
+      legacySkillDirectory: development ? fileURLToPath(new URL('../../../bundled-skills', import.meta.url))
         : join(process.resourcesPath, 'bundled-skills'),
-    }
+    })
   }
   let quitting = false
   let switchInsightEnvironment: ((options: RelaunchOptions) => Promise<void>) | undefined
@@ -481,6 +510,9 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
   let updateStoppedHost = false
   let updateStopFailure: DesktopHostUncleanExitError | undefined
   let updateState: DesktopUpdateState = { phase: 'idle' }
+  let channelState: DesktopChannelState | undefined
+  const updatePresentation = (state: DesktopUpdateState) => ({ ...presentDesktopUpdate(state),
+    ...(channelState?.error === undefined ? {} : { configurationError: channelState.error }) })
   const systemLanguages = app.getPreferredSystemLanguages()
   let locale = insight !== undefined ? currentDesktopLocale() : windowsLanguage === undefined
     ? resolveDesktopStartupLocale(null, systemLanguages) : resolveDesktopLocale(windowsLanguage)
@@ -502,11 +534,11 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
   const updateOverlays = new DesktopUpdateOverlays()
   const updateDialog = new DesktopUpdateDialog(fileURLToPath(new URL('./preload-update-dialog.cjs', import.meta.url)), () => locale, updateOverlays)
   const isMandatory = (): boolean => mandatoryPolicy?.state.blocking === true
-  const ordinaryMessageBox = async (options: UpdateDialogOptions): Promise<Electron.MessageBoxReturnValue> => {
+  const ordinaryMessageBox = async (options: UpdateDialogOptions,
+    parent = currentDialogWindow()): Promise<Electron.MessageBoxReturnValue> => {
     const controller = new AbortController()
     ordinaryDialogs.add(controller)
     try {
-      const parent = currentDialogWindow()
       if (parent === undefined) return { response: options.cancelId ?? 0, checkboxChecked: false }
       return await updateDialog.show(parent, { ...options, signal: controller.signal })
     }
@@ -556,6 +588,30 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
     }
     return mainWindow
   }
+  const notifications = insight === undefined ? undefined : new InsightNotificationChannel({
+    active: () => insight.active && !quitting && !recovery.active && !isMandatory(),
+    focused: () => mainWindow?.isFocused() === true && mainWindow.isVisible() && !mainWindow.isMinimized(),
+    create: options => Notification.isSupported() ? new Notification(options) : undefined,
+    focus: () => { focusPrimaryWindow() },
+    activate: (id) => { mainWindow?.webContents.send(INSIGHT_DESKTOP_IPC.notificationActivate, id) },
+  })
+  if (notifications !== undefined) {
+    ipcMain.handle(INSIGHT_DESKTOP_IPC.notificationView, (event, view: unknown) => {
+      assertProductSender(event)
+      notifications.update(view)
+    })
+    app.once('will-quit', () => {
+      ipcMain.removeHandler(INSIGHT_DESKTOP_IPC.notificationView)
+      notifications.reset()
+    })
+  }
+  const textures = createDesktopSharedTextures(app.getAppPath(), () => mainWindow)
+  app.on('child-process-gone', (_event, details) => {
+    // A new GPU process can composite on another adapter.
+    if (details.type === 'GPU') void textures.reset({ gpuProcessGone: true }).catch((error: unknown) => {
+      console.error('Shared textures could not reset after GPU exit', error)
+    })
+  })
   let navigation: { window: BrowserWindow; url: string; promise: Promise<void> } | undefined
   const navigateMain = (url: string): Promise<void> => {
     const window = mainWindow
@@ -572,31 +628,52 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
     return next.promise
   }
   const platformView = new DesktopPlatformView(join(app.getAppPath(), 'lib', 'preload-platform-account.cjs'),
-    () => locale.id === 'zh-CN' ? 'zh_CN' : 'en_US', process.platform === 'win32' ? 'win32' : 'darwin',
+    () => locale.id === 'zh-CN' ? 'zh_CN' : 'en_US', process.platform === 'win32' || process.platform === 'linux' ? process.platform : 'darwin',
     owner => isMandatory() || updateOverlays.input(owner).blocked)
   const backend = new DesktopBackendController((onFailure) => {
-    const hostInspectPort = developmentHostInspectPort(development)
-    const host = new DesktopHostProcess(resources.node, resources.dsh, activeProject,
-      hostInspectPort, { ...hostEnvironment, DSH_CLIENT_VERSION: desktopClientVersion() }, onFailure,
+    const credentialChannel = insight === undefined
+      ? undefined
+      : new InsightHostCredentialChannel(signal => insight.requestCredential(signal), readInsightProfile)
+    const host = new DesktopHostProcess(resources.node, resources.dsh, activeProject, {
+      inspectPort: developmentHostInspectPort(development),
+      environment: { ...hostEnvironment, DSH_CLIENT_VERSION: desktopClientVersion() },
       primaryRuntime,
-      resources, (next) => { platformView.setSession(next) }, (record) => {
+      packageManager: resources,
+      frameReceiverPath: resources.frameReceiverPath,
+      channels: [
+        ...(credentialChannel === undefined ? [] : [credentialChannel]),
+        ...(notifications === undefined ? [] : [notifications]),
+        textures.channel,
+      ],
+      onFailure(error) {
+        credentialChannel?.dispose()
+        notifications?.reset()
+        void textures.dispose().catch((closeError: unknown) => { console.error('Shared texture cleanup failed', closeError) })
+        onFailure(error)
+      },
+      onPlatformSession: (next) => { platformView.setSession(next) },
+      onPluginOperation(record) {
         operationJournal ??= new OperationJournal(join(app.getPath('userData'), 'plugin-operations'), {
           segmentBytes: 256 * 1024, recordBytes: 4096, queuedBytes: 64 * 1024,
         })
         operationJournal.enqueue(JSON.stringify(record))
-      }, insight === undefined ? undefined : signal => insight.requestCredential(signal))
+      },
+    })
     return {
       start: async () => {
         const ready = await host.start()
-        hostCookie = await authenticateWebHost(ready.url)
+        const cookie = ready.authenticationCookie
+        hostCookie = cookie
         hostUrl = ready.url
+        void removeLegacyHostCookies(session.defaultSession.cookies, ready.url)
+          .catch((error: unknown) => { console.error('desktop: legacy Host cookie cleanup failed', error) })
         if (ready.injections === undefined) throw new Error('Desktop Host did not provide boot injections')
         injections = ready.injections
         if (insight !== undefined) {
           if (!insight.active) throw new InsightLoginClosedError('Insight account no longer active')
           return
         }
-        welcomeBackend = await connectDesktopWelcome(ready.url, (input, init) => net.fetch(input, init), async () => (await session.defaultSession.cookies.get({ url: ready.url })).map(cookie => `${cookie.name}=${cookie.value}`).join('; '))
+        welcomeBackend = connectDesktopWelcome(ready.url, cookie)
         analyticsEnabled = await welcomeBackend.analyticsEnabled().catch(() => false)
         if (!reportedLaunch) { reportedLaunch = true; void track('desktop_app_launch', {}) }
         stopAccount?.()
@@ -617,7 +694,10 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
           if (previousAccountStatus === 'credential-stored' && state.status === 'signed-out') {
             void readWelcomeState().then(async (value) => {
               if (needsWelcome(value) && !quitting) {
-                enteredWorkspace = false
+                if (enteredWorkspace) {
+                  enteredWorkspace = false
+                  refreshApplicationMenu()
+                }
                 await showWelcome()
                 if (welcomeWindow !== undefined && !welcomeWindow.isDestroyed()) welcomeWindow.webContents.send(WELCOME_IPC.state, state)
               }
@@ -631,7 +711,10 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
           void readWelcomeState().then(async (value) => {
             if (!needsWelcome(value) || quitting) return
             pendingWelcomeNotice = 'session-expired'
-            enteredWorkspace = false
+            if (enteredWorkspace) {
+              enteredWorkspace = false
+              refreshApplicationMenu()
+            }
             await showWelcome()
             const state = await accountBackend.state()
             if (welcomeWindow !== undefined && !welcomeWindow.isDestroyed()) welcomeWindow.webContents.send(WELCOME_IPC.state, state)
@@ -639,13 +722,18 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
         }, (enabled) => { analyticsEnabled = enabled })
       },
       stop: async () => {
+        credentialChannel?.dispose()
+        notifications?.reset()
         analyticsEnabled = false
         stopAccount?.()
         try { await host.stop(requireCleanStop) }
         catch (error) {
           if (!requireCleanStop || !(error instanceof DesktopHostUncleanExitError)) throw error
-          // Backend cleanup succeeded; installation still rejects the unsuccessful task teardown.
+          // Installation still rejects the unsuccessful task teardown after resources are released.
           updateStopFailure = error
+        } finally {
+          // A cleanup failure must not replace the stop outcome.
+          await textures.dispose().catch((error: unknown) => { console.error('Shared texture cleanup failed', error) })
         }
       },
       updateTasks: (action: 'inspect' | 'lock' | 'unlock') => host.updateTasks(action),
@@ -675,9 +763,9 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
     updateState = state
     mandatoryUI?.sync()
     for (const window of BrowserWindow.getAllWindows()) {
-      window.webContents.send(DESKTOP_IPC.updatesPresentation, presentDesktopUpdate(state))
+      window.webContents.send(DESKTOP_IPC.updatesPresentation, updatePresentation(state))
     }
-    if (state.phase === 'error' && state.failedOperation !== 'check') {
+    if (state.phase === 'error' && state.failedOperation !== 'check' && state.failedOperation !== 'configuration') {
       if (state.failedOperation === 'install' && fileDragStopped && !quitting) {
         fileDragCleanups.add(installFileDrag())
         fileDragStopped = false
@@ -739,7 +827,21 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
   }
 
   const manifest: unknown = JSON.parse(await readFile(join(app.getAppPath(), 'package.json'), 'utf8'))
-  const updateChannel = desktopUpdateChannel(manifest)
+  const defaultChannel = typeof manifest === 'object' && manifest !== null
+    && 'dshDesktopUpdateChannel' in manifest && manifest.dshDesktopUpdateChannel === 'develop' ? 'develop' : 'stable'
+  const channelSettings = new DesktopUpdateSettings(app.getPath('userData'), defaultChannel)
+  const initialChannel = insight === undefined ? await channelSettings.load() : undefined
+  let configVersion: DesktopUpdateConfigVersion = initialChannel?.kind === 'ready' ? initialChannel.configVersion : '0'
+  if (initialChannel !== undefined) channelState = {
+    channel: initialChannel?.kind === 'ready' ? initialChannel.channel : null,
+    unlocked: initialChannel?.kind === 'ready' ? initialChannel.unlocked : false,
+    changing: false,
+    ...(initialChannel?.kind === 'error' ? { error: configurationFailure(initialChannel.error) } : {}),
+  }
+  const updateChannel = initialChannel?.kind === 'ready' ? initialChannel.channel : 'stable'
+  let cachedBundledDshVersion: string | undefined
+  const readBundledDshVersion = (): string =>
+    cachedBundledDshVersion ??= app.isPackaged ? readDesktopRuntime(resources.dsh).release.version : app.getVersion()
   const beforeRestart = async (confirmedVersion?: string) => {
     await commandManager.idle()
     await workspaceRecovery
@@ -764,6 +866,7 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
       if (result.response !== 0 || isMandatory()) return false
     }
     // The update lock rejects new HTTP requests, including analytics intake.
+    insightUpdates?.recordInstallRestart()
     await track('desktop_upgrade_install_restart_click', {})
     if (backend.host !== host) throw new DesktopUpdatePreparationError('tasks-unavailable', locale.messages.updateTasksUnavailable)
     try {
@@ -793,21 +896,37 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
     }
     return true
   }
-  const updates = insightUpdates?.coordinator ?? new DesktopUpdateCoordinator(
+  const officialUpdates = insightUpdates === undefined ? new DesktopUpdateCoordinator(
     publishUpdate,
     beforeRestart,
     undefined, undefined, undefined,
     (success, reason) => { void track('desktop_upgrade_download_result', { is_success: success, ...reason === undefined ? {} : { error_reason: reason } }) },
     updateChannel,
-  )
-  insightUpdates?.bindWorkspace(publishUpdate, beforeRestart)
+    undefined,
+    () => ({ configVersion, unlocked: channelState?.unlocked ?? false, bundledDshVersion: readBundledDshVersion() }),
+  ) : undefined
+  const selectedUpdates = insightUpdates?.coordinator ?? officialUpdates
+  if (selectedUpdates === undefined) throw new Error('Desktop update service unavailable')
+  const updates = selectedUpdates
+  insightUpdates?.bindWorkspace(publishUpdate, beforeRestart, readInsightProfile)
 
-  const updateSchedule = new DesktopUpdateSchedule(updates, resolveDesktopUpdateScheduleConfig(process.env))
+  if (initialChannel?.kind === 'error') officialUpdates?.suspendConfiguration(initialChannel.error.path)
+  const publishChannel = (state: DesktopChannelState): DesktopChannelState => {
+    channelState = state
+    for (const window of BrowserWindow.getAllWindows()) {
+      window.webContents.send(DESKTOP_IPC.updatesChannelChanged, state)
+      window.webContents.send(DESKTOP_IPC.updatesPresentation, updatePresentation(updates.state))
+    }
+    return state
+  }
 
-  const downloadUpdate = async (version: string): Promise<DesktopUpdateState> => {
+  const updateSchedule = officialUpdates === undefined ? undefined
+    : new DesktopUpdateSchedule(officialUpdates, resolveDesktopUpdateScheduleConfig(process.env))
+
+  const downloadUpdate = async (version: string, revision = updates.revision): Promise<DesktopUpdateState> => {
     void track('desktop_upgrade_click', {})
     updateJournal?.action('download-requested')
-    const state = await updates.download(version)
+    const state = await updates.download(version, revision)
     if (state.phase !== 'ready' || quitting) return state
     // Only a completed user-driven download opens this prompt; cancelling installation does not reopen it.
     // A confirmation on a hidden window would go unseen, so it waits for the next show; the mandatory
@@ -815,7 +934,7 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
     if (!isMandatory()) await windowShown()
     // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- A quit can begin while the show is awaited.
     if (quitting) return state
-    return updates.install(version)
+    return updates.install(version, revision)
   }
   const windowShown = (): Promise<void> => new Promise((resolve) => {
     const window = currentDialogWindow()
@@ -910,8 +1029,11 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
   ipcMain.handle(PLATFORM_IPC.close, (event) => { assertMainApplication(event); platformView.close() })
   // Only the main window may synchronize its palette with the native material.
   ipcMain.on(DESKTOP_IPC.nativeThemeSet, (event, source: unknown) => {
-    if (mainWindow === undefined || event.sender !== mainWindow.webContents) return
-    if (source === 'light' || source === 'dark' || source === 'system') nativeTheme.themeSource = source
+    if (mainWindow === undefined || event.sender !== mainWindow.webContents
+      || event.senderFrame !== mainWindow.webContents.mainFrame
+      || !event.senderFrame.url.startsWith(`${SCHEME}://app/`)) return
+    if (source !== 'light' && source !== 'dark' && source !== 'system') return
+    nativeTheme.themeSource = source
   })
   ipcMain.handle(DESKTOP_IPC.localeBootstrap, async (event) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame
@@ -934,9 +1056,68 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
     windowsLanguage = locale.id
     refreshApplicationMenu()
   })
+  ipcMain.handle(DESKTOP_IPC.updatesChannelGet, (event) => {
+    assertProductSender(event)
+    return channelState
+  })
+  let channelRequests = 0
+  const changeChannel = async (channel: unknown, unlock: boolean): Promise<DesktopChannelChangeResult> => {
+    if (officialUpdates === undefined) throw new Error('Insight owns its update channels')
+    if (!isDesktopUpdateChannel(channel)) throw new Error('desktop update: unsupported channel')
+    if (channelState === undefined) throw new Error('desktop update: settings are not initialized')
+    if (channel === 'nightly' && !channelState.unlocked && !unlock) {
+      throw new Error('desktop update: nightly requires explicit confirmation')
+    }
+    channelRequests++
+    publishChannel({ ...channelState, changing: true })
+    try {
+      const kind = await officialUpdates.switchChannel(channel, async () => {
+        try {
+          const unlocked = channelState?.unlocked === true || unlock
+          await channelSettings.save(channel, unlocked)
+          configVersion = '1'
+          if (channelState !== undefined) channelState = { ...channelState, unlocked }
+        } catch (error) {
+          if (channelSaveFailure(error) === 'uncertain') {
+            configVersion = '0'
+            officialUpdates.suspendConfiguration('desktop update: settings save outcome is unknown')
+            publishChannel({
+              channel: officialUpdates.selectedChannel,
+              unlocked: channelState?.unlocked ?? false,
+              changing: true,
+              error: 'read',
+            })
+          }
+          throw error
+        }
+      })
+      if (kind === 'applied') void mandatoryPolicy?.check('channel-change', true).catch((error: unknown) => { console.error(error) })
+      return {
+        kind,
+        state: publishChannel({
+          channel: officialUpdates.selectedChannel,
+          unlocked: channelState.unlocked,
+          changing: --channelRequests > 0,
+        }),
+      }
+    } catch (error) {
+      console.error('desktop update: channel change failed', error)
+      const state = publishChannel({ ...channelState, changing: --channelRequests > 0,
+        ...(officialUpdates.configurationFailure === 'cleanup' ? { error: 'cleanup' as const } : {}) })
+      return { kind: 'failed', state, reason: channelSaveFailure(error) }
+    }
+  }
+  ipcMain.handle(DESKTOP_IPC.updatesChannelSet, (event, channel: unknown) => {
+    assertProductSender(event)
+    return changeChannel(channel, false)
+  })
+  ipcMain.handle(DESKTOP_IPC.updatesChannelUnlock, (event) => {
+    assertProductSender(event)
+    return changeChannel('nightly', true)
+  })
   ipcMain.handle(DESKTOP_IPC.updatesStatus, (event) => {
     assertProductSender(event)
-    return presentDesktopUpdate(updates.state)
+    return updatePresentation(updates.state)
   })
   ipcMain.handle(DESKTOP_IPC.deviceInfo, (event) => {
     assertProductSender(event)
@@ -946,28 +1127,104 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
     assertProductSender(event)
     return insight !== undefined || (await readWelcomeState()).hasApiKey
   })
+  const fromProductDocument = (event: IpcMainEvent): boolean => {
+    const window = mainWindow
+    return window !== undefined && !window.isDestroyed() && event.sender === window.webContents
+      && event.senderFrame === window.webContents.mainFrame && event.senderFrame.url.startsWith(`${SCHEME}://app/`)
+  }
   ipcMain.on(DESKTOP_IPC.onboardingActive, (event, active: unknown) => {
     const window = mainWindow
-    if (window === undefined || window.isDestroyed() || event.sender !== window.webContents
-      || event.senderFrame !== window.webContents.mainFrame
-      || !event.senderFrame.url.startsWith(`${SCHEME}://app/`) || typeof active !== 'boolean') return
+    if (window === undefined || !fromProductDocument(event) || typeof active !== 'boolean') return
     window.setMinimumSize(active ? 960 : 520, 600)
     if (active) {
       const { width, height } = window.getBounds()
       if (width < 960) window.setSize(960, height)
     }
   })
+  ipcMain.on(DESKTOP_IPC.sharedTextureImported, (event, id: unknown, result: unknown) => {
+    if (fromProductDocument(event) && typeof id === 'number') textures.rendererImported(id, result)
+  })
+  ipcMain.on(DESKTOP_IPC.sharedTextureReleased, (event, id: unknown) => {
+    if (fromProductDocument(event) && typeof id === 'number') textures.rendererReleased(id)
+  })
   ipcMain.handle(DESKTOP_IPC.updatesOpen, async (event) => {
     assertProductSender(event)
     await openUpdatePrompt()
   })
 
+  let configurationPrompt: Promise<void> | undefined
+  const showConfigurationError = (): Promise<void> => {
+    if (officialUpdates === undefined) return Promise.resolve()
+    configurationPrompt ??= Promise.resolve().then(async () => {
+      while (channelState?.error !== undefined) {
+        const result = await ordinaryMessageBox({ type: 'error', title: locale.messages.updateFailedTitle,
+          message: configurationMessage(channelState.error, locale.messages),
+          ...{ detail: channelSettings.path,
+            buttons: [locale.messages.updateReloadSettings, locale.messages.updateShowSettingsFile, locale.messages.updateClose],
+            defaultId: 0, cancelId: 2,
+            keepOpenAction: { index: 1, run: () => { shell.showItemInFolder(channelSettings.path) } },
+            action: { index: 0, run: async () => {
+              if (channelRequests > 0 || channelState === undefined) return false
+              channelRequests++
+              publishChannel({ ...channelState, changing: true })
+              try {
+                const loaded = await channelSettings.load()
+                if (loaded.kind === 'error') {
+                  configVersion = '0'
+                  publishChannel({ ...channelState, changing: true, error: configurationFailure(loaded.error) })
+                  return false
+                }
+                configVersion = loaded.configVersion
+                channelState = { ...channelState, unlocked: loaded.unlocked }
+                await officialUpdates.switchChannel(loaded.channel, async () => {})
+                publishChannel({
+                  channel: officialUpdates.selectedChannel,
+                  unlocked: loaded.unlocked,
+                  changing: true,
+                })
+                return true
+              } catch (error) {
+                console.error('desktop update: settings reload failed', error)
+                publishChannel({ ...channelState,
+                  ...(officialUpdates.configurationFailure === 'cleanup' ? { error: 'cleanup' as const } : {}) })
+                return false
+              } finally {
+                publishChannel({ ...channelState, changing: --channelRequests > 0 })
+              }
+            } } },
+        }, mandatoryUI?.confirmationWindow ?? currentDialogWindow())
+        if (result.response !== 0) return
+      }
+    }).finally(() => { configurationPrompt = undefined })
+    return configurationPrompt
+  }
+
   let promptOperation: Promise<void> | undefined
   let policyAuthenticationQueued = false
+  /** Present check results only while their captured channel revision remains current. */
   const openUpdatePrompt = (manual = false): Promise<void> => {
     if (insightUpdates !== undefined) return insightUpdates.open(manual)
+    if (updateSchedule === undefined) return Promise.reject(new Error('Desktop update polling unavailable'))
+    if (channelState?.error !== undefined) {
+      return showConfigurationError()
+    }
     if (authenticationOperation !== undefined) {
       policyAuth?.focus(); updateDialog.focus()
+    }
+    if (!isMandatory() && (updates.state.phase === 'downloading' || updates.state.phase === 'verifying')) {
+      if (updateDialog.isOpen) {
+        updateDialog.focus()
+        return Promise.resolve()
+      }
+      const options = { type: 'info' as const, title: locale.messages.updateCheckTitle,
+        message: updates.state.phase === 'downloading' ? locale.messages.updateDownloadInProgress : locale.messages.updateVerifying,
+        detail: updates.state.phase === 'downloading' ? locale.messages.updateDownloadDetail : '', buttons: [locale.messages.updateClose], cancelId: 0,
+      }
+      return ordinaryMessageBox(options).then(() => {}).catch(async (error: unknown) => {
+        console.error(error)
+        try { await dialog.showMessageBox(options) }
+        catch (nativeError) { console.error(nativeError) }
+      })
     }
     let failedOperation: 'check' | 'download' | 'install' = 'check'
     promptOperation ??= Promise.resolve().then(async () => {
@@ -983,6 +1240,7 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
       let progress: Promise<unknown> | undefined
       try {
         let state = updates.state
+        const revision = updates.revision
         if (manual || state.phase === 'idle' || (state.phase === 'error' && state.failedOperation === 'check')) {
           controller = new AbortController()
           ordinaryDialogs.add(controller)
@@ -994,6 +1252,7 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
           }
           state = await updateSchedule.check(true)
         }
+        if (revision !== updates.revision) return
         if (isMandatory()) { mandatoryUI?.focus(); return }
         if (state.phase === 'error' && state.failedOperation === 'check') { await showUpdateFailure(state); return }
         if (state.phase === 'idle') {
@@ -1005,7 +1264,7 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
         if (state.phase === 'ready' || (state.phase === 'error' && state.failedOperation === 'install')) {
           if (state.version !== undefined) {
             failedOperation = 'install'
-            await showUpdateFailure(await updates.install(state.version))
+            await showUpdateFailure(await updates.install(state.version, revision))
           }
           return
         }
@@ -1020,7 +1279,7 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
         if (!isMandatory() && state.version !== undefined) {
           controller?.abort()
           failedOperation = 'download'
-          await showUpdateFailure(await downloadUpdate(state.version))
+          await showUpdateFailure(await downloadUpdate(state.version, revision))
         }
       } finally {
         controller?.abort()
@@ -1087,11 +1346,11 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
   const automaticCheck = (): void => {
     if (insightUpdates !== undefined) { insightUpdates.automaticCheck(); return }
     if (!quitting) void mandatoryPolicy?.check('foreground-or-resume').catch((error: unknown) => { console.error(error) })
-    if (!quitting) void updateSchedule.check().catch((error: unknown) => { console.error(error) })
+    if (!quitting) void updateSchedule?.check().catch((error: unknown) => { console.error(error) })
   }
   powerMonitor.on('resume', automaticCheck)
   app.on('will-quit', () => {
-    updateSchedule.dispose()
+    updateSchedule?.dispose()
     powerMonitor.off('resume', automaticCheck)
     if (insightUpdates === undefined) updates.dispose()
     else insightUpdates.dispose()
@@ -1111,8 +1370,31 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
   // its standard menus and application hide commands declared explicitly.
   // Keep app.name stable: Electron derives its default userData directory from it.
   const darwin = process.platform === 'darwin'
+  // A copy of Electron 44's macOS Edit menu that binds Paste and Match Style to Shift+Command+V
+  // (#7782) and keeps Electron's Option+Shift+Command+V as a hidden alias.
+  const macEditMenu = (messages: DesktopMessages): MenuItemConstructorOptions => ({ role: 'editMenu', submenu: [
+    { role: 'undo' },
+    { role: 'redo' },
+    { type: 'separator' },
+    { role: 'cut' },
+    { role: 'copy' },
+    { role: 'paste' },
+    { role: 'pasteAndMatchStyle', accelerator: 'Shift+Command+V' },
+    { role: 'pasteAndMatchStyle', accelerator: 'Option+Shift+Command+V', visible: false, acceleratorWorksWhenHidden: true },
+    { role: 'delete' },
+    { role: 'selectAll' },
+    { type: 'separator' },
+    { label: messages.substitutionsMenu, submenu: [
+      { role: 'showSubstitutions' },
+      { type: 'separator' },
+      { role: 'toggleSmartQuotes' },
+      { role: 'toggleSmartDashes' },
+      { role: 'toggleTextReplacement' },
+    ] },
+    { label: messages.speechMenu, submenu: [{ role: 'startSpeaking' }, { role: 'stopSpeaking' }] },
+  ] })
   const platformMenus = (): MenuItemConstructorOptions[] => darwin
-    ? [shortcuts.fileMenu(currentDesktopLocale().messages), { role: 'editMenu' }, { role: 'windowMenu' }]
+    ? [shortcuts.fileMenu(currentDesktopLocale().messages), macEditMenu(currentDesktopLocale().messages), { role: 'windowMenu' }]
     : [{ role: 'editMenu' }]
   const hideCommands: MenuItemConstructorOptions[] = darwin
     ? [{ role: 'hide', label: currentDesktopLocale().messages.hideApplication },
@@ -1126,6 +1408,9 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
       ? { label: currentDesktopLocale().messages.aboutMenu,
         click: () => { void showAbout().catch((error: unknown) => { console.error(error) }) } }
       : { label: currentDesktopLocale().messages.aboutMenu, role: 'about' },
+    { type: 'separator' },
+    shortcuts.settingsMenuItem(currentDesktopLocale().messages.settingsMenu,
+      enteredWorkspace && !isMandatory(), () => { focusPrimaryWindow() }),
     { type: 'separator' },
     { label: currentDesktopLocale().messages.checkUpdatesMenu, click: () => { void openUpdatePrompt(true) } },
     ...process.platform === 'darwin' || process.platform === 'win32'
@@ -1265,6 +1550,7 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
     browserGuests.bind(window, (guest, name) => shortcuts.attachGuest(window, guest, name))
     shortcuts.attach(window)
     window.on('focus', automaticCheck)
+    if (notifications !== undefined) window.on('focus', () => { notifications.focused() })
     // Closing hides: the page and the Host keep running, and the next show resumes the same document.
     window.on('close', (event) => {
       if (quitting || shellInstallerOwnsQuit || sessionEnding) return
@@ -1286,7 +1572,11 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
       window.on('focus', () => { sessionEnding = false })
       window.on('show', () => { sessionEnding = false })
     }
-    window.on('closed', () => { if (mainWindow === window) mainWindow = undefined })
+    window.on('closed', () => {
+      if (mainWindow !== window) return
+      mainWindow = undefined
+      void textures.reset().catch((error: unknown) => { console.error('Shared texture cleanup failed', error) })
+    })
     window.webContents.on('console-message', (details) => {
       if (details.level !== 'error') return
       rendererConsole.push(`${details.sourceId}:${String(details.lineNumber)} ${details.message}`)
@@ -1299,7 +1589,14 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
     window.webContents.on('preload-error', (_event, _path, error) => {
       if (!quitting && !window.isDestroyed()) reportFatal(error, 'renderer')
     })
+    // Only a committed cross-document navigation replaces the document; cancelled, intercepted, and same-document
+    // navigations keep its textures.
+    window.webContents.on('did-navigate', () => {
+      notifications?.navigating()
+      void textures.reset().catch((error: unknown) => { console.error('Shared texture cleanup after navigation failed', error) })
+    })
     window.webContents.on('render-process-gone', (_event, details) => {
+      void textures.reset().catch((error: unknown) => { console.error('Shared texture cleanup failed', error) })
       navigation = undefined
       if (!quitting && !window.isDestroyed() && details.reason !== 'clean-exit') {
         reportFatal(new Error(`Desktop renderer exited: ${details.reason}`), 'renderer')
@@ -1313,9 +1610,12 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
     const window = mainWindow ?? createMainWindow()
     await navigateMain(applicationUrl)
     if (isQuitting() || !accountActive() || recovery.active || window.isDestroyed()) return
+    if (process.platform === 'win32') window.setBackgroundColor(chromeFallbackFill())
     if (activate) window.show()
     else window.showInactive()
+    const wasInWorkspace = enteredWorkspace
     enteredWorkspace = true
+    if (!wasInWorkspace) refreshApplicationMenu()
     if (welcomeWindow !== undefined) {
       welcomeWindow.close()
       window.webContents.send(DESKTOP_IPC.enterWorkspace)
@@ -1402,6 +1702,7 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
     if (quitting || recovery.active) return
     const state = await readWelcomeState()
     if (isQuitting() || backend.state.phase !== 'ready') return
+    nativeTheme.themeSource = state.themePreference
     locale = resolveDesktopStartupLocale(state.localePreference, systemLanguages)
     writeDesktopLocaleCache(app.getPath('userData'), locale.id)
     windowsLanguage = locale.id
@@ -1453,7 +1754,7 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
     stopAccount?.()
     if (welcomeWindow !== undefined && !welcomeWindow.isDestroyed()) welcomeWindow.hide()
     if (mainWindow !== undefined && !mainWindow.isDestroyed()) mainWindow.hide()
-    updateSchedule.dispose()
+    updateSchedule?.dispose()
     updateDialog.dispose()
     mandatoryUI?.dispose()
     void Promise.all([stopOperationReports(), Promise.resolve(mandatoryPolicy?.dispose()).then(() => policyAuth?.dispose()),
@@ -1491,48 +1792,20 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
   })
 
   if (insight !== undefined) {
-    let leavingAccount: Promise<void> | undefined
-    let forceAccountExit = false
-    const forcedExit = Promise.withResolvers<void>()
-    const leaveAccount = (confirm: boolean, restart = () => { relaunchDesktop() }): Promise<void> => {
-      if (!confirm) { forceAccountExit = true; forcedExit.resolve() }
-      leavingAccount ??= (async () => {
-        if (confirm) {
-          const approved = await Promise.race([quitConfirmation.confirm(), forcedExit.promise.then(() => true)])
-          if (!approved && !forceAccountExit) return
-        }
-        await closeInsightAccount({
-          revoke: () => {
-            insight.closeAdmission()
-            hostUrl = undefined; hostCookie = undefined; injections = []
-            if (mainWindow !== undefined && !mainWindow.isDestroyed()) {
-              mainWindow.webContents.send(INSIGHT_DESKTOP_IPC.accountChanged, null)
-              mainWindow.hide()
-            }
-          },
-          stop: [() => platformView.closeAndWait(), disposeFileDrag, () => backend.close()],
-          clearAuthentication: () => insight.clearAuthentication(),
-        })
-        if (!isQuitting()) restart()
-      })().catch((error: unknown) => {
-        reportFatal(error, 'host')
-      }).finally(() => { leavingAccount = undefined })
-      return leavingAccount
-    }
-    if (insightDeveloperEnabled) {
-      switchInsightEnvironment = async (options) => {
-        if (leavingAccount === undefined && insight.active && !isQuitting()) await leaveAccount(false, () => { relaunchDesktop(options) })
-      }
-    }
-    const stopExpired = insight.onExpired(() => { void leaveAccount(false) })
-    ipcMain.handle(INSIGHT_DESKTOP_IPC.accountCurrent, (event) => { assertProductSender(event); return insight.summary })
-    ipcMain.handle(INSIGHT_DESKTOP_IPC.accountInfo, (event) => { assertProductSender(event); return insight.info })
-    ipcMain.handle(INSIGHT_DESKTOP_IPC.accountSignOut, async (event) => { assertProductSender(event); await leaveAccount(true) })
-    app.once('will-quit', () => {
-      stopExpired()
-      for (const channel of [INSIGHT_DESKTOP_IPC.accountCurrent, INSIGHT_DESKTOP_IPC.accountInfo, INSIGHT_DESKTOP_IPC.accountSignOut]) {
-        ipcMain.removeHandler(channel)
-      }
+    switchInsightEnvironment = bindInsightWorkspaceAccount(insight, {
+      window: currentMainWindow,
+      assertSender: assertProductSender,
+      confirm: () => quitConfirmation.confirm(),
+      disconnect: () => {
+        notifications?.reset()
+        hostUrl = undefined
+        hostCookie = undefined
+        injections = []
+      },
+      stop: [() => platformView.closeAndWait(), disposeFileDrag, () => backend.close()],
+      isQuitting,
+      relaunch: relaunchDesktop,
+      failed: (error) => { reportFatal(error, 'host') },
     })
   }
   mainWindow = createMainWindow()
@@ -1542,18 +1815,18 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
     ? ('dshMandatoryUpdatePolicy' in manifest ? manifest.dshMandatoryUpdatePolicy : undefined)
     : developmentPolicy === undefined ? undefined : JSON.parse(developmentPolicy) as unknown
   const policyConfig = insight === undefined ? resolveDesktopPolicyConfig(policyInput, !app.isPackaged) : undefined
-  if (policyConfig !== undefined) {
+  if (policyConfig !== undefined && officialUpdates !== undefined && updateSchedule !== undefined) {
     if (policyConfig.authentication === 'feishu-test') {
       policyAuth = new DesktopPolicyTestAuth(policyConfig.origin, policyConfig.allowedAuthOrigins, locale,
         () => mandatoryUI?.confirmationWindow ?? currentDialogWindow(),
         (event) => { console.info(`desktop policy authentication: ${event}`); updateJournal?.action(`policy-login-${event}`) })
     }
-    if (!['win32', 'darwin'].includes(process.platform) || !['x64', 'arm64'].includes(process.arch)) throw new Error('desktop policy: unsupported platform')
+    if ((process.platform !== 'win32' && process.platform !== 'darwin' && process.platform !== 'linux') || (process.arch !== 'x64' && process.arch !== 'arm64')) throw new Error('desktop policy: unsupported platform')
     let wasBlocking = false
     mandatoryPolicy = new DesktopMandatoryUpdatePolicy(policyConfig, {
-      platform: process.platform as 'win32' | 'darwin', arch: process.arch as 'x64' | 'arm64',
-      channel: updateChannel,
-      bundledDshVersion: app.isPackaged ? readDesktopRuntime(resources.dsh).release.version : app.getVersion(),
+      platform: process.platform, arch: process.arch,
+      get channel() { return officialUpdates.selectedChannel },
+      bundledDshVersion: readBundledDshVersion(),
     }, (state) => {
       if (state.error !== 'authentication-required') policyAuthenticationQueued = false
       if (state.blocking) {
@@ -1562,7 +1835,10 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
       }
       mandatoryUI?.sync()
       if (state.blocking && !wasBlocking) void updateSchedule.check(false, true).catch((error: unknown) => { console.error(error) })
-      wasBlocking = state.blocking
+      if (state.blocking !== wasBlocking) {
+        wasBlocking = state.blocking
+        refreshApplicationMenu()
+      }
     }, policyAuth?.request, () => desktopClientMetadata(locale.id))
     const policy = mandatoryPolicy
     mandatoryUI = new DesktopMandatoryUpdateWindow({
@@ -1570,7 +1846,10 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
       preload: fileURLToPath(new URL('./preload-mandatory.cjs', import.meta.url)), locale,
       allowedPageOrigins: policyConfig.allowedPageOrigins, parent: () => mainWindow,
       policy: () => policy.state, update: () => updates.state,
-      refresh: async () => { await Promise.all([checkPolicyManually(), updateSchedule.check(true)]) },
+      refresh: async () => {
+        if (channelState?.error !== undefined) await showConfigurationError()
+        if (channelState?.error === undefined) await Promise.all([checkPolicyManually(), updateSchedule.check(true)])
+      },
       download: downloadUpdate, install: version => updates.install(version),
     })
     void mandatoryPolicy.check('launch').then((state) => {
@@ -1588,14 +1867,31 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
   publishUpdate(updateState)
 }
 
+function applyPackagedAnalytics(manifest: unknown): void {
+  // Never send a packaged credential to a collector selected by the launch environment.
+  if (process.env.DSH_INSIGHT_ANALYTICS_OTLP_URL !== undefined || process.env.DSH_INSIGHT_ANALYTICS_AUTHORIZATION !== undefined
+    || process.env.DSH_INSIGHT_ANALYTICS_METRICS_URL !== undefined) return
+  if (typeof manifest !== 'object' || manifest === null || !('dshInsightAnalytics' in manifest)) return
+  const settings = manifest.dshInsightAnalytics
+  if (typeof settings !== 'object' || settings === null || !('endpoint' in settings) || !('authorization' in settings)) return
+  const { endpoint, authorization } = settings
+  if (typeof endpoint !== 'string' || !endpoint.trim() || typeof authorization !== 'string' || !authorization.trim()) return
+  process.env.DSH_INSIGHT_ANALYTICS_OTLP_URL = endpoint
+  process.env.DSH_INSIGHT_ANALYTICS_AUTHORIZATION = authorization
+}
+
 const ownsDesktopInstance = claimDesktopSingleInstance(app, () => { focusPrimaryWindow() })
 
 if (ownsDesktopInstance) void app.whenReady().then(async () => {
   if (desktopProduct.kind === 'official') { await main(); return }
   if (process.platform === 'darwin' && insightIconPath !== undefined) app.dock?.setIcon(insightIconPath)
+  const environmentOverride = insightDeveloperEnabled ? insightDeveloper.launchEnvironment() : undefined
+  const environment = environmentOverride ?? resolveAuthEnvironment({ packaged: app.isPackaged })
+  process.env.DSH_INSIGHT_SERVICE_ENVIRONMENT = environment.name
+  if (app.isPackaged) applyPackagedAnalytics(desktopManifest)
   const insightUpdates = await createInsightDesktopUpdates()
   const context = await prepareInsightDesktop(desktopProduct, desktopClientVersion(), (callback) => { focusPrimaryWindow = callback },
-    insightDeveloperEnabled ? insightDeveloper.launchEnvironment() : undefined,
+    environmentOverride,
     insightDeveloperEnabled ? (options) => { app.relaunch(options) } : undefined)
   insightUpdates.beginWorkspace()
   await main(context, insightUpdates)

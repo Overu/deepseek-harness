@@ -9,7 +9,7 @@ English | [中文](guide.zh.md)
 
 ## Change
 
-`ImageBlock.originalFile` is removed. Insight uploads the stored normalized image bytes for ordinary image messages; file attachments retain their exact bytes. Existing queued Agent Teams messages containing `originalFile` may fail to recover because their image content is strictly parsed. See the [persistence change](../../../persistence-changes/2026-11-13-insight-original-image-file-retired.md).
+`ImageBlock.originalFile` is removed. Insight uploads the stored normalized image bytes for ordinary image messages; file attachments retain their exact bytes. Existing queued Agent Teams messages containing `originalFile` may fail to recover because their image content is strictly parsed. See the [persistence change](../../../persistence-changes/insight-v0.2.2/2026-11-13-insight-original-image-file-retired.md).
 
 ## Migration
 

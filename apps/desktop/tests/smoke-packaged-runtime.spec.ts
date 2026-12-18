@@ -6,6 +6,7 @@ describe('packaged runtime smoke paths', () => {
   it.each([
     ['mac-arm64', '/artifacts', {}, join('/artifacts', 'mac-arm64', 'DeepSeek Harness.app', 'Contents', 'MacOS', 'DeepSeek Harness')],
     ['win-x64', '/artifacts', {}, join('/artifacts', 'win-unpacked', 'DeepSeek Harness.exe')],
+    ['linux-x64', '/artifacts', {}, join('/artifacts', 'linux-unpacked', 'deepseek-harness')],
     ['mac-x64', '/artifacts', { DSH_DESKTOP_PRODUCT: 'insight', INSIGHT_DESKTOP_VERSION: '1.3.0' },
       join('/artifacts', 'mac', '因赛AI.app', 'Contents', 'MacOS', '因赛AI')],
     ['win-x64', '/artifacts', { DSH_DESKTOP_PRODUCT: 'insight', INSIGHT_DESKTOP_VERSION: '1.3.0' },
@@ -14,7 +15,7 @@ describe('packaged runtime smoke paths', () => {
     const paths = resolvePackagedApplicationPaths(target, artifacts, environment)
 
     expect(paths.executable).toBe(executable)
-    expect(paths.resources).toBe(join(paths.application, target === 'win-x64' ? 'resources' : 'Resources'))
+    expect(paths.resources).toBe(join(paths.application, target === 'mac-arm64' || target === 'mac-x64' ? 'Resources' : 'resources'))
   })
 
   it('skips only Insight Windows distribution Authenticode verification', () => {

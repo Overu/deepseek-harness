@@ -9,7 +9,7 @@ kind: "package-bundle"
 
 ## 概述
 
-为 DSH 输入框加入增强操作，通过 Insight 会话路由改写草稿，并允许用户预览、应用或撤销结果。Insight 集成 Profile 显式应用此 bundle；它不修改 DSH 的已发布 Profile。原始草稿会一直保留到用户应用结果。
+为 DSH 输入框加入增强操作，通过 Insight 会话路由改写草稿，并允许用户预览、应用或撤销结果。Insight Desktop profile 包含这个私有 bundle，官方 Desktop profile 不包含它。原始草稿会一直保留到用户应用结果。
 
 ## 目录
 

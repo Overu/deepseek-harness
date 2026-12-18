@@ -6,13 +6,19 @@ import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type { AssistantMessageNode } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { InsightAccountApi } from '../shared/desktop-api.ts'
+export type { InsightAccountApi } from '../shared/desktop-api.ts'
+export type { AccountSummary } from '../shared/auth-contracts.ts'
+export { usePageView, type InsightPageView } from './page-view.ts'
 import { toolArgumentFailure } from '../shared/tool-argument-failure.ts'
 import { InsightAccountFooter, type InsightAccountFooterInjected } from './AccountFooter.tsx'
 import { InsightAccountSettings, type InsightAccountSettingsInjected } from './AccountSettings.tsx'
 import { InsightAccountSource } from './account-source.ts'
-import { InsightBrandMark, InsightBrandName } from './Brand.tsx'
+import { InsightBrandMark, InsightBrandName, InsightHeroBrandMark } from './Brand.tsx'
 import { InsightSettingsLauncher, type InsightSettingsLauncherInjected } from './SettingsLauncher.tsx'
-import { learningCenter } from './locales.ts'
+import { HERO_NS, heroDictionaries, learningCenter } from './locales.ts'
+import { InsightHeroHeadline } from './HeroHeadline.tsx'
+import type {} from '@deepseek-ai/dsh-client-locale/client'
+import { installNotifications } from './notifications.ts'
 
 /** Required service: the generic browser slot registry. */
 export const inject = ['slots']
@@ -23,6 +29,7 @@ export const inject = ['slots']
  * @param ctx - Root client context.
  */
 export function apply(ctx: Context): void {
+  installNotifications(ctx)
   registerProductUi(ctx)
   registerEntryMenus(ctx)
   ctx.inject(['uiConversation', 'locale'], (client) => {
@@ -32,7 +39,8 @@ export function apply(ctx: Context): void {
       target: 'trajectory',
       match: (event) => {
         if (event.type === 'assistant/attempt') return { id: String(event.data.turn), role: 'start' }
-        if (event.type === 'turn/end' && event.data.reason.kind === 'error' && event.data.reason.error.code === 'MALFORMED_RESPONSE') {
+        if (event.type === 'turn/end' && event.data.reason.kind === 'error'
+          && (event.data.reason.error.code === 'INVALID_TOOL_ARGUMENTS' || event.data.reason.error.code === 'MALFORMED_RESPONSE')) {
           return { id: String(event.data.turn), role: 'update' }
         }
         return null
@@ -70,8 +78,12 @@ function registerProductUi(ctx: Context): void {
     }))
   ctx.slots.inject('conversation.hero.brand.mark', () => ctx.slots.register({
     name: 'conversation.hero.brand.mark',
-  }, InsightBrandMark))
+  }, InsightHeroBrandMark))
   ctx.inject(['locale'], (scope) => {
+    scope.effect(() => scope.locale.register(HERO_NS, heroDictionaries), 'insight hero dictionaries')
+    scope.slots.inject('conversation.hero.headline', () => scope.slots.register({
+      name: 'conversation.hero.headline', locale: HERO_NS,
+    }, InsightHeroHeadline))
     const locale = scope.get('locale') as { resolveText(text: typeof learningCenter): string }
     scope.slots.inject('sidebar.footer.action', () => scope.slots.register({
       name: 'sidebar.footer.action', id: 'insight-account', order: -100,

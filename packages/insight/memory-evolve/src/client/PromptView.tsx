@@ -15,7 +15,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { JSX } from 'react'
 import type { ConvViewProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
+import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { TabGuideView } from './TabGuideView.tsx'
 
 /** 提示词条目（与 host 端 PromptStore 一致）。 */
@@ -424,7 +424,7 @@ function NumInput(props: {
 export function PromptView(props: ConvViewProps & PromptViewProps): JSX.Element {
   const lang: Lang = (typeof navigator !== 'undefined' && navigator.language.toLowerCase().startsWith('en')) ? 'en' : 'zh'
   const D = DICT[lang]
-  const say = (key: keyof typeof DICT.zh): string => D[key]
+  const say = useCallback((key: keyof typeof DICT.zh): string => D[key], [D])
 
   const [prompts, setPrompts] = useState<Prompt[]>([])
   const [injections, setInjections] = useState<Injection[]>([])

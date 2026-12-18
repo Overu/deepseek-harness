@@ -1,3 +1,5 @@
+import { browserRejection } from './browser-auth.ts'
+import type { PeerScope } from '@deepseek-ai/dsh-client-connection'
 import { registerCanvasRoute, type CanvasActivities } from './activities.ts'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
@@ -7,7 +9,6 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import { CANVAS_RESULT_ROUTE, type CanvasResultEvent, type CanvasResultSource } from '../shared/canvas-result-source.ts'
 import { CanvasResultCursorError, type CanvasResultStore } from './canvas-result-store.ts'
 
-interface BrowserConnection { requestRejection(request: IncomingMessage): 401 | 403 | undefined }
 interface SessionCut {
   header: { id: string
     createdAt: number }
@@ -18,7 +19,7 @@ interface SessionCut {
 }
 interface SessionReader { observeSession(id: SessionId, options: { signal: AbortSignal
   projectionMode: 'none' }): Promise<SessionCut> }
-interface ResultHandler { (req: IncomingMessage, res: ServerResponse): Promise<void>
+interface ResultHandler { (req: IncomingMessage, res: ServerResponse, peer?: PeerScope): Promise<void>
   close(): void }
 const MAX_STREAMS = 32
 const MAX_BUFFER_BYTES = 8 * 1024 * 1024
@@ -70,11 +71,11 @@ async function visibleSource(reader: SessionReader, sessionId: string, calls: Se
   } finally { cut[Symbol.dispose]() }
 }
 
-export function canvasResultHandler(connection: BrowserConnection, store: CanvasResultStore, reader: SessionReader): ResultHandler {
+export function canvasResultHandler(store: CanvasResultStore, reader: SessionReader): ResultHandler {
   const streams = new Set<() => void>()
   let closed = false
-  const handler = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    const rejection = connection.requestRejection(req)
+  const handler = async (req: IncomingMessage, res: ServerResponse, peer?: PeerScope): Promise<void> => {
+    const rejection = browserRejection(peer, res)
     if (rejection !== undefined) { send(res, rejection, { error: 'browser session required' }); return }
     const url = new URL(req.url ?? '/', 'http://localhost')
     const streaming = url.pathname === CANVAS_RESULT_ROUTE + '/events'
@@ -139,7 +140,7 @@ export function canvasResultHandler(connection: BrowserConnection, store: Canvas
       // Subscribe first: a durable update cannot fall into the snapshot/subscription gap.
       release = store.subscribe(query.sessionId, (source) => {
         if (stopped) return
-        if (pendingUpdates >= 32 || connection.requestRejection(req) !== undefined) { stop(); return }
+        if (pendingUpdates >= 32 || browserRejection(peer) !== undefined) { stop(); return }
         pendingUpdates++
         // A session stream outlives one Turn. Revalidate on actual changes so later roots
         // appear and removed/recreated histories cannot keep an old authorization cut.
@@ -166,10 +167,9 @@ export function canvasResultHandler(connection: BrowserConnection, store: Canvas
 }
 
 export function registerCanvasResultRoute(ctx: Context, store: CanvasResultStore, activities?: CanvasActivities): void {
-  const connection = Reflect.get(ctx, 'connection') as BrowserConnection
   const reader = ctx.get('sessionQuery')
   if (!reader) ctx.logger.warn('canvas results unavailable: session-query service missing')
-  const handler = canvasResultHandler(connection, store, reader ?? {
+  const handler = canvasResultHandler(store, reader ?? {
     observeSession() { return Promise.reject(new Error('session-query unavailable')) },
   })
   ctx.effect(() => registerCanvasRoute(ctx, activities, { kind: 'prefix', path: CANVAS_RESULT_ROUTE, handler }),

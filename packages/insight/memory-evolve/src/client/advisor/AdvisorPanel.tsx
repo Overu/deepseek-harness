@@ -5,10 +5,10 @@
  * createPortal 到 document.body，从而避开会话子树可能形成的 containing block。
  * AdvisorPanel 只负责五区 UI；数据与副作用全部由 advisor-store.ts 管理。
  */
-import { Component, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { Component, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import type { JSX } from 'react'
 import { createPortal } from 'react-dom'
-import type { PropsRuntime, Translate } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsRuntime, Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import {
   LEVEL_LABEL,
@@ -303,7 +303,7 @@ export function AdvisorHost(props: AdvisorHostProps): JSX.Element {
     return () =>{  store.setPanelVisible(false) }
   }, [expanded, store])
 
-  const toggle = (): void => {
+  const toggle = useCallback((): void => {
     setUserToggled(true)
     setExpanded((value) => {
       const next = !value
@@ -311,7 +311,7 @@ export function AdvisorHost(props: AdvisorHostProps): JSX.Element {
       manuallyExpanded.current = next
       return next
     })
-  }
+  }, [])
 
   // 2026-08-12 用户反馈：悬浮按钮图标颜色反映评审状态——
   // disabled（灰）/ idle（绿）/ reviewing（蓝呼吸）/ quota·halted（橙红）
@@ -397,6 +397,10 @@ export function AdvisorPanel({ store, snapshot, onCollapse }: AdvisorPanelProps)
   const [filters, setFilters] = useState<AdvisorHistoryFilters>(snapshot.recordsFilters)
   const [following, setFollowing] = useState(true)
   const flowRef = useRef<HTMLDivElement | null>(null)
+  const retryStatus = useCallback(() => { void store.refreshStatus() }, [store])
+  const retryEvents = useCallback(() => { store.resetCursorAndLive() }, [store])
+  const retryRecords = useCallback(() => { void store.loadRecords(filters) }, [store, filters])
+
 
   // 第一次进入历史 Tab 时加载；后续返回保留筛选和翻页结果。
   useEffect(() => {
@@ -546,7 +550,7 @@ export function AdvisorPanel({ store, snapshot, onCollapse }: AdvisorPanelProps)
         </div>
       )}
       {snapshot.statusError !== null && (
-        <ErrorNotice text={`状态加载失败：${snapshot.statusError}`} onRetry={() => void store.refreshStatus()} />
+        <ErrorNotice text={`状态加载失败：${snapshot.statusError}`} onRetry={retryStatus} />
       )}
       {snapshot.notice !== null && (
         <div className={`advisor-notice advisor-notice-${snapshot.notice.kind}`} role="status">
@@ -605,7 +609,7 @@ export function AdvisorPanel({ store, snapshot, onCollapse }: AdvisorPanelProps)
         <div className="advisor-live">
           <section ref={flowRef} className="advisor-flow" onScroll={onFlowScroll} aria-label="实时评审流">
             {snapshot.eventsError !== null && (
-              <ErrorNotice text={`实时流加载失败：${snapshot.eventsError}`} onRetry={() =>{  store.resetCursorAndLive() }} />
+              <ErrorNotice text={`实时流加载失败：${snapshot.eventsError}`} onRetry={retryEvents} />
             )}
             {snapshot.eventsLoading && snapshot.reviews.length === 0 && <LoadingBlock text="正在连接 Advisor 实时流…" />}
             {!snapshot.eventsLoading && snapshot.reviews.length === 0 && snapshot.eventsError === null && (
@@ -778,7 +782,7 @@ export function AdvisorPanel({ store, snapshot, onCollapse }: AdvisorPanelProps)
             </div>
           </div>
           {snapshot.recordsError !== null && (
-            <ErrorNotice text={`历史加载失败：${snapshot.recordsError}`} onRetry={() => void store.loadRecords(filters)} />
+            <ErrorNotice text={`历史加载失败：${snapshot.recordsError}`} onRetry={retryRecords} />
           )}
           {snapshot.recordsLoading && snapshot.records.length === 0 && <LoadingBlock text="正在加载历史记录…" />}
           {!snapshot.recordsLoading && visibleRecords.length === 0 && snapshot.recordsError === null && (
@@ -954,25 +958,27 @@ function ScopesTab({ store, snapshot }: {
     })
   }, [snapshot.scopes])
 
+  const retryScopes = useCallback(() => { void store.refreshScopes() }, [store])
+  const saveConversationScope = useCallback((text: string) => { void store.saveScope('conversation', text) }, [store])
+  const saveSessionScope = useCallback((text: string) => { void store.saveScope('session', text) }, [store])
+  const saveProjectScope = useCallback((text: string) => { void store.saveScope('project', text) }, [store])
+  const saveGlobalScope = useCallback((text: string) => { void store.saveScope('global', text) }, [store])
+
   if (draft === null) {
     return (
       <section className="advisor-scopes" aria-label="评审员约束">
         {snapshot.scopesLoading && <LoadingBlock text="正在加载约束…" />}
         {snapshot.scopesError !== null && (
-          <ErrorNotice text={`约束加载失败：${snapshot.scopesError}`} onRetry={() => void store.refreshScopes()} />
+          <ErrorNotice text={`约束加载失败：${snapshot.scopesError}`} onRetry={retryScopes} />
         )}
       </section>
     )
   }
 
-  const save = (level: 'global' | 'project' | 'session' | 'conversation', text: string): void => {
-    void store.saveScope(level, text)
-  }
-
   return (
     <section className="advisor-scopes" aria-label="评审员约束">
       {snapshot.scopesError !== null && (
-        <ErrorNotice text={`约束保存失败：${snapshot.scopesError}`} onRetry={() => void store.refreshScopes()} />
+        <ErrorNotice text={`约束保存失败：${snapshot.scopesError}`} onRetry={retryScopes} />
       )}
       <div className="advisor-scope-hint">
         四层级约束拼接进评审员系统提示词（冲突时越局部越优先）；保存后立即生效。
@@ -984,7 +990,7 @@ function ScopesTab({ store, snapshot }: {
         value={draft.conversation.text}
         placeholder="只对本次评审会话生效…（可多行，多条指令一次写）"
         saving={snapshot.scopesSaving}
-        onSave={(text) =>{  save('conversation', text) }}
+        onSave={saveConversationScope}
       />
 
       {/* 第 3 层：本会话约束（跨新建评审会话保留） */}
@@ -993,7 +999,7 @@ function ScopesTab({ store, snapshot }: {
         value={draft.session.text}
         placeholder="只对本会话生效…"
         saving={snapshot.scopesSaving}
-        onSave={(text) =>{  save('session', text) }}
+        onSave={saveSessionScope}
       />
 
       {/* 第 2 层：本项目约束（本工作区所有会话共享） */}
@@ -1002,7 +1008,7 @@ function ScopesTab({ store, snapshot }: {
         value={draft.project.text}
         placeholder="对本项目所有会话生效…"
         saving={snapshot.scopesSaving}
-        onSave={(text) =>{  save('project', text) }}
+        onSave={saveProjectScope}
       />
 
       {/* 第 0 层：全局约束（所有项目所有会话生效）——2026-08-12 用户拍板：
@@ -1012,7 +1018,7 @@ function ScopesTab({ store, snapshot }: {
         value={draft.global.text}
         placeholder="对所有项目所有会话生效…（如：评审意见一律用中文、不要重复已提过的建议）"
         saving={snapshot.scopesSaving}
-        onSave={(text) =>{  save('global', text) }}
+        onSave={saveGlobalScope}
       />
     </section>
   )
@@ -1067,6 +1073,7 @@ function SettingsDisclosure({ store, snapshot }: {
     'advisorSystemPrompt' | 'advisorPanelEnabled' | 'advisorInfoInject'
   > | null>(null)
   const [localError, setLocalError] = useState<string | null>(null)
+  const retryConfig = useCallback(() => { void store.refreshConfig() }, [store])
 
   useEffect(() => {
     if (snapshot.config === null) return
@@ -1102,7 +1109,7 @@ function SettingsDisclosure({ store, snapshot }: {
         <div className="advisor-muted">模块总闸（启用/停用）在「Memory Evolve 设置」Tab 的配置区控制</div>
         {snapshot.configLoading && draft === null && <LoadingBlock text="正在加载设置…" />}
         {snapshot.configError !== null && (
-          <ErrorNotice text={`设置加载失败：${snapshot.configError}`} onRetry={() => void store.refreshConfig()} />
+          <ErrorNotice text={`设置加载失败：${snapshot.configError}`} onRetry={retryConfig} />
         )}
         {draft !== null && (
           <>

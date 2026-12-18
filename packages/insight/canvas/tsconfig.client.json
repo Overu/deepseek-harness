@@ -49,6 +49,9 @@
     },
     {
       "path": "../../util/crypto/tsconfig.json"
+    },
+    {
+      "path": "../desktop-integration/tsconfig.client.json"
     }
   ]
 }

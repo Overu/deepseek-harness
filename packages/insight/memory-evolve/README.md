@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-This package carries the fixed Memory Evolve source snapshot for Insight. Its host half stores layered local memory and exposes the existing management routes; its browser half adds the corresponding workspace views. The package is not activated by a shipped DSH profile in this migration step.
+This package carries the fixed Memory Evolve source snapshot for Insight. Its host half stores layered local memory and exposes the existing management routes; its browser half adds the corresponding workspace views. The Insight Desktop profile enables this private bundle; the official Desktop profile does not.
 
 ## Table of Contents
 
@@ -38,7 +38,7 @@ Branch and project lookups use Git when available. Without usable Git, the snaps
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-The upstream Host was distributed only as JavaScript, so its fixed snapshot lives in [`src/host/`](src/host/) instead of generated `lib/`. The build copies that module tree without bundling it, preserving its package-relative runtime resources. Every browser route applies DSH connection rejection before reading or changing local state. The Client uses DSH workspace navigation for session jumps. Memory Evolve updates only with the Insight client; it never reads or changes a DSH Git checkout.
+The upstream Host was distributed only as JavaScript, so its fixed snapshot lives in [`src/host/`](src/host/) instead of generated `lib/`. The build copies that module tree without bundling it, preserving its package-relative runtime resources. Every browser route requires the owner Peer admitted by WebServer before reading or changing local state. Revoking the Peer closes its active responses; unavailable authentication returns 503. The Client uses DSH workspace navigation for session jumps. Memory Evolve updates only with the Insight client; it never reads or changes a DSH Git checkout.
 
 </details>
 

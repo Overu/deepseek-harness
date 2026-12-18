@@ -3,8 +3,9 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { resolveDesktopPaths } from '../src/paths.ts'
-import { DesktopProjectManager } from '../src/project-manager.ts'
-import { readProfilePlugins } from '@deepseek-ai/dsh-app-boot'
+import { createPluginProfile, DesktopProjectManager } from '../src/project-manager.ts'
+import { loadProfileDirectory, readProfileManifest, writeProfileManifest, readProfilePlugins } from '@deepseek-ai/dsh-app-boot'
+import { INSIGHT_REQUIRED_BUNDLES, InsightProfilePreparation } from '@insight-ai/desktop-integration/desktop'
 import { runtimeFixture } from './runtime-fixture.ts'
 
 const roots: string[] = []
@@ -43,6 +44,118 @@ afterEach(() => {
 })
 
 describe('desktop external plugin profile', () => {
+  it('runs product preparation after profile initialization while retaining the profile lock', async () => {
+    const { manager: original } = setup()
+    const pending = Promise.withResolvers<undefined>()
+    const entered = Promise.withResolvers<undefined>()
+    const preparation = {
+      beforeInitialize(profileDir: string): void {
+        expect(existsSync(join(profileDir, 'package.json'))).toBe(false)
+        expect(existsSync(original.paths.lock)).toBe(true)
+      },
+      async prepare(profileDir: string): Promise<void> {
+        expect(profileDir).toBe(original.paths.profile)
+        expect(existsSync(join(profileDir, 'package.json'))).toBe(true)
+        expect(existsSync(original.paths.lock)).toBe(true)
+        entered.resolve(undefined)
+        await pending.promise
+      },
+    }
+    const manager = new DesktopProjectManager(original.paths, original.runtime, [], preparation)
+    const applying = manager.applyRelease()
+    await entered.promise
+    await expect(original.applyRelease()).rejects.toThrow('another profile operation is active')
+    pending.resolve(undefined)
+    await applying
+    expect(existsSync(manager.paths.lock)).toBe(false)
+  })
+
+  it('stops startup and releases the profile lock when product preparation fails', async () => {
+    const { manager: original } = setup()
+    const failure = new Error('product configuration could not be prepared')
+    const manager = new DesktopProjectManager(original.paths, original.runtime, [], {
+      prepare() { throw failure },
+    })
+    await expect(manager.applyRelease()).rejects.toBe(failure)
+    expect(existsSync(manager.paths.lock)).toBe(false)
+  })
+
+  it('prepares saved Insight image overrides before returning the initialized profile', async () => {
+    const { root, manager: original } = setup()
+    const home = join(root, '.dsh')
+    const manager = new DesktopProjectManager(original.paths, original.runtime, INSIGHT_REQUIRED_BUNDLES,
+      new InsightProfilePreparation(home))
+    await manager.applyRelease()
+    const patch = join(manager.paths.profile, 'cordis.patch.yml')
+    writeFileSync(patch, '# Saved image count\n- id: attachment-local\n  config:\n    maxImagesPerMessage: 12\n')
+    await manager.applyRelease()
+    const text = readFileSync(patch, 'utf8')
+    expect(text).toContain('maxImagesPerMessage: 12')
+    expect(text).toContain('normalizedImageMaxPixels: 16777216')
+    expect(text).toContain('normalizedImageMaxBytes: 52428800')
+    expect(text).toContain('# Saved image count')
+    await manager.applyRelease()
+    expect(readFileSync(patch, 'utf8')).toBe(text)
+  })
+
+  it.each([true, false])('preserves the original account profile across CUA migration and restart (selected=%s)', async (selected) => {
+    const { root, manager: original } = setup()
+    const home = join(root, '.dsh')
+    const manager = new DesktopProjectManager(original.paths, original.runtime, INSIGHT_REQUIRED_BUNDLES,
+      new InsightProfilePreparation(home))
+    const dir = manager.paths.profile
+    mkdirSync(dir, { recursive: true })
+    const old = '@deepseek-ai/dsh-cua-bundle'
+    const bundles = ['@deepseek-ai/dsh-web-app']
+    if (selected) bundles.push(old)
+    const manifest = JSON.stringify({ dependencies: { [old]: '0.3.0-rc.1' }, dsh: { profile: { bundles } } }) + '\n'
+    const patch = selected ? '- id: ui-cua\n  config: {blockPreview: true} # local\n' : null
+    const packagePath = join(dir, 'package.json')
+    const patchPath = join(dir, 'cordis.patch.yml')
+    const backupPath = join(dir, '.insight-cua-profile-backup.json')
+    writeFileSync(packagePath, manifest)
+    if (patch !== null) writeFileSync(patchPath, patch)
+    const load = () => loadProfileDirectory('dsh', dir, join(manager.runtime.dsh, 'node_modules/@deepseek-ai/dsh/package.json'))
+    await manager.applyRelease()
+    const profile = load()
+    expect(readProfileManifest('dsh', dir).dependencies).not.toHaveProperty(old)
+    expect(readProfileManifest('dsh', dir).dsh?.profile?.bundles).not.toContain(old)
+    if (selected) expect(profile.patches).toContainEqual({ id: 'ui-cua', config: { enabled: true, blockPreview: true } })
+    else expect(profile.patches).toEqual([])
+    await manager.applyRelease()
+    expect(load().patches).toEqual(profile.patches)
+    const saved = JSON.parse(readFileSync(backupPath, 'utf8'))
+    expect(saved).toEqual({ version: 1, manifest, patch })
+    if (process.platform !== 'win32') expect(lstatSync(backupPath).mode & 0o777).toBe(0o600)
+    writeFileSync(packagePath, saved.manifest)
+    if (saved.patch === null) unlinkSync(patchPath)
+    else writeFileSync(patchPath, saved.patch)
+    expect(readFileSync(packagePath, 'utf8')).toBe(manifest)
+    expect(existsSync(patchPath) ? readFileSync(patchPath, 'utf8') : null).toBe(patch)
+  })
+
+  it('keeps the first backup after interrupted initialization and refuses a damaged copy before writing', async () => {
+    const { root, manager: original } = setup()
+    const preparation = new InsightProfilePreparation(join(root, '.dsh'))
+    const manager = new DesktopProjectManager(original.paths, original.runtime, INSIGHT_REQUIRED_BUNDLES, preparation)
+    const dir = manager.paths.profile
+    await manager.applyRelease()
+    const backup = join(dir, '.insight-cua-profile-backup.json')
+    expect(existsSync(backup)).toBe(false)
+    const manifest = JSON.stringify({ dependencies: { '@deepseek-ai/dsh-cua-bundle': 'old' } })
+    writeFileSync(join(dir, 'package.json'), manifest)
+    unlinkSync(join(dir, 'cordis.patch.yml'))
+    await manager.applyRelease()
+    await manager.applyRelease()
+    expect(JSON.parse(readFileSync(backup, 'utf8'))).toEqual({ version: 1, manifest, patch: null })
+    writeFileSync(backup, '{}')
+    unlinkSync(join(dir, 'cordis.patch.yml'))
+    await expect(manager.applyRelease()).rejects.toMatchObject({ code: 'INSIGHT_PROFILE_BACKUP_INVALID' })
+    expect(existsSync(manager.paths.lock)).toBe(false)
+    expect(existsSync(join(dir, 'cordis.patch.yml'))).toBe(false)
+    expect(readFileSync(backup, 'utf8')).toBe('{}')
+  })
+
   it('retains product bundles through creation, upgrade, and plugin recovery', async () => {
     const { manager: official } = setup()
     const required = '@insight-ai/desktop-integration'
@@ -356,4 +469,39 @@ describe('desktop link-backend projections', () => {
     expect(lstatSync(join(profile, 'node_modules', 'bridge'), { throwIfNoEntry: false })).toBeUndefined()
     expect(existsSync(join(target, 'package.json'))).toBe(true)
   })
+})
+
+
+it('adds the Desktop bundle to an existing profile before third-party overrides only once', () => {
+  const root = temporaryRoot()
+  createPluginProfile(root)
+  const manifest = readProfileManifest('test', root)
+  writeProfileManifest(root, { ...manifest, dsh: { profile: { bundles: ['@deepseek-ai/dsh-web-app', 'third-party'] } } })
+  createPluginProfile(root)
+  createPluginProfile(root)
+  expect(readProfileManifest('test', root).dsh?.profile?.bundles).toEqual([
+    '@deepseek-ai/dsh-web-app', '@deepseek-ai/dsh-desktop-host', 'third-party',
+  ])
+})
+
+
+it('inserts the Desktop Host before existing Insight bundles and retains every product bundle through recovery', async () => {
+  const { manager: official } = setup()
+  const manager = new DesktopProjectManager(official.paths, official.runtime, INSIGHT_REQUIRED_BUNDLES)
+  await manager.applyRelease()
+  const manifest = readProfileManifest('test', manager.paths.profile)
+  writeProfileManifest(manager.paths.profile, { ...manifest, dsh: { profile: {
+    bundles: ['@deepseek-ai/dsh-web-app', ...INSIGHT_REQUIRED_BUNDLES, 'third-party'],
+  } } })
+  await manager.applyRelease()
+  const expected = ['@deepseek-ai/dsh-web-app', '@deepseek-ai/dsh-desktop-host', ...INSIGHT_REQUIRED_BUNDLES, 'third-party']
+  expect(readProfileManifest('test', manager.paths.profile).dsh?.profile?.bundles).toEqual(expected)
+  await manager.applyRelease()
+  expect(readProfileManifest('test', manager.paths.profile).dsh?.profile?.bundles).toEqual(expected)
+  await manager.disableAllPlugins()
+  const restored = readProfileManifest('test', manager.paths.profile).dsh?.profile?.bundles ?? []
+  expect(restored).toContain('@deepseek-ai/dsh-desktop-host')
+  expect(restored.indexOf('@deepseek-ai/dsh-desktop-host')).toBeLessThan(restored.indexOf(INSIGHT_REQUIRED_BUNDLES[0]!))
+  for (const bundle of INSIGHT_REQUIRED_BUNDLES) expect(restored).toContain(bundle)
+  expect(restored).not.toContain('third-party')
 })

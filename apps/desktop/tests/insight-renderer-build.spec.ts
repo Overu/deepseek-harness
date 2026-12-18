@@ -7,7 +7,7 @@ import { build, normalizePath, type Plugin, version as viteVersion } from 'vite'
 import { desktopRendererSourcePaths } from '../scripts/desktop-renderer-source-paths.mjs'
 
 const desktopRoot = resolve(import.meta.dirname, '..')
-const primitivesSource = normalizePath(resolve(desktopRoot, '../../packages/client/ui-primitives/src/index.ts'))
+const primitivesSource = normalizePath(resolve(desktopRoot, '../../packages/client/ui-primitives/src/client/index.ts'))
 const primitivesBuild = normalizePath(resolve(desktopRoot, '../../packages/client/ui-primitives/lib'))
 const outputs: string[] = []
 

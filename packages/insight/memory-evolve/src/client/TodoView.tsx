@@ -12,7 +12,7 @@
 import { Fragment, useCallback, useEffect, useState } from 'react'
 import type { JSX } from 'react'
 import type { ChangeEvent } from 'react'
-import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
+import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { errorText, responseError } from './error-utils.ts'
 
 /** 四条待办轨。 */

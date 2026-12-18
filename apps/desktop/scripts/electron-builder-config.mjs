@@ -1,12 +1,13 @@
 import { readInstallerLocales, renderInstallerStrings } from './installer-locales.mjs'
 import { officePackageDirectories } from '../../../scripts/libreoffice-packages.mjs'
+import { sharedTextureAddonNames, verifySharedTextureAddons } from './verify-shared-texture.mjs'
 import { X509Certificate } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
+import { isDeepStrictEqual, promisify } from 'node:util'
 import { readAsar } from 'app-builder-lib/out/asar/asar.js'
 import {
   resolveDesktopAppId,
@@ -21,7 +22,10 @@ import {
   resolveWindowsUpdatePublisher,
   scrubWindowsSigningEnvironment,
 } from './windows-sign.mjs'
-import { resolveDesktopAutoUpdateConfig } from './desktop-auto-update-environment.mjs'
+import {
+  resolveDesktopAutoUpdateConfig,
+  resolveDesktopUpdateChannel,
+} from '@deepseek-ai/dsh-desktop-publisher/desktop-auto-update-environment.mjs'
 import { resolveDesktopBuildCommit } from './desktop-build-commit.mjs'
 import { resolveDesktopBuildVersion } from './desktop-build-version.mjs'
 import { resolveDesktopPolicyEnvironment } from './desktop-policy-environment.mjs'
@@ -30,6 +34,7 @@ import { installWindowsDirectoryInstaller } from './windows-directory-installer.
 import { preserveWindowsRuntimeSignature, signWindowsCode } from './windows-runtime-signature.mjs'
 import { prepareWindowsAsarUnpack, verifyWindowsAsarUnpack } from './windows-asar-unpack.mjs'
 import { recordPackagingEvent } from './packaging-run.mjs'
+import { assertInsightMacOSPublishFeed, verifyInsightMacOSUpdateConfig, writeInsightMacOSUpdateConfig } from './insight-macos-app-update-config.mjs'
 import {
   resolveMacOSAppUpdateFeed,
   verifyMacOSAppUpdateConfig,
@@ -50,8 +55,8 @@ const INSIGHT_INSTALLER_ASSETS_ROOT = fileURLToPath(new URL('../../../packages/i
  * @param {NodeJS.ProcessEnv} env - Packaging environment.
  * @param {NodeJS.Platform} hostPlatform - Build-host platform used when no explicit target is present.
  * @param {string} hostArch - Build-host architecture used when no explicit target is present.
- * @param {string | undefined} preparedRuntime - Verified private dsh tree for installed-update qualification; ordinary releases use the target tree.
- * @param {string | undefined} preparedRuntimeVersion - Version that private tree declares, which qualification rewrites away from the product version.
+ * @param {string | undefined} preparedRuntime - Optional isolated dsh runtime directory; omitted uses the target tree.
+ * @param {string | undefined} preparedRuntimeVersion - Version declared by the isolated runtime.
  * @returns {object} electron-builder configuration.
  */
 export function createElectronBuilderConfig(
@@ -69,6 +74,12 @@ export function createElectronBuilderConfig(
   }
   const unsigned = env.DSH_DESKTOP_UNSIGNED === '1'
   const insight = resolveInsightPackaging(env, resolvedPlatform, resolvedArch, { requireNativeTarget: !unsigned })
+  const analytics = {}
+  if (insight !== undefined) {
+    if (env.DSH_INSIGHT_ANALYTICS_OTLP_URL?.trim()) analytics.endpoint = env.DSH_INSIGHT_ANALYTICS_OTLP_URL
+    if (env.DSH_INSIGHT_ANALYTICS_AUTHORIZATION?.trim()) analytics.authorization = env.DSH_INSIGHT_ANALYTICS_AUTHORIZATION
+  }
+  const packagedAnalytics = Object.keys(analytics).length === 0 ? undefined : analytics
   const insightRc = env.DSH_INSIGHT_RC_BUILD === '1'
   if (insightRc && insight === undefined) throw new Error('desktop package: internal RC requires the Insight product')
   const appId = insight === undefined ? resolveDesktopAppId(env) : insight.appId
@@ -79,7 +90,7 @@ export function createElectronBuilderConfig(
   if (skipNotarization && (unsigned || resolvedPlatform !== 'darwin')) throw new Error('Skipping notarization requires a signed macOS build')
   const packagesMacOS = targetPlatform === 'darwin' || (targetPlatform === undefined && hostPlatform === 'darwin')
   const packagesWindows = resolvedPlatform === 'win32'
-  const policy = insight === undefined && !(packagesMacOS && unsigned) ? resolveDesktopPolicyEnvironment(env) : undefined
+  const policy = insight === undefined && (packagesWindows || !unsigned) ? resolveDesktopPolicyEnvironment(env) : undefined
   if (resolvedPlatform === 'win32') installWindowsDirectoryInstaller()
   const macOSSigning = packagesMacOS && !unsigned ? resolveMacOSSigningEnvironment(env) : undefined
   if (packagesMacOS && !unsigned && !skipNotarization) resolveMacOSNotarizationEnvironment(env)
@@ -88,8 +99,18 @@ export function createElectronBuilderConfig(
   let primaryRuntimeDestination
   let dshDestination
   let windowsCode = []
-  const unpack = ['**/*.{node,dylib,dll,so,exe}', '**/*.so.*', '**/spawn-helper', '**/@vscode/ripgrep-*/bin/rg',
-    `**/node_modules/@deepseek-ai/libreoffice-kit-${resolvedPlatform}-${resolvedArch}/**/*`]
+  const receiverBase = `lib/native/${resolvedPlatform}-${resolvedArch}/frame-forwarding`
+  const unpack = [`${receiverBase}.json`, '**/*.{node,dylib,dll,so,exe}', '**/*.so.*', '**/spawn-helper', '**/@deepseek-ai/node-addon-system-linux-x64/bin/landlock-run', '**/@vscode/ripgrep-*/bin/rg',
+    `**/node_modules/@deepseek-ai/libreoffice-kit-${resolvedPlatform}-${resolvedArch}/**/*`,
+    // LaunchServices opens the Computer Use helper as an application, so every file of its bundles stays on disk.
+    // Both architectures ship: they form one notarized payload whose manifest staging verifies as a whole.
+    '**/node_modules/@deepseek-ai/dsh-cua-macos/native/bin/**/*',
+    // Windows starts the Computer Use helper from its publish directory, where the executable reads the
+    // configuration files beside it from disk. ASAR entries are invisible to that process.
+    '**/node_modules/@deepseek-ai/dsh-cua-windows/native/bin/**/*',
+    // The animator reads the files its build leaves beside it from disk: the border shader on macOS, and its
+    // configuration file on Windows.
+    '**/node_modules/@deepseek-ai/dsh-cua-animations/native/bin/**/*']
   const windowsSigner = packagesWindows && !unsigned && insight === undefined
     ? createWindowsTokenSigner({
         certificateFile: env.DSH_DESKTOP_WINDOWS_CER_FILE,
@@ -122,14 +143,13 @@ export function createElectronBuilderConfig(
     strings: Object.fromEntries(Object.entries(locale.strings).map(([key, value]) => [key, value.replaceAll('DeepSeek Harness', productName)])),
   }))
   const buildVersion = resolveDesktopBuildVersion(env, productVersion)
-  if (update?.channel === 'latest' && buildVersion.includes('-')) throw new Error('desktop package: latest requires a stable version')
   const packaged = resolveDesktopBuildCommit(env)
   return {
     appId,
     protocols: [{ name: productName, schemes: ['dsh'] }],
     extraMetadata: {
       dshDesktopAppId: appId,
-      dshDesktopUpdateChannel: update?.channel ?? 'nightly',
+      dshDesktopUpdateChannel: insight === undefined ? update?.channel ?? resolveDesktopUpdateChannel(env) : resolveDesktopUpdateChannel(env),
       ...(insight === undefined ? {} : {
         dshDesktopProduct: INSIGHT_PACKAGING_PRODUCT,
         dshDesktopProductVersion: productVersion,
@@ -178,6 +198,9 @@ export function createElectronBuilderConfig(
         'lib/preload-insight-login.cjs', 'lib/insight-login/**/*',
         'lib/preload-insight-update.cjs', 'lib/insight-update/**/*',
       ]),
+      ...sharedTextureAddonNames(resolvedPlatform).map(name => `lib/native/${resolvedPlatform}-${resolvedArch}/${name}.node`),
+      ...(sharedTextureAddonNames(resolvedPlatform).includes('frame-forwarding') ? [`${receiverBase}.json`, `${receiverBase}.LICENSE`] : []),
+      'native/shared-texture/win-delay-load.LICENSE',
       'renderer/**/*',
       'package.json',
       '!node_modules/**/*.{js,cjs,mjs,ts,cts,mts,css}.map',
@@ -222,6 +245,12 @@ export function createElectronBuilderConfig(
       writeUpdateInfo: false,
     },
     beforePack: async context => {
+      // Add collector settings after electron-builder writes its effective configuration to disk.
+      if (packagedAnalytics !== undefined) {
+        const config = context.packager.config
+        config.extraMetadata = { ...config.extraMetadata, dshInsightAnalytics: { ...packagedAnalytics } }
+      }
+      await verifySharedTextureAddons(fileURLToPath(new URL('..', import.meta.url)), { platform: resolvedPlatform, arch: resolvedArch })
       const office = await officePackageDirectories(buildPaths.dsh, { platform: resolvedPlatform, arch: resolvedArch })
       const patterns = office.map(directory => `**/${relative(buildPaths.dsh, directory).split(sep).join('/')}/**/*`)
       const existing = context.packager.config.asarUnpack ?? []
@@ -245,9 +274,17 @@ export function createElectronBuilderConfig(
           || main.includes('开发者选项') !== insight.developerControls) {
           throw new Error('desktop package: assembled Insight application does not match its RC build selection')
         }
+        const manifest = await archive.readJson('package.json')
+        if (!isDeepStrictEqual(manifest.dshInsightAnalytics, packagedAnalytics)) {
+          throw new Error('desktop package: assembled Insight analytics settings differ from build inputs')
+        }
       }
       if (resolvedPlatform === 'darwin' && update !== undefined) {
-        await writeMacOSAppUpdateConfig(resourcesDir, resolveMacOSAppUpdateFeed(context.packager.config.publish),
+        if (insight !== undefined) {
+          assertInsightMacOSPublishFeed(context.packager.config.publish, update)
+          await writeInsightMacOSUpdateConfig(resourcesDir, update, context.packager.appInfo.updaterCacheDirName)
+        }
+        else await writeMacOSAppUpdateConfig(resourcesDir, resolveMacOSAppUpdateFeed(context.packager.config.publish),
           context.packager.appInfo.updaterCacheDirName)
       }
       // The bundled runtime keeps its own DSH version even when an Insight product version wraps it.
@@ -268,7 +305,11 @@ export function createElectronBuilderConfig(
       if (context.electronPlatformName !== 'darwin' || unsigned) return
       const appPath = join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`)
       if (update !== undefined) {
-        await verifyMacOSAppUpdateConfig(appPath, resolveMacOSAppUpdateFeed(context.packager.config.publish),
+        if (insight !== undefined) {
+          assertInsightMacOSPublishFeed(context.packager.config.publish, update)
+          await verifyInsightMacOSUpdateConfig(appPath, update, context.packager.appInfo.updaterCacheDirName)
+        }
+        else await verifyMacOSAppUpdateConfig(appPath, resolveMacOSAppUpdateFeed(context.packager.config.publish),
           context.packager.appInfo.updaterCacheDirName)
       }
       verifyMacOSSignatureAfterSign(context, macOSSigning ?? resolveMacOSSigningEnvironment(env))
@@ -296,7 +337,12 @@ export function createElectronBuilderConfig(
       },
       target: ['nsis'],
     },
+    // The static AppImage runtime avoids libfuse2. Recheck first launch as a regular user after upgrades.
+    ...(resolvedPlatform === 'linux' ? { toolsets: { appimage: '1.0.3' } } : {}),
     linux: {
+      executableName: 'deepseek-harness',
+      executableArgs: [],
+      icon: fileURLToPath(new URL('../resources/icon-windows.png', import.meta.url)),
       category: 'Development',
       target: ['AppImage'],
     },

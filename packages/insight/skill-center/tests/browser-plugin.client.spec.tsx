@@ -48,9 +48,11 @@ async function mountMarket(
   platform = platformRemote(),
   inventory = inventoryRemote(),
   expectedCardCount = 6,
+  track = vi.fn(),
 ) {
   vi.stubGlobal('fetch', fetchImplementation)
   const runtime = await SlotTestRuntime.create()
+  runtime.ctx.provide('insightAnalytics', { track } as never)
   runtime.ctx.provide('layout', { selectPanel: vi.fn() })
   vi.spyOn(runtime.remote, '$mount').mockImplementation(async () => {
     runtime.remote.provideNamespaces({
@@ -79,6 +81,34 @@ async function mountMarket(
   if (settle) await waitFor(() => { expect(view.queryAllByRole('article')).toHaveLength(expectedCardCount) })
   return { runtime, feature, view, locale, fetchImplementation, platform, inventory }
 }
+
+it('reports skill center and detail views through the registered analytics service', async () => {
+  const track = vi.fn()
+  const inventory = inventoryRemote()
+  inventory.listCustom.mockResolvedValue(ok({ complete: true, entries: [{
+    id: brandString<InsightCustomSkillId>('private-skill-id'), name: 'private-skill-name',
+    description: 'Custom skill', origin: 'account', removable: true,
+  }] }))
+  const { view } = await mountMarket(undefined, true, undefined, inventory, 6, track)
+  expect(track).toHaveBeenCalledExactlyOnceWith('page_view', {
+    page_name: 'skill_center', surface: 'main_panel', entry: 'unknown',
+  })
+  const trigger = within(view.getAllByRole('article')[0]!).getByRole('button', { name: /查看详情$/u })
+  fireEvent.click(trigger)
+  expect(track).toHaveBeenLastCalledWith('page_view', {
+    page_name: 'skill_detail', surface: 'dialog', entry: 'skill_center', source: 'official', target_id: 'influencer-integration',
+  })
+  fireEvent.keyDown(document, { key: 'Escape' })
+  fireEvent.click(trigger)
+  expect(track).toHaveBeenCalledTimes(3)
+  fireEvent.keyDown(document, { key: 'Escape' })
+  fireEvent.click(view.getByRole('tab', { name: '自定义技能' }))
+  fireEvent.click(await view.findByRole('button', { name: 'private-skill-name，查看详情' }))
+  expect(track).toHaveBeenLastCalledWith('page_view', {
+    page_name: 'skill_detail', surface: 'dialog', entry: 'skill_center', source: 'account',
+  })
+  expect(JSON.stringify(track.mock.calls)).not.toContain('private-skill')
+})
 
 it('mounts the market below Plugins and removes the page, overlays, and navigation on unload', async () => {
   const { runtime, feature, view } = await mountMarket()

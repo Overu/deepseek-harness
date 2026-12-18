@@ -12,7 +12,7 @@ import * as host from '../src/index.ts'
 function provideCatalogServices(ctx: Context): void {
   vi.stubEnv('DSH_INSIGHT_SERVICE_ENVIRONMENT', 'test')
   ctx.provide('insightAccount', { getAccessToken: async () => 'fixture-token' } as never)
-  ctx.provide('connection', { requestRejection: () => undefined } as never)
+  ctx.provide('connection', { admit: () => ({ rejection: 401 }) } as never)
   ctx.provide('webServer', { register: () => () => {} } as never)
 }
 

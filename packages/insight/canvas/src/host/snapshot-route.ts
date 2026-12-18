@@ -1,3 +1,5 @@
+import { browserRejection } from './browser-auth.ts'
+import type { PeerScope } from '@deepseek-ai/dsh-client-connection'
 import { registerCanvasRoute, type CanvasActivities } from './activities.ts'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
@@ -8,9 +10,6 @@ import { LoginRequiredError } from './account-errors.ts'
 
 const PATH = '/desktop-canvas/api/snapshot'
 
-interface BrowserConnection {
-  requestRejection(request: IncomingMessage): 401 | 403 | undefined
-}
 
 function send(res: ServerResponse, status: number, body: object): void {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
@@ -19,11 +18,10 @@ function send(res: ServerResponse, status: number, body: object): void {
 
 /** Authenticated read-only route shared by the first embedded page. */
 export function snapshotHandler(
-  connection: BrowserConnection,
   read: (id: CanvasId, signal: AbortSignal) => Promise<CanvasSnapshot>,
 ) {
-  return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    const rejection = connection.requestRejection(req)
+  return async (req: IncomingMessage, res: ServerResponse, peer?: PeerScope): Promise<void> => {
+    const rejection = browserRejection(peer, res)
     if (rejection !== undefined) { send(res, rejection, { error: 'browser session required' }); return }
     if (req.method !== 'GET') { send(res, 405, { error: 'GET required' }); return }
     const id = parseCanvasId(new URL(req.url ?? '/', 'http://localhost').searchParams.get('id'))
@@ -45,7 +43,6 @@ export function snapshotHandler(
 
 export function registerSnapshotRoute(ctx: Context, tokenProvider: (signal?: AbortSignal) => Promise<string>,
   activities?: CanvasActivities): void {
-  const connection = Reflect.get(ctx, 'connection') as BrowserConnection
-  const handler = snapshotHandler(connection, (id, signal) => fetchCanvas(id, tokenProvider, fetch, signal))
+  const handler = snapshotHandler((id, signal) => fetchCanvas(id, tokenProvider, fetch, signal))
   ctx.effect(() => registerCanvasRoute(ctx, activities, { kind: 'exact', path: PATH, handler }), 'desktop-canvas: snapshot')
 }

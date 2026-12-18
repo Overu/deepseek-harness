@@ -11,7 +11,7 @@
 
 import { useCallback, useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { EnhanceError } from '../shared/protocol.ts'
 import { checkInputText } from '../shared/validate.ts'
@@ -196,7 +196,7 @@ export function EnhanceButton(props: EnhanceButtonProps): ReactNode {
             state={owned}
             t={t}
             onApply={apply}
-            onCancel={() =>{  ui.closePanel() }}
+            onCancel={ui.closePanel}
             {...(owned.phase === 'error' ? { onRetry: start } : {})}
           />,
           document.body,

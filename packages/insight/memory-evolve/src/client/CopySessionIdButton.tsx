@@ -8,7 +8,7 @@
  */
 import { useState } from 'react'
 import type { JSX } from 'react'
-import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
+import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 
 /** @param props - 标准 session slot props（含当前会话 id）。 */
 export function CopySessionIdButton(props: { sessionId: string; t: Translate }): JSX.Element {

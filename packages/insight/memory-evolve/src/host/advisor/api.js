@@ -102,8 +102,8 @@ function sessionExists(ctrl, sessionId) {
  * @returns {() => void} httpServer 注销函数
  */
 export function installAdvisorApi(ctx, ctrl) {
-  const handler = async (req, res) => {
-    if (!authorizeMemoryRequest(ctx, req, res)) return
+  const handler = async (req, res, peer) => {
+    if (!authorizeMemoryRequest(peer, res)) return
     const url = new URL(req.url ?? '/', 'http://localhost')
     const path = url.pathname
     const params = url.searchParams

@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import type { Agent } from '@deepseek-ai/dsh-agent'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { mediaAgent } from './fixtures/media-agent.ts'
+import { createDetachedSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { JobId, type JobSpec } from '@deepseek-ai/dsh-jobs'
 import { AttachmentId } from '@deepseek-ai/dsh-attachment'
@@ -30,10 +31,11 @@ const jsonBody = (init: RequestInit): unknown => {
 describe('image layering proxy', () => {
   it('stops after one query error without recording a task reservation', async () => {
     const ctx = new Context()
+    await ctx.plugin(MemorySessionDataService)
     const definitions: ToolDefinition[] = []
-    const session = Session.create(SessionId('reserved-layering-task'))
+    const session = await createDetachedSession(ctx, { id: SessionId('reserved-layering-task') })
     session.append('turn/start', { turn: 1 })
-    const agent = { id: SessionId('layer-agent'), session } as Agent
+    const agent = mediaAgent(session)
     const file = { attachmentId: AttachmentId(`sha256:${'ab'.repeat(32)}`), name: 'photo.png', bytes: 8 }
     const upload = vi.fn(async () => input)
     let creates = 0
@@ -50,7 +52,7 @@ describe('image layering proxy', () => {
     vi.stubGlobal('fetch', transport)
     try {
       ctx.provide('tools', { register(definition: ToolDefinition) { definitions.push(definition); return () => {} } } as never)
-      ctx.provide('agents', { roots: () => [agent] } as never)
+      ctx.provide('subagents', { rootOf: () => agent } as never)
       ctx.provide('insightAccount', { getAccessToken: async () => 'account-token', getAccountScope: () => 'account-1' } as never)
       ctx.provide('jobs', { start: () => JobId('job') } as never)
       ctx.provide('workingDirectory', { get: () => 'C:/workspace' } as never)
@@ -85,8 +87,9 @@ describe('image layering proxy', () => {
   })
   it('reports an explicit copyright failure and keeps the upstream message in Host diagnostics', async () => {
     const ctx = new Context()
+    await ctx.plugin(MemorySessionDataService)
     const definitions: ToolDefinition[] = []
-    const agent = { id: SessionId('layer-agent'), session: Session.create(SessionId('copyright-layering-task')) } as Agent
+    const agent = mediaAgent(await createDetachedSession(ctx, { id: SessionId('copyright-layering-task') }))
     const warnings: string[] = []
     ctx.logger.warn = ((message: unknown) => { warnings.push(String(message)) }) as typeof ctx.logger.warn
     const transport = vi.fn(async () => ndjson({ code: 3099,
@@ -94,7 +97,7 @@ describe('image layering proxy', () => {
     vi.stubGlobal('fetch', transport)
     try {
       ctx.provide('tools', { register(definition: ToolDefinition) { definitions.push(definition); return () => {} } } as never)
-      ctx.provide('agents', { roots: () => [agent] } as never)
+      ctx.provide('subagents', { rootOf: () => agent } as never)
       ctx.provide('insightAccount', { getAccessToken: async () => 'account-token' } as never)
       ctx.provide('jobs', { start: () => JobId('job') } as never)
       registerForTest(ctx, config, () => true)
@@ -120,15 +123,16 @@ describe('image layering proxy', () => {
 
   it('redacts unexpected upstream text without turning it into a copyright diagnosis', async () => {
     const ctx = new Context()
+    await ctx.plugin(MemorySessionDataService)
     const definitions: ToolDefinition[] = []
-    const agent = { id: SessionId('layer-agent'), session: Session.create(SessionId('other-layering-task')) } as Agent
+    const agent = mediaAgent(await createDetachedSession(ctx, { id: SessionId('other-layering-task') }))
     const warnings: string[] = []
     ctx.logger.warn = ((message: unknown) => { warnings.push(String(message)) }) as typeof ctx.logger.warn
     vi.stubGlobal('fetch', vi.fn(async () => ndjson({ code: 3099, status: 'failed',
       message: 'Try https://example.test/file?token=private and token=private', data: { psd_url: psd } })))
     try {
       ctx.provide('tools', { register(definition: ToolDefinition) { definitions.push(definition); return () => {} } } as never)
-      ctx.provide('agents', { roots: () => [agent] } as never)
+      ctx.provide('subagents', { rootOf: () => agent } as never)
       ctx.provide('insightAccount', { getAccessToken: async () => 'account-token' } as never)
       ctx.provide('jobs', { start: () => JobId('job') } as never)
       registerForTest(ctx, config, () => true)
@@ -149,14 +153,15 @@ describe('image layering proxy', () => {
   })
   it('keeps an explicit failure when Host diagnostic logging is unavailable', async () => {
     const ctx = new Context()
+    await ctx.plugin(MemorySessionDataService)
     const definitions: ToolDefinition[] = []
-    const agent = { id: SessionId('layer-agent'), session: Session.create(SessionId('logger-failure-task')) } as Agent
+    const agent = mediaAgent(await createDetachedSession(ctx, { id: SessionId('logger-failure-task') }))
     ctx.logger.warn = (() => { throw new Error('logger unavailable') }) as typeof ctx.logger.warn
     vi.stubGlobal('fetch', vi.fn(async () => ndjson({ code: 3099,
       message: '输出图像可能涉及版权限制，任务无法完成', status: 'failed', data: {} })))
     try {
       ctx.provide('tools', { register(definition: ToolDefinition) { definitions.push(definition); return () => {} } } as never)
-      ctx.provide('agents', { roots: () => [agent] } as never)
+      ctx.provide('subagents', { rootOf: () => agent } as never)
       ctx.provide('insightAccount', { getAccessToken: async () => 'account-token' } as never)
       ctx.provide('jobs', { start: () => JobId('job') } as never)
       registerForTest(ctx, config, () => true)
@@ -169,10 +174,11 @@ describe('image layering proxy', () => {
   })
   it('keeps a partial result without downloading files before delivery', async () => {
     const ctx = new Context()
+    await ctx.plugin(MemorySessionDataService)
     const definitions: ToolDefinition[] = []
-    const session = Session.create(SessionId('partial-layering-task'))
+    const session = await createDetachedSession(ctx, { id: SessionId('partial-layering-task') })
     session.append('turn/start', { turn: 1 })
-    const agent = { id: SessionId('layer-agent'), session } as Agent
+    const agent = mediaAgent(session)
     const file = { attachmentId: AttachmentId(`sha256:${'ab'.repeat(32)}`), name: 'photo.png', bytes: 8 }
     const local = new Map<string, string>()
     let jobSpec: JobSpec | undefined
@@ -187,7 +193,7 @@ describe('image layering proxy', () => {
     vi.stubGlobal('fetch', transport)
     try {
       ctx.provide('tools', { register(definition: ToolDefinition) { definitions.push(definition); return () => {} } } as never)
-      ctx.provide('agents', { roots: () => [agent] } as never)
+      ctx.provide('subagents', { rootOf: () => agent } as never)
       ctx.provide('insightAccount', { getAccessToken: async () => 'account-token', getAccountScope: () => 'account-1' } as never)
       ctx.provide('jobs', { start(spec: JobSpec) { jobSpec = spec; return JobId('partial-job') } } as never)
       ctx.provide('workingDirectory', { get: () => 'C:/workspace' } as never)
@@ -254,9 +260,10 @@ describe('image layering proxy', () => {
 
   it('stores a URL manifest without fetching PSD or image bytes', async () => {
     const ctx = new Context()
+    await ctx.plugin(MemorySessionDataService)
     const definitions: ToolDefinition[] = []
-    const session = Session.create(SessionId('cache-layering-session'))
-    const agent = { id: SessionId('layer-agent'), session } as Agent
+    const session = await createDetachedSession(ctx, { id: SessionId('cache-layering-session') })
+    const agent = mediaAgent(session)
     const local = new Map<string, string>()
     let queries = 0
     let jobSpec: JobSpec | undefined
@@ -274,7 +281,7 @@ describe('image layering proxy', () => {
     vi.stubGlobal('fetch', transport)
     try {
       ctx.provide('tools', { register(definition: ToolDefinition) { definitions.push(definition); return () => {} } } as never)
-      ctx.provide('agents', { roots: () => [agent] } as never)
+      ctx.provide('subagents', { rootOf: () => agent } as never)
       ctx.provide('insightAccount', { getAccessToken: async () => 'account-token', getAccountScope: () => 'account-1' } as never)
       ctx.provide('jobs', { start(spec: JobSpec) { jobSpec = spec; return JobId('cache-job') } } as never)
       ctx.provide('workingDirectory', { get: () => 'C:/workspace' } as never)
@@ -312,8 +319,9 @@ describe('image layering proxy', () => {
 
   it('uses one authenticated proxy POST for creation and one for query', async () => {
     const ctx = new Context()
+    await ctx.plugin(MemorySessionDataService)
     const definitions: ToolDefinition[] = []
-    const agent = { id: SessionId('layer-agent'), session: Session.create(SessionId('layer-session')) } as Agent
+    const agent = mediaAgent(await createDetachedSession(ctx, { id: SessionId('layer-session') }))
     const transport = vi.fn(async (_url: string, init: RequestInit) => {
       const request = jsonBody(init) as { path: string }
       return ndjson(request.path === '/v1/proxy_async_create'
@@ -323,7 +331,7 @@ describe('image layering proxy', () => {
     vi.stubGlobal('fetch', transport)
     try {
       ctx.provide('tools', { register(definition: ToolDefinition) { definitions.push(definition); return () => {} } } as never)
-      ctx.provide('agents', { roots: () => [agent] } as never)
+      ctx.provide('subagents', { rootOf: () => agent } as never)
       ctx.provide('insightAccount', { getAccessToken: async () => 'account-token' } as never)
       ctx.provide('jobs', { start: () => 'image-layering-job-1' } as never)
       registerForTest(ctx, config, (_exec, url) => url === input)
@@ -351,12 +359,13 @@ describe('image layering proxy', () => {
 
   it('does not accept HTTP 200 when the NDJSON business result failed', async () => {
     const ctx = new Context()
+    await ctx.plugin(MemorySessionDataService)
     const definitions: ToolDefinition[] = []
-    const agent = { id: SessionId('layer-agent'), session: Session.create(SessionId('layer-session')) } as Agent
+    const agent = mediaAgent(await createDetachedSession(ctx, { id: SessionId('layer-session') }))
     vi.stubGlobal('fetch', vi.fn(async () => ndjson({ code: 1001, message: 'failed' })))
     try {
       ctx.provide('tools', { register(definition: ToolDefinition) { definitions.push(definition); return () => {} } } as never)
-      ctx.provide('agents', { roots: () => [agent] } as never)
+      ctx.provide('subagents', { rootOf: () => agent } as never)
       ctx.provide('insightAccount', { getAccessToken: async () => 'account-token' } as never)
       ctx.provide('jobs', { start: () => 'job' } as never)
       registerForTest(ctx, config, () => true)
@@ -369,9 +378,10 @@ describe('image layering proxy', () => {
 
   it('stops the failed image Job while the other image Jobs finish', async () => {
     const ctx = new Context()
+    await ctx.plugin(MemorySessionDataService)
     const definitions: ToolDefinition[] = []
     const jobs: JobSpec[] = []
-    const agent = { id: SessionId('layer-agent'), session: Session.create(SessionId('three-layering-tasks')) } as Agent
+    const agent = mediaAgent(await createDetachedSession(ctx, { id: SessionId('three-layering-tasks') }))
     const queries: string[] = []
     const handles = ['good-1', handle, 'good-3']
     let creates = 0
@@ -389,7 +399,7 @@ describe('image layering proxy', () => {
     vi.stubGlobal('fetch', transport)
     try {
       ctx.provide('tools', { register(definition: ToolDefinition) { definitions.push(definition); return () => {} } } as never)
-      ctx.provide('agents', { roots: () => [agent] } as never)
+      ctx.provide('subagents', { rootOf: () => agent } as never)
       ctx.provide('insightAccount', { getAccessToken: async () => 'account-token' } as never)
       ctx.provide('jobs', { start(spec: JobSpec) { jobs.push(spec); return JobId(`job-${jobs.length}`) } } as never)
       registerForTest(ctx, config, () => true)
@@ -412,15 +422,16 @@ describe('image layering proxy', () => {
 
   it('retries only a timed-out status query once under the same handle', async () => {
     const ctx = new Context()
+    await ctx.plugin(MemorySessionDataService)
     const definitions: ToolDefinition[] = []
-    const agent = { id: SessionId('layer-agent'), session: Session.create(SessionId('timeout-layering-task')) } as Agent
+    const agent = mediaAgent(await createDetachedSession(ctx, { id: SessionId('timeout-layering-task') }))
     const transport = vi.fn((_url: string, init: RequestInit) => new Promise<Response>((_resolve, reject) => {
       init.signal?.addEventListener('abort', () => { reject(new Error('Aborted')) }, { once: true })
     }))
     vi.stubGlobal('fetch', transport)
     try {
       ctx.provide('tools', { register(definition: ToolDefinition) { definitions.push(definition); return () => {} } } as never)
-      ctx.provide('agents', { roots: () => [agent] } as never)
+      ctx.provide('subagents', { rootOf: () => agent } as never)
       ctx.provide('insightAccount', { getAccessToken: async () => 'account-token' } as never)
       ctx.provide('jobs', { start: () => JobId('job') } as never)
       registerForTest(ctx, { ...config, generationRequestTimeoutMs: 5 }, () => true)
@@ -437,13 +448,14 @@ describe('image layering proxy', () => {
 
   it('treats authentication service failure as a shared stop condition', async () => {
     const ctx = new Context()
+    await ctx.plugin(MemorySessionDataService)
     const definitions: ToolDefinition[] = []
-    const agent = { id: SessionId('layer-agent'), session: Session.create(SessionId('auth-layering-task')) } as Agent
+    const agent = mediaAgent(await createDetachedSession(ctx, { id: SessionId('auth-layering-task') }))
     const transport = vi.fn()
     vi.stubGlobal('fetch', transport)
     try {
       ctx.provide('tools', { register(definition: ToolDefinition) { definitions.push(definition); return () => {} } } as never)
-      ctx.provide('agents', { roots: () => [agent] } as never)
+      ctx.provide('subagents', { rootOf: () => agent } as never)
       ctx.provide('insightAccount', { getAccessToken: async () => { throw new Error('Service unavailable') } } as never)
       ctx.provide('jobs', { start: () => JobId('job') } as never)
       registerForTest(ctx, config, () => true)
@@ -460,15 +472,16 @@ describe('image layering proxy', () => {
     { status: 502, code: 'UPLOAD_SERVICE_UNAVAILABLE' },
   ])('does not retry an uncertain creation after an NDJSON $status event', async ({ status, code }) => {
     const ctx = new Context()
+    await ctx.plugin(MemorySessionDataService)
     const definitions: ToolDefinition[] = []
-    const agent = { id: SessionId('layer-agent'), session: Session.create(SessionId('layer-session')) } as Agent
+    const agent = mediaAgent(await createDetachedSession(ctx, { id: SessionId('layer-session') }))
     const transport = vi.fn(async () => new Response(
       `{"type":"accepted"}\n${JSON.stringify({ type: 'error', status, code })}\n`,
       { status: 200, headers: { 'content-type': 'application/x-ndjson' } }))
     vi.stubGlobal('fetch', transport)
     try {
       ctx.provide('tools', { register(definition: ToolDefinition) { definitions.push(definition); return () => {} } } as never)
-      ctx.provide('agents', { roots: () => [agent] } as never)
+      ctx.provide('subagents', { rootOf: () => agent } as never)
       ctx.provide('insightAccount', { getAccessToken: async () => 'account-token' } as never)
       ctx.provide('jobs', { start: () => 'job' } as never)
       registerForTest(ctx, config, () => true)
@@ -482,8 +495,9 @@ describe('image layering proxy', () => {
 
   it('runs a session Job that queries the issued handle and completes with the PSD', async () => {
     const ctx = new Context()
+    await ctx.plugin(MemorySessionDataService)
     const definitions: ToolDefinition[] = []
-    const agent = { id: SessionId('layer-agent'), session: Session.create(SessionId('layer-session')) } as Agent
+    const agent = mediaAgent(await createDetachedSession(ctx, { id: SessionId('layer-session') }))
     let jobSpec: JobSpec | undefined
     const transport = vi.fn(async (_url: string, init: RequestInit) => {
       const request = jsonBody(init) as { path: string }
@@ -494,7 +508,7 @@ describe('image layering proxy', () => {
     vi.stubGlobal('fetch', transport)
     try {
       ctx.provide('tools', { register(definition: ToolDefinition) { definitions.push(definition); return () => {} } } as never)
-      ctx.provide('agents', { roots: () => [agent] } as never)
+      ctx.provide('subagents', { rootOf: () => agent } as never)
       ctx.provide('insightAccount', { getAccessToken: async () => 'account-token' } as never)
       ctx.provide('jobs', { start(spec: JobSpec) { jobSpec = spec; return JobId('image-layering-job-1') } } as never)
       registerForTest(ctx, config, () => true)
@@ -513,8 +527,9 @@ describe('image layering proxy', () => {
 
   it('waits for an in-flight query to exit before settling a cancelled Job', async () => {
     const ctx = new Context()
+    await ctx.plugin(MemorySessionDataService)
     const definitions: ToolDefinition[] = []
-    const agent = { id: SessionId('layer-agent'), session: Session.create(SessionId('layer-session')) } as Agent
+    const agent = mediaAgent(await createDetachedSession(ctx, { id: SessionId('layer-session') }))
     let jobSpec: JobSpec | undefined
     const queryStarted = Promise.withResolvers<undefined>()
     const pendingQuery = Promise.withResolvers<Response>()
@@ -527,7 +542,7 @@ describe('image layering proxy', () => {
     vi.stubGlobal('fetch', transport)
     try {
       ctx.provide('tools', { register(definition: ToolDefinition) { definitions.push(definition); return () => {} } } as never)
-      ctx.provide('agents', { roots: () => [agent] } as never)
+      ctx.provide('subagents', { rootOf: () => agent } as never)
       ctx.provide('insightAccount', { getAccessToken: async () => 'account-token' } as never)
       ctx.provide('jobs', { start(spec: JobSpec) { jobSpec = spec; return JobId('image-layering-job-1') } } as never)
       registerForTest(ctx, config, () => true)
@@ -550,15 +565,16 @@ describe('image layering proxy', () => {
 
   it('keeps the proxy audit ID when a submitted response stream is truncated', async () => {
     const ctx = new Context()
+    await ctx.plugin(MemorySessionDataService)
     const definitions: ToolDefinition[] = []
-    const agent = { id: SessionId('layer-agent'), session: Session.create(SessionId('layer-session')) } as Agent
+    const agent = mediaAgent(await createDetachedSession(ctx, { id: SessionId('layer-session') }))
     const transport = vi.fn(async () => new Response('{"type":"accepted"}\n{"type":', { status: 200,
       headers: { 'content-type': 'application/x-ndjson',
         'X-Insight-Proxy-Request-Id': '123e4567-e89b-12d3-a456-426614174000' } }))
     vi.stubGlobal('fetch', transport)
     try {
       ctx.provide('tools', { register(definition: ToolDefinition) { definitions.push(definition); return () => {} } } as never)
-      ctx.provide('agents', { roots: () => [agent] } as never)
+      ctx.provide('subagents', { rootOf: () => agent } as never)
       ctx.provide('insightAccount', { getAccessToken: async () => 'account-token' } as never)
       ctx.provide('jobs', { start: () => JobId('job') } as never)
       registerForTest(ctx, config, () => true)

@@ -10,17 +10,17 @@ import { contextMenuHook, SlotTestRuntime } from '@deepseek-ai/dsh-client-test-r
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { en as commonEn } from '@deepseek-ai/dsh-client-locale/src/locales/en.ts'
 import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
-import type { PropsRenderFactories, PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsRenderFactories, PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ChatNodeViewProps, UserContentInput } from '@deepseek-ai/dsh-client-ui-chat/client'
 import { en, NS, zh } from '@deepseek-ai/dsh-client-ui-chat/src/client/locale.ts'
 import { CHAT_NODE_INJECT } from '@deepseek-ai/dsh-client-ui-chat/src/client/apply.ts'
 import { UserTextRegistry } from '@deepseek-ai/dsh-client-ui-conversation/src/client/conversation/user-text-registry.ts'
 import { UserText, PlainUserText } from '@deepseek-ai/dsh-client-ui-conversation/src/client/user-text/UserText.tsx'
+import { presentationPolicyFor } from '@deepseek-ai/dsh-client-ui-chat/src/client/presentation-policy.ts'
 import { registerChatNodeRenderers } from '@deepseek-ai/dsh-client-ui-chat/src/client/chat/register-node-renderers.ts'
 import { apply as applyAttachment, inject as injectAttachment } from '@deepseek-ai/dsh-client-ui-attachment/client'
 import { en as conversationEn, zh as conversationZh } from '@deepseek-ai/dsh-client-ui-conversation/src/client/locales.ts'
 import { UserContent } from '@deepseek-ai/dsh-client-ui-chat/src/client/chat/UserContent.tsx'
-import { derivePresentationPolicy } from '@deepseek-ai/dsh-client-ui-chat/src/client/presentation-policy.ts'
 import { registerCanvasReferenceMessageViews } from '../src/client/CanvasReferenceMessage.tsx'
 import { serializeNodeRefs } from '../src/shared/canvas-node-references.ts'
 
@@ -66,9 +66,7 @@ async function bench(canvasFirst = false) {
     return content
   })
   await runtime.mount({ inject: ['slots'], apply: (ctx) => {
-    registerChatNodeRenderers(ctx, createSnapshotStore('detailed'), derivePresentationPolicy(
-      createSnapshotStore('detailed'), createSnapshotStore('completion'), createSnapshotStore('all'),
-    ))
+    registerChatNodeRenderers(ctx, createSnapshotStore('detailed'))
     ctx.slots.registerFactory({ name: 'conversation.chat.user.content', scope: 'session', locale: NS,
       children: { 'conversation.chat.user.images': { kind: 'single', scope: 'session' } },
     }, UserContent)
@@ -97,8 +95,8 @@ async function bench(canvasFirst = false) {
   const loadImage = vi.fn<UserContentInput['loadImage']>(async () => 'blob:history-image')
   const show = (node: Node): void => { act(() => { update(<SessionProvider session={session}>
     {node.kind === 'user'
-      ? seats.renderSlot('conversation.chat.node', { node, loadImage, openFile: vi.fn(), inspectCall: undefined, forkAt: vi.fn() }, { entryKey: 'user', hookContext: { turnData: undefined, disclosureReset: createSnapshotStore(0), useGroupAction: () => ({ current: null }) } })
-      : seats.renderSlot('conversation.chat.node', { node, loadImage, openFile: vi.fn(), inspectCall: undefined, forkAt: vi.fn() }, { entryKey: 'steering', hookContext: { turnData: undefined, disclosureReset: createSnapshotStore(0), useGroupAction: () => ({ current: null }) } })}
+      ? seats.renderSlot('conversation.chat.node', { node, loadImage, openFile: vi.fn(), inspectCall: undefined, inspectRequest: undefined, forkAt: vi.fn() }, { entryKey: 'user', hookContext: { usePresentation: selector => selector(presentationPolicyFor('detailed')), turnData: undefined, disclosureReset: createSnapshotStore(0), useGroupAction: () => ({ current: null }) } })
+      : seats.renderSlot('conversation.chat.node', { node, loadImage, openFile: vi.fn(), inspectCall: undefined, inspectRequest: undefined, forkAt: vi.fn() }, { entryKey: 'steering', hookContext: { usePresentation: selector => selector(presentationPolicyFor('detailed')), turnData: undefined, disclosureReset: createSnapshotStore(0), useGroupAction: () => ({ current: null }) } })}
   </SessionProvider>) }) }
   return { view, show, canvas, runtime, openResource, loadImage }
 }
@@ -152,9 +150,26 @@ it('loads historical images once through the authorized loader beside references
   const b = await bench()
   const image = { attachmentId: AttachmentId(`sha256:${'b'.repeat(64)}`), mediaType: 'image/png' as const, bytes: 68, width: 32, height: 32, name: 'history.png' }
   b.show(message([{ type: 'image', attachment: image }, { type: 'text', text: tag }]))
-  await waitFor(() => { expect(b.loadImage).toHaveBeenCalledExactlyOnceWith(image) })
-  expect(b.view.container.querySelectorAll('img[src="blob:history-image"]')).toHaveLength(1)
+  await waitFor(() => {
+    expect(b.view.container.querySelectorAll('img[src="blob:history-image"]')).toHaveLength(1)
+  })
+  expect(b.loadImage).toHaveBeenCalledExactlyOnceWith(image)
   expect(b.view.getAllByRole('button', { name: '参考节点' })).toHaveLength(1)
+})
+
+it('keeps upstream user actions on Canvas messages and excludes them from steering', async () => {
+  const b = await bench()
+  await b.runtime.mount({ inject: ['slots'], apply: (ctx) => {
+    ctx.slots.inject('conversation.chat.user-actions', () => ctx.slots.register({
+      name: 'conversation.chat.user-actions', id: 'canvas-test-action',
+    }, function TestAction({ messageId }) { return <button type="button">Action {messageId}</button> }))
+  } })
+  const user = message([{ type: 'text', text: tag }])
+  b.show({ ...user, data: { ...user.data, messageId: 'user-7' } } as Node)
+  expect(b.view.getByRole('button', { name: 'Action user-7' })).toBeTruthy()
+  expect(b.view.getByRole('button', { name: '参考节点' })).toBeTruthy()
+  b.show(message([{ type: 'text', text: tag }], 'steering'))
+  expect(b.view.queryByRole('button', { name: 'Action steering-7' })).toBeNull()
 })
 
 it('leaves plain messages and unknown or damaged reference tags visible', async () => {

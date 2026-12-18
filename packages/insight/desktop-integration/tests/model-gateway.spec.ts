@@ -118,7 +118,7 @@ async function fixture(agentLoop = false, preload = true, models: readonly Catal
     })
     yield accountFiber.dispose
     gatewayFiber = context.inject(['insightAccount', 'llm'], (gatewayCtx) => {
-      adapter = createInsightModelGatewayAdapter(gatewayCtx, 'test')
+      adapter = createInsightModelGatewayAdapter(gatewayCtx, 'test', 10)
       const unregister = gatewayCtx.llm.registerAdapter([INSIGHT_MODEL_PROVIDER], adapter)
       gatewayCtx.effect(() => async () => {
         unregister()
@@ -275,7 +275,8 @@ describe('Insight Gateway model adapter', () => {
       const finish = expandAssistantStream(attempt.data.stream).map(member => member.chunk)
         .find(chunk => chunk.type === 'finish')
       if (finish?.type !== 'finish' || finish.reason.kind !== 'error') throw new Error('failed request did not persist its failure')
-      const message = 'provider transport failure [Insight Gateway source=model-stream'
+      const prefix = mode === 'finish' ? '模型网络请求失败，请检查网络后重试' : 'provider transport failure'
+      const message = `${prefix} [Insight Gateway source=model-stream`
         + (mode === 'finish' ? ']' : ' causeCode=ECONNRESET errno=ECONNRESET syscall=connect]')
       expect(finish.reason.failure.message).toMatch(/traceId=[0-9a-f-]{36}/)
       const diagnostic = { ...finish.reason.failure, message: finish.reason.failure.message.replace(/ traceId=[0-9a-f-]{36}/, '') }
@@ -416,6 +417,65 @@ describe('Insight Gateway model adapter', () => {
     await expect(adapter.listModels(INSIGHT_MODEL_PROVIDER)).rejects.toMatchObject({ code: 'MALFORMED_RESPONSE' })
     await expect(adapter.resolveModel(INSIGHT_MODEL_PROVIDER, INSIGHT_MODEL_ID)).resolves.toMatchObject({ id: INSIGHT_MODEL_ID })
   })
+
+  it.each([
+    { api: 'unsupported-protocol' },
+    { compat: { unsupportedSwitch: true } },
+    { compat: { maxTokensField: 'unsupported' } },
+    { api: 'openai-responses', compat: { supportsStore: true } },
+    { api: 'anthropic-messages', compat: { maxTokensField: 'max_tokens' } },
+    { reasoning_efforts: ['off'] },
+  ])('rejects unsupported Gateway model settings without replacing the catalog', async (fields) => {
+    const { adapter, context } = await fixture()
+    vi.spyOn(context.insightAccount, 'getAccessToken').mockResolvedValue('account-token')
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json({
+      ...catalog, data: [{ ...catalog.data[1], ...fields }],
+    })))
+    await expect(adapter.listModels(INSIGHT_MODEL_PROVIDER)).rejects.toMatchObject({ code: 'MALFORMED_RESPONSE' })
+    await expect(adapter.resolveModel(INSIGHT_MODEL_PROVIDER, INSIGHT_MODEL_ID)).resolves.toMatchObject({ id: INSIGHT_MODEL_ID })
+  })
+
+  it.each(['openai-responses', 'anthropic-messages'] as const)(
+    'sends %s requests with the current account token', async (api) => {
+      const model = { ...catalog.data[0], api, compat: {}, reasoning_efforts: [] }
+      const { adapter, context } = await fixture(false, true, [model])
+      const token = vi.spyOn(context.insightAccount, 'getAccessToken')
+        .mockResolvedValueOnce('first-token').mockResolvedValueOnce('second-token')
+      const observed: Headers[] = []
+      vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
+        const request = new Request(input, init)
+        observed.push(request.headers)
+        const frames = api === 'openai-responses'
+          ? [
+            { type: 'response.created', response: { id: 'response-id' } },
+            { type: 'response.output_item.added', output_index: 0, item: { type: 'message', id: 'm', role: 'assistant', content: [] } },
+            { type: 'response.output_text.delta', item_id: 'm', output_index: 0, content_index: 0, delta: 'done' },
+            { type: 'response.output_item.done', output_index: 0, item: { type: 'message', id: 'm', role: 'assistant',
+              content: [{ type: 'output_text', text: 'done', annotations: [] }] } },
+            { type: 'response.completed', response: { id: 'response-id', status: 'completed', output: [],
+              usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 } } },
+          ].map(frame => `data: ${JSON.stringify(frame)}\n\n`).join('')
+          : [
+            { type: 'message_start', message: { id: 'message-id', type: 'message', role: 'assistant',
+              model: model.id, content: [], stop_reason: null, stop_sequence: null,
+              usage: { input_tokens: 1, output_tokens: 1 } } },
+            { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+            { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'done' } },
+            { type: 'content_block_stop', index: 0 },
+            { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 1 } },
+            { type: 'message_stop' },
+          ].map(frame => `event: ${frame.type}\ndata: ${JSON.stringify(frame)}\n\n`).join('')
+        return new Response(frames, { headers: { 'content-type': 'text/event-stream' } })
+      }))
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        await expect(finishOf(adapter.stream({ provider: INSIGHT_MODEL_PROVIDER, model: model.id, messages: [] })))
+          .resolves.toEqual({ kind: 'stop' })
+      }
+      expect(token).toHaveBeenCalledTimes(2)
+      const credentials = observed.map(headers => headers.get('authorization') ?? headers.get('x-api-key'))
+      expect(credentials).toEqual(api === 'anthropic-messages' ? ['first-token', 'second-token'] : ['Bearer first-token', 'Bearer second-token'])
+    },
+  )
 
   it('uses the published catalog for default and saved reasoning preferences', async () => {
     const { adapter, context } = await fixture(false, false)
@@ -843,7 +903,7 @@ describe('Insight Gateway model adapter', () => {
     const restoreProcessTransport = installProcessTransport(transport)
     try {
       const integrationFiber = context.plugin(Integration, {
-        requestTimeoutMs: 10_000,
+        requestTimeoutMs: 10_000, imageOffloadCountQuantum: 10,
         serviceEnvironment: 'test',
         skillProxyMaxActiveRequests: 8,
         skillProxyMaxBufferedRequestBytes: 16_777_216,
@@ -892,7 +952,7 @@ describe('Insight Gateway model adapter', () => {
     try {
       const integration = context.plugin(Integration, {
         gatewayDefaultModel: true, modelSelection: {},
-        requestTimeoutMs: 10_000, serviceEnvironment: 'test', skillProxyMaxActiveRequests: 8,
+        requestTimeoutMs: 10_000, imageOffloadCountQuantum: 10, serviceEnvironment: 'test', skillProxyMaxActiveRequests: 8,
         skillProxyMaxBufferedRequestBytes: 16_777_216, skillProxyRequestTimeoutMs: 1_250_000,
       })
       const startup = Promise.resolve(integration).then(() => 'loaded', () => 'cancelled')
@@ -923,7 +983,7 @@ describe('Insight Gateway model adapter', () => {
     const restoreProcessTransport = installUnavailableProcessTransport()
     try {
       const integrationFiber = context.plugin(Integration, {
-        requestTimeoutMs: 10_000,
+        requestTimeoutMs: 10_000, imageOffloadCountQuantum: 10,
         serviceEnvironment: 'test',
         skillProxyMaxActiveRequests: 8,
         skillProxyMaxBufferedRequestBytes: 16_777_216,

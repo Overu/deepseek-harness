@@ -33,11 +33,17 @@ The application product version and embedded DSH runtime version remain separate
 
 The `desktop-release` GitHub environment must permit the source branches used for RC packaging; those branches receive the existing macOS signing and notarization credentials. The signing setup step receives the P12 password and Apple API values, writes private files below `RUNNER_TEMP`, exports only their paths to later steps, and removes that private directory in an `always()` cleanup step. A normal build must complete DSH signing, notarization, and package checks before the collector records `distribution`. The explicit debug option records `debug-signed`, creates only a draft debug Release, and cannot pass the OSS publisher.
 
+Only the installer build steps receive the optional `desktop-release` variable `DSH_INSIGHT_ANALYTICS_OTLP_URL` and secret `DSH_INSIGHT_ANALYTICS_AUTHORIZATION`. The packager writes each nonblank value to the Insight manifest in `app.asar` and checks the result before signing. With both values present, [product analytics](../../packages/insight/product-analytics/README.md#use-this-package) starts automatically. Anyone with the installer can extract both values. Use HTTPS and a collector credential limited to ingestion.
+
 The Windows job is product-gated and intentionally omits Authenticode under the Insight product decision. It still runs the existing DSH runtime and package checks and emits the exact target manifest, size, and SHA-512 inputs later covered by signed update documents. A normal stable Release requires successful artifacts from all three jobs; the workflow does not synthesize a missing Windows target.
 
 A normal single-target run stops after its architecture-specific Actions artifact; only a normal all-target run can create the public Release. The finalizer first creates or reuses a draft, uploads every expected attachment, permits retry only for a matching GitHub `starter` attachment, downloads each attachment to verify its size and SHA-512, and then makes the verified draft public. The finalize job uses the isolated release runtime and does not repeat the repository-wide dependency installation.
 
 The source record does not bind GitHub's rerun-attempt counter. A legacy record may contain a positive attempt number for audit display, but readers do not use it as source authorization. If final attachment readback or the final Release update fails, rerunning the failed job can reuse the same native bytes under the same run id after the current run is completed successfully; it does not rebuild, re-sign, or re-notarize the application. The record's `qualification` field remains `distribution` or `debug-signed`; it classifies package output and is not a Windows upgrade result.
+
+The macOS 26 helper job uses Xcode 26.6 to build, sign and notarize the arm64 and x64 Computer Use helpers together. Both macOS installer jobs download the same archive by artifact ID and verify its source digest and build key before packaging. The arm64 installer uses macOS 26 with Xcode 26.3. The x64 installer runs on `macos-15-intel`.
+
+Use one release branch for successive RCs. GitHub restores caches from the current or default branch. The helper saves the arm64 pnpm store for the arm64 installer. The Intel job restores and saves its own x64 store. Electron and runtime caches stay separate per target. A changed key can reuse earlier downloads for the same target. Each job still installs from the frozen lockfile.
 
 -----
 

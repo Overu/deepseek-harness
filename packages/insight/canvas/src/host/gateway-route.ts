@@ -1,3 +1,5 @@
+import { browserRejection } from './browser-auth.ts'
+import type { PeerScope } from '@deepseek-ai/dsh-client-connection'
 import { registerCanvasRoute, type CanvasActivities } from './activities.ts'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
@@ -20,9 +22,6 @@ const CANVAS_SERVICE_PREFIXES = [
   '/account-service/api/account/',
 ] as const
 
-interface BrowserConnection {
-  requestRejection(request: IncomingMessage): 401 | 403 | undefined
-}
 
 class RequestTooLargeError extends Error {}
 class ResponseTooLargeError extends Error {}
@@ -75,12 +74,11 @@ async function responseBody(response: Response): Promise<Buffer> {
 
 /** Proxy canvas business requests to the fixed Gateway using the desktop login. */
 export function gatewayHandler(
-  connection: BrowserConnection,
   tokenProvider: (signal?: AbortSignal) => Promise<string>,
   transport: typeof fetch = fetch,
 ) {
-  return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    const rejection = connection.requestRejection(req)
+  return async (req: IncomingMessage, res: ServerResponse, peer?: PeerScope): Promise<void> => {
+    const rejection = browserRejection(peer, res)
     if (rejection !== undefined) { send(res, rejection, 'browser session required'); return }
 
     const rawPath = (req.url ?? '/').split(/[?#]/u, 1)[0]
@@ -196,7 +194,6 @@ export function gatewayHandler(
 
 export function registerGatewayRoute(ctx: Context, tokenProvider: (signal?: AbortSignal) => Promise<string>,
   activities?: CanvasActivities): void {
-  const connection = Reflect.get(ctx, 'connection') as BrowserConnection
   ctx.effect(() => registerCanvasRoute(ctx, activities, { kind: 'prefix', path: PREFIX,
-    handler: gatewayHandler(connection, tokenProvider) }), 'desktop-canvas: gateway')
+    handler: gatewayHandler(tokenProvider) }), 'desktop-canvas: gateway')
 }

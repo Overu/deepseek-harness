@@ -5,6 +5,7 @@ import { mkdtemp, rename, rm, stat } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { notarizeMacOS } from './notarize-macos.mjs'
+import { packagingSecrets } from './packaging-run.mjs'
 import { packagingStep } from './packaging-step.mjs'
 import {
   resolveMacOSNotarizationEnvironment,
@@ -13,8 +14,9 @@ import {
 import {
   desktopUpdateMetadataFilename,
   resolveDesktopAutoUpdateConfig,
-} from './desktop-auto-update-environment.mjs'
+} from '@deepseek-ai/dsh-desktop-publisher/desktop-auto-update-environment.mjs'
 import { verifyMacOSAppUpdateConfig } from './macos-app-update-config.mjs'
+import { verifyInsightMacOSUpdateConfig } from './insight-macos-app-update-config.mjs'
 import { verifyMacOSNotarizedApplication, verifyMacOSSignature } from './verify-macos-signature.mjs'
 
 const execute = promisify(execFile)
@@ -80,10 +82,15 @@ export async function packageMacOSArtifacts(
   apple: MacOSArtifactOperations = operations,
 ): Promise<void> {
   const { arch, version, artifactsRoot, environment } = request
-  const secrets = Object.entries(environment).filter(([name]) => /KEY|SECRET|TOKEN|PASSWORD|APPLE_ID/iu.test(name)).map(([, value]) => value ?? '')
+  const secrets = packagingSecrets(environment)
   const expected = resolveMacOSSigningEnvironment(environment)
   const credentials = resolveMacOSNotarizationEnvironment(environment)
-  const update = request.update ?? resolveDesktopAutoUpdateConfig(environment, 'darwin', arch)
+  const feed = request.update === undefined
+    ? { kind: 'official' as const, value: resolveDesktopAutoUpdateConfig(environment, 'darwin', arch) }
+    : { kind: 'insight' as const, value: request.update }
+  const verifyUpdate = feed.kind === 'official'
+    ? (path: string) => verifyMacOSAppUpdateConfig(path, feed.value)
+    : (path: string) => verifyInsightMacOSUpdateConfig(path, feed.value)
   const productName = request.productName ?? 'DeepSeek Harness'
   const artifactPrefix = request.artifactPrefix ?? 'deepseek-harness'
   const appPath = join(artifactsRoot, arch === 'arm64' ? 'mac-arm64' : 'mac', `${productName}.app`)
@@ -93,11 +100,11 @@ export async function packageMacOSArtifacts(
   const zipOutput = join(root, 'zip-artifacts')
   const dmgOutput = join(root, 'dmg-artifacts')
   try {
-    await verifyMacOSAppUpdateConfig(appPath, update)
+    await verifyUpdate(appPath)
     await apple.copyApp(appPath, zipApp)
     await apple.copyApp(appPath, dmgApp)
-    await verifyMacOSAppUpdateConfig(zipApp, update)
-    await verifyMacOSAppUpdateConfig(dmgApp, update)
+    await verifyUpdate(zipApp)
+    await verifyUpdate(dmgApp)
     apple.verifySignature(zipApp, expected)
     apple.verifySignature(dmgApp, expected)
     const results = await Promise.allSettled([
@@ -114,8 +121,8 @@ export async function packageMacOSArtifacts(
     if (failures.length > 0) {
       throw new AggregateError(failures.map(result => result.reason), 'desktop macOS packaging: artifact lanes failed')
     }
-    await verifyMacOSAppUpdateConfig(zipApp, update)
-    await verifyMacOSAppUpdateConfig(dmgApp, update)
+    await verifyUpdate(zipApp)
+    await verifyUpdate(dmgApp)
     apple.verifySignature(zipApp, expected)
     apple.verifySignature(dmgApp, expected)
     const base = `${artifactPrefix}-${version}-mac-${arch}`
@@ -123,7 +130,7 @@ export async function packageMacOSArtifacts(
       [dmgOutput, `${base}.dmg`],
       [zipOutput, `${base}.zip`],
       [zipOutput, `${base}.zip.blockmap`],
-      [zipOutput, desktopUpdateMetadataFilename(version, 'darwin', update.channel)],
+      [zipOutput, feed.kind === 'official' ? desktopUpdateMetadataFilename(version, 'darwin', feed.value.channel) : `${feed.value.channel}-mac.yml`],
     ] as const
     for (const [output, filename] of artifacts) {
       const file = join(output, filename)

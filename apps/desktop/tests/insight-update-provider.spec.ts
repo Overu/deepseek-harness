@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { ResolvedInsightUpdate } from '@insight-ai/desktop-integration/desktop'
 import type { UpdateInfo } from 'electron-updater'
-import type { DesktopUpdateFeed } from '../src/update-coordinator.ts'
+import type { InsightUpdateFeed } from '../src/insight-update-coordinator.ts'
 
 vi.mock('electron-updater', () => ({
   default: { Provider: class { constructor(readonly runtime: object) {} } },
@@ -16,7 +16,7 @@ interface InsightProviderUnderTest {
 
 type InsightProviderConstructor = new (options: object, updater: object, runtime: object) => InsightProviderUnderTest
 
-function providerFor(feed: DesktopUpdateFeed): InsightProviderUnderTest {
+function providerFor(feed: InsightUpdateFeed): InsightProviderUnderTest {
   const updateProvider = feed.options.updateProvider
   if (typeof updateProvider !== 'function') throw new Error('Missing custom provider')
   return new (updateProvider as InsightProviderConstructor)(feed.options, {}, {})
@@ -43,11 +43,26 @@ describe('Insight custom update provider', () => {
     expect(info.minimumSystemVersion).toBe('25.0.0')
     expect(info.files).toEqual(release.metadata.files)
     expect(Object.isFrozen(info)).toBe(true)
+    expect(Object.isFrozen(info.files)).toBe(true)
+    expect(Object.isFrozen(info.files[0])).toBe(true)
+    expect(info.releaseDate).toBe('1970-01-01T00:00:00.000Z')
     const [file] = provider.resolveFiles(info)
     if (file === undefined) throw new Error('Missing verified download file')
     expect(file.url.href).toBe(new URL(release.payloadAsset.name, release.releaseBaseUrl).href)
     expect(resolve).toHaveBeenCalledTimes(1)
     expect(() => provider.resolveFiles({ ...info })).toThrow('verified check result')
+  })
+
+  it('preserves the authenticated release date and display name', async () => {
+    const release = fixture()
+    const dated = { ...release, metadata: { ...release.metadata,
+      releaseDate: '2026-10-30T00:00:00.000Z', releaseName: 'Insight release',
+    } }
+    const provider = providerFor(insightUpdateFeed('candidate', async () => dated))
+    await expect(provider.getLatestVersion()).resolves.toMatchObject({
+      releaseDate: dated.metadata.releaseDate, releaseName: dated.metadata.releaseName,
+      minimumSystemVersion: dated.metadata.minimumSystemVersion,
+    })
   })
 
   it('does not produce an updater target when signature discovery fails', async () => {

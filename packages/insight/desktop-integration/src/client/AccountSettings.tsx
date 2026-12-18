@@ -1,5 +1,5 @@
 /** Insight product information rendered in the shared settings shell. */
-import type { InjectFace, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { InsightAccountSnapshot } from './account-source.ts'
 import css from './AccountSettings.module.css'
 

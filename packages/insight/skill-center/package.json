@@ -1,6 +1,6 @@
 {
   "name": "@insight-ai/skill-center",
-  "version": "0.2.2-rc.1",
+  "version": "0.3.0-rc.2",
   "private": true,
   "type": "module",
   "license": "UNLICENSED",
@@ -44,23 +44,19 @@
         "@deepseek-ai/dsh-client-ui-sidebar",
         "@deepseek-ai/dsh-client-ui-conversation",
         "@deepseek-ai/dsh-client-ui-slots",
-        "@deepseek-ai/dsh-client-resources"
+        "@deepseek-ai/dsh-client-resources",
+        "@insight-ai/desktop-integration"
       ],
-      "platform": "web"
+      "platform": "web",
+      "external": [
+        "@insight-ai/desktop-integration/client"
+      ]
     }
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
-    "@deepseek-ai/dsh-skill": "workspace:*",
     "@deepseek-ai/dsh-skill-filesystem": "workspace:*",
     "@deepseek-ai/dsh-home-paths": "workspace:*",
-    "@deepseek-ai/dsh-session-query": "workspace:*",
-    "@deepseek-ai/dsh-working-directory": "workspace:*",
-    "@deepseek-ai/dsh-agent-preset-registry": "workspace:*",
-    "@deepseek-ai/dsh-session": "workspace:*",
-    "@deepseek-ai/dsh-typert-protocol": "workspace:*",
-    "@deepseek-ai/dsh-client-connection": "workspace:*",
-    "@deepseek-ai/dsh-host-webserver": "workspace:*",
     "@insight-ai/desktop-integration": "workspace:~"
   },
   "devDependencies": {
@@ -76,13 +72,11 @@
     "@deepseek-ai/dsh-client-test-runtime": "workspace:*",
     "@testing-library/react": "^16.3.3",
     "clsx": "^2.1.1",
-    "react": "^18.2.0",
-    "react-dom": "^18.2.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "playwright": "^1.49.0",
     "@deepseek-ai/dsh-client-resources": "workspace:*",
-    "@deepseek-ai/dsh-brand": "workspace:*",
     "@deepseek-ai/dsh-util-crypto": "workspace:*",
-    "@deepseek-ai/dsh-typert-protocol": "workspace:*",
     "@deepseek-ai/dsh-host-webserver": "workspace:*",
     "@deepseek-ai/dsh-skill": "workspace:*",
     "@deepseek-ai/dsh-skill-filesystem": "workspace:*",
@@ -111,6 +105,7 @@
     "lib/typert.host.d.ts",
     "lib/typert.remote-client.js",
     "lib/typert.remote-client.d.ts",
+    "lib/typert.remote-client.d.ts.map",
     "lib/assets",
     "cordis.patch.yml",
     "locale/**",
@@ -118,8 +113,11 @@
     "README.zh.md"
   ],
   "dependencies": {
+    "zod": "4.6.6",
     "@deepseek-ai/schemastery": "workspace:~",
     "@deepseek-ai/dsh-atomic-write": "workspace:*",
-    "yauzl": "3.4.0"
+    "yauzl": "3.4.0",
+    "@deepseek-ai/dsh-typert-protocol": "workspace:*",
+    "@deepseek-ai/dsh-brand": "workspace:*"
   }
 }

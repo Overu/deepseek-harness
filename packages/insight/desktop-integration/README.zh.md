@@ -31,23 +31,33 @@ Insight Desktop 使用此私有 bundle 提供产品品牌、Host 启动前认证
 
 Insight 应用在认证选出安全 Home 后，将 `@insight-ai/desktop-integration` 加入账号 profile。Profile 准备会给已有账号 profile 补上缺失声明，插件恢复则在禁用其他第三方 bundle 时保留本 bundle。本包为私有包，没有独立安装路径；官方 Desktop 组合保持不变。
 
+当 Desktop profile 选择或依赖旧版自动电脑操作组合包时，Insight 会在初始化前将原始 `package.json` 和 `cordis.patch.yml` 保存到该账号 Desktop profile 的私有文件 `.insight-cua-profile-backup.json`。只有原先选中的组合包才会迁移启用状态。迁移会隔离共享的 YAML 锚点，并将 `!!js` 留到加载时求值。迁移不改写账号 Home 的自动电脑操作配置。Home 未指定开关时，各 profile 继承自己的开关，显式关闭会保留。
+
+首次备份仅保存在本地，可能包含凭据。旧版引用仍存在时，备份失败或已有备份无效会中止准备。恢复时先退出 Desktop，另存当前文件，再将解码后的 `manifest` 和 `patch` 字符串分别写回原文件。`patch` 为 `null` 表示原先没有该文件，应移除当前 patch。恢复配置不会恢复 Session 或已安装的依赖。不再需要时可删除备份。
+
 已打包的 Insight 在认证前从经过校验的应用元数据选择业务环境。隔离的[测试安装包](../../../apps/desktop/packaging/README.zh.md#configuration-and-local-builds)使用测试网关和持久化的测试认证分区；普通安装包使用生产环境。开发版使用测试网关及非持久化分区。
 
 ### 你得到什么
 
 在 Host 存在之前，原生登录窗口保留 Insight 品牌面板、交互点阵和短信/密码表单，并提供协议链接、凭据恢复和逐账号 Home 选择。窗口在恢复已保存凭据期间保持隐藏；认证及 Home 准备成功后直接进入工作区，凭据不可用或 Home 准入失败时才显示现有登录或恢复页面。Desktop Main 在已打包构建中把凭据保存在 Electron 加密存储中，只暴露渲染器安全的登录状态。 随包服务协议和隐私政策在登录窗口内打开，标题与页脚控件固定、正文独立滚动，支持 Escape 关闭并恢复焦点。阅读或关闭协议不会自动同意协议或提交登录。
 
-工作区打开后，本 bundle 使用 Insight 图稿填充侧边栏和会话首屏品牌 occupant，在侧边栏页脚加入头像与账号菜单，提供学习中心、使用手册、设置和退出操作，并在 Host 中挂载 `ctx.insightAccount`。学习中心位于使用手册上方；两者均在新窗口打开页面并关闭菜单。可信 Host 插件可通过有界且可取消的子进程 IPC 请求当前访问令牌。浏览器只接收显示名、脱敏手机号、头像 URL、产品/运行时信息和退出操作，绝不接收访问令牌。
+工作区打开后，本 bundle 使用 Insight 图稿填充侧边栏和会话首屏品牌 occupant，在侧边栏页脚加入头像与账号菜单，提供学习中心、使用手册、设置和退出操作，并在 Host 中挂载 `ctx.insightAccount`。学习中心位于使用手册上方；两者均在新窗口打开页面并关闭菜单。可信 Host 插件可通过有界且可取消的子进程 IPC 请求当前访问令牌。浏览器接收显示名、脱敏手机号、头像 URL、可用时的账号标识、产品/运行时信息和退出操作，绝不接收访问令牌。
+
+在 macOS 和 Windows 上，Insight Desktop 默认会在任务完成、执行失败或等待审批，且你没有正在查看对应会话时请求系统通知。Host 会跳过已取消的任务和子智能体的执行结果。应用仅向操作系统提供标题和正文，不包含会话内容。会话 ID 保留在本机内存中，供点击通知时跳转。打开对应会话或退出登录后，应用会清除提醒。在系统设置中关闭通知不影响应用内的任务执行和审批。
+
+受信任的 Host 插件可从 `@insight-ai/desktop-integration/host` 引入事件类型，再调用 `ctx.emit('insight/notification', { sessionId, title, body })`。请提供适合在锁屏上显示的单行文案。标题和正文的长度上限分别为 128 和 512 个 UTF-16 代码单元。同一会话的新通知会替换旧通知。工作区仅上报审批标识和状态，由 Insight 插件提供审批文案。
 
 侧边栏、会话首屏、登录和更新窗口共用 `src/client/assets/brand-mark.svg`：圆角蓝底上的白色 Insight 标志，在浅深主题中保持固定颜色和留白。`resources/branding/` 中的桌面应用图标使用同一图稿。专家技能入口复用 Shell 的四芒星描边标志。账号入口保留已有头像；未提供头像时使用蓝底首字，取去除两端空白后的显示名首字符，空值回退为“因”。侧边栏收起时仍提供同一账号菜单。
 
 左侧栏“更多”菜单提供插件创建，“插件”入口打开插件管理。会话视图菜单保留折叠视图和插件操作。右侧栏开始页不显示插件管理菜单。
 
-设置统一从账号菜单进入。`settings.launcher` occupant 只把请求转发给既有设置面板，不渲染独立的侧边栏按钮。Insight 在通用设置中隐藏官方模型 API 的 Session 日志上传开关，并将 `session-log-deepseek.enabled` 默认为 `false`。
+设置统一从账号菜单进入。`settings.launcher` occupant 只把请求转发给既有设置面板，不渲染独立的侧边栏按钮。Insight 隐藏官方模型 API 的 Session 日志上传开关，将 `session-log-deepseek.enabled` 默认为 `false`，并禁用官方 Desktop 远程配置服务。
 
 原生更新窗口与后台计划采用相同的常规检查策略：正式版应用检查已签名正式版，预发布应用在没有可用正式版更新时继续检查内测版。在三秒内连续点击 Insight 标志五次会打开原生风险确认，批准后执行一次显式内测检查。发现更新不会下载，下载也不授权安装。
 
 -----
+
+`@insight-ai/desktop-integration/client` 入口导出 `usePageView`，供 Insight 组件按共享的[产品分析策略](../product-analytics/README.zh.md#use-this-package)观测已提交的可见状态。调用方提供已有打开或活动页签状态，以及可选的私有对象标识；hook 负责曝光去重和文档可见性监听。
 
 <a id="understand-the-implementation"></a>
 ## 理解实现
@@ -55,13 +65,17 @@ Insight 应用在认证选出安全 Home 后，将 `@insight-ai/desktop-integrat
 <details>
 <summary>实现细节——点击展开</summary>
 
-Desktop Main 在 Electron 读取 `userData` 前选择 Insight 产品，完成登录、校验账号 Home，再以不可变账号上下文启动一个 Host。独立登录界面导出为 `@insight-ai/desktop-integration/client/login`，其样式表导出在 `@insight-ai/desktop-integration/client/*.css` 下；两者都保持在 Client 编译面。Bundle patch 只在 Insight profile 中禁用上游账号路径和官方品牌 occupant。官方产品仍以其既有 profile 和账号组合启动。
+Desktop Main 在 Electron 读取 `userData` 前选择 Insight 产品，完成登录、校验账号 Home，再以不可变账号上下文启动一个 Host。独立登录界面导出为 `@insight-ai/desktop-integration/client/login`，其样式表导出在 `@insight-ai/desktop-integration/client/*.css` 下；两者都保持在 Client 编译面。Bundle patch 只在 Insight profile 中禁用上游账号界面、通知和官方品牌 occupant。官方产品仍以其既有 profile 和账号组合启动。
 
 本包既是被选中的 profile bundle，也是其 Host 插件的所有者。`cordis.patch.yml` 必须以 `./lib/index.js` 挂载该插件；bundle patch 解析会把相对路径锚定到 patch 文件旁。DSH 运行时包查找会排除被选中的 bundle 包本身，因此该条目绝不能使用自身包名 `@insight-ai/desktop-integration`。这是包解析要求，不是 Loader 排序要求。
 
-Main 选择服务环境，并在启动时传给 Host。桌面登录和 Canvas Host 从同一份[服务配置](src/shared/service-environment.ts)解析网关地址。
+Main 通过登录环境解析器选择服务环境，在登录前启动遥测，并在启动 Host 时传入环境和产品版本。本包负责必需 bundle 清单，并在解析登录 shell 环境后准备产品专属 Host 环境；Desktop 提供原生路径和账号值。桌面登录和 Canvas Host 从同一份[服务配置](src/shared/service-environment.ts)解析网关地址。
 
-Host 服务校验请求与响应字段、限制并发令牌请求、应用截止时间，并在调用方取消或 IPC 通道关闭时取消待处理请求。Desktop Main 只接受当前 Host 子进程的请求，关停或替换后丢弃迟到响应。退出会撤销新的账号访问、隐藏工作区、停止账号自有资源、清除认证，并且只在关停完成后重启回登录门。
+配置 `DSH_INSIGHT_ANALYTICS_OTLP_URL` 和 `DSH_INSIGHT_ANALYTICS_AUTHORIZATION` 后，Main 记录应用启动、发起更新下载和确认安装。它采样 Main 进程 RSS，并记录工作区窗口首次显示、Renderer 和子进程的意外退出，以及已确认不存在的上一 Main 进程。只有 `crashed` 和 `oom` 增加崩溃计数；其他意外终止生成分类为未知的运行记录。退出原因描述观察到的进程结果，并不一定是应用故障原因。启动记录在可获取时包含产品和运行时版本。窗口关闭时使用销毁前保留的引用解绑监听。发送器配置和导出行为由[产品分析](../product-analytics/README.zh.md)负责。
+
+`DSH_INSIGHT_ANALYTICS_MAIN_MAX_PENDING` 设置 Main 在发送器启动期间等待的观测数量上限，必须为正整数，默认为 2048。缓冲区已满时会丢弃后续观测。Main 按进程保存运行标记，将已不存在的上一进程记为原因未知的非正常退出。多个实例可能重复报告同一次退出，PID 复用可能导致未能检出。正常清理在异步关闭发送器之前删除本次运行标记。现有同步 Desktop 清理不会等待导出，因此尾部观测可能丢失。Main 尝试将观测加入发送队列后就会删除对应的已恢复标记。
+
+Host 服务校验请求与响应字段、通过同一条 IPC 通道提供令牌和已认证账号资料、限制并发请求、应用截止时间，并在调用方取消或 IPC 通道关闭时取消待处理请求。Insight 凭据通道通过最小 IPC 接口实现上游 Desktop Host channel，只接受当前 Host 子进程的请求，关停或替换后丢弃迟到响应。退出会撤销新的账号访问、隐藏工作区、停止账号自有资源、清除认证，并且只在关停完成后重启回登录门。
 
 每次模型尝试都会发送一个全新随机的 `traceid` 请求头。未取消的模型失败会在可被 Session 查看的失败消息中保留同一个 `traceId`，供网关日志关联失败尝试和重试。成功请求的 trace ID 通过请求头提供给网关日志。
 
@@ -69,16 +83,20 @@ Host 服务校验请求与响应字段、限制并发令牌请求、应用截止
 
 更新发现先校验 Ed25519 签名的投放指针、release 或目标 manifest、updater 元数据、目标身份、版本、大小和 SHA-512，然后 Desktop 适配器才创建 electron-updater custom provider。Desktop Main 在登录与工作区启动期间始终拥有唯一 updater 实例。渲染器只接收状态和固定操作，不接收 feed URL、本地路径、签名密钥或可信产物身份。
 
+Bundle patch 为 Insight Desktop profile（包括 `dev:insight`）设置 4096² 像素和 50 MiB 的图片归一化上限。Host 启动前，Desktop profile 准备过程持有原有锁，由 `InsightImageConfiguration` 为 profile 和账号 Home patch 中保存的 `attachment-local` 覆盖补齐缺失的归一化字段。显式值、JavaScript 表达式、注释和别名行为保持不变，更新通过原子写入持久化；没有覆盖时继承 bundle 默认值。独立官方 Web 和 CLI profile 保留上游默认值。
+
+Insight Client 注册 `conversation.hero.headline`，提供八种语言的欢迎语且不显示预览标签。显式 `headline` 属性优先；卸载该 occupant 后恢复官方标题和标签。
+
 ### 源码地图
 
 | 文件 | 职责 |
 |---|---|
 | [`cordis.patch.yml`](cordis.patch.yml) | 仅 Insight 使用的 Host 与 Client 组合变化 |
-| [`src/desktop.ts`](src/desktop.ts) | Main 进程认证、凭据存储、账号 scope 和 Home 准备导出 |
+| [`src/desktop.ts`](src/desktop.ts) | Main 进程认证、凭据通道、账号 scope、Home 准备、必需组件清单与 Host 环境导出 |
 | [`src/protocol.ts`](src/protocol.ts) | 渲染器安全 Desktop API 与经校验的父进程/Host IPC 消息 |
 | [`src/host/`](src/host/) | 仅 Host 使用的 `ctx.insightAccount` 提供方与托管网关适配器 |
 | [`src/client/`](src/client/) | 工作区品牌与账号页脚 occupant |
-| [`src/desktop/update/`](src/desktop/update/) | 已签名投放校验、来源解析、持久化本地选择和产品更新策略 |
+| [`src/desktop/update/`](src/desktop/update/) | 已签名投放校验、候选和产物身份、串行产品更新状态、元数据与状态转换，以及持久化本地选择 |
 | [`src/client/update/`](src/client/update/) | 渲染器安全的原生更新窗口呈现 |
 
 </details>
@@ -90,13 +108,13 @@ Host 账号服务提供 Desktop Main 选定账号 Home 的非凭据哈希。图�
 
 使用输入框的模型选择器或 `/model` 命令切换当前会话的模型。工作区启动时，Host 使用已登录账号获取 `/v1/models`；保留同时支持工具和流式响应的已保存偏好，否则选择列表中第一个同时支持这两项能力的模型。获取失败或目录中没有符合条件的模型时工作区无法启动；请检查账号和网络后重试。[模型选择器](../../client/ui-model-selection/README.zh.md)
 
-Gateway 提供每个模型的 ID、名称、别名、上下文窗口、输出 token 上限、输入和输出类型、推理强度、API、兼容设置、工具和流式支持及模拟状态。选择器隐藏别名，并为模拟模型名称添加 `[Mock]`。使用别名的请求发送对应的当前模型 ID。Host 限制输出 token，并拒绝模型不支持的流式或工具请求。所有模型共用桌面端的请求图片预算。各模型单独声明的图片数量上限由 Gateway 在收到请求后处理。
+Gateway 支持 `openai-completions`、`openai-responses` 和 `anthropic-messages`，发布模型目录前会校验各协议声明的兼容设置。Gateway 的 `imageOffloadCountQuantum` 允许设置为 1–50 的整数。旧版配置缺少该字段时沿用 Bundle 默认值 10，保留原配置文件和已选模型。Gateway 提供每个模型的 ID、名称、别名、上下文窗口、输出 token 上限、输入和输出类型、推理强度、API、兼容设置、工具和流式支持及模拟状态。选择器隐藏别名，并为模拟模型名称添加 `[Mock]`。使用别名的请求发送对应的当前模型 ID。Host 限制输出 token，并拒绝模型不支持的流式或工具请求。所有模型共用桌面端的请求图片预算。各模型单独声明的图片数量上限由 Gateway 在收到请求后处理。
 
 每个模型可声明 `default_reasoning_effort`，其值必须属于该模型的 `reasoning_efforts`。选择器显示该等级而不提供 `Default`，未显式指定推理等级的请求采用该值。省略此字段时保留提供方的默认行为，并为有推理等级的模型保留 `Default` 选项。非法默认值会导致目录被拒绝，最近一次成功获取的目录保持可用。
 
 刷新模型列表会重新获取目录。模型解析和请求准备使用最近一次成功获取的目录；已准备的请求在发送前即使发生刷新，也继续使用准备时的目录。刷新失败不会替换最近一次成功获取的目录。启动时选定的默认模型会保留，直到用户选择其他模型；若网关下线该模型，请在选择器中改选可用模型。
 
-Host 通过 DSH 的公开 Web 注册表挂载 Insight 企业搜索提供方。每次搜索均将当前 Insight 账号令牌通过 `Authorization: Bearer` 和 `x-api-key` 发送至企业 Gateway 的 `/messages` 端点。每次搜索均创建独立的上游提供方，并将该次搜索的取消信号传给令牌请求。停机时先注销提供方，再中止并等待已接收工作结束，最后才释放账号服务。
+Host 通过 DSH 的公开 Web 注册表挂载 Insight 企业搜索提供方。每次搜索均将当前 Insight 账号令牌通过 `Authorization: Bearer` 和 `x-api-key` 发送至企业 Gateway 的 `/messages` 端点。提供方的 `authorize` 回调仅接受配置的 Gateway 端点，并将本次搜索的取消信号传给令牌请求。停机时先注销提供方，再中止并等待已接收工作结束，最后才释放账号服务。
 
 已安装的平台技能通过 `$DSH_HOME/skill-proxy/connection.json` 中账号隔离的回环代理描述文件调用服务。该描述文件带有单次启动能力令牌，不包含账号令牌。代理仅接受携带能力令牌的 JSON POST 请求，只能转发到固定的 Insight 技能服务路由，以背压方式流式转发 NDJSON，并且停机时只删除自身创建的描述文件。它使用 Desktop Main 选定的主运行时内置 Node 二进制文件；准入上限为 8 个活动请求、16 MiB 请求体缓冲和 1,250 秒请求截止时间。转发后的传输或流失败会报告为结果未知，绝不自动重试。
 
@@ -112,7 +130,7 @@ Insight 使用产品版本 `1.0.9` 作为迁移基线。产品版本与内嵌 DS
 
 Desktop Main 提供 Electron fetch 适配，在 `redirect: error` 下仅补齐未发生重定向响应的空 URL。读取器仍拒绝非预期 URL、重定向、无效签名及不匹配的 payload 元数据。
 
-常规检查优先正式版。预发布应用只有在正式版检查报告无更新时才继续检查内测版，正式版应用不会自动检查内测版。五连击内测操作在原生确认后记录用户 opt-in，但只执行当前一次手动检查。用户跳过的可选版本在后续后台检查中保持隐藏。强制正式版会阻止内测检查。安装复用 DSH 的任务检查、关停和重启协调，不创建第二套产品 updater。
+常规检查优先正式版。预发布应用只有在正式版没有更新时才检查内测版；正式版应用不会自动检查内测版。五击内测操作经原生确认后保存用户选择，但只执行这一次手动检查。跳过的可选版本在后续自动检查中会被抑制；强制正式版会阻止内测检查。Insight 产品协调器负责串行检查、候选身份、元数据与状态转换，以及分离的下载和安装授权。Desktop 适配器将它接到上游协调器、原生更新事件和唯一 Electron updater。Insight 不提供官方 Desktop 渠道选择器。
 
 更新窗口内依次显示下载进度和“安装并重启”操作。该按钮仅授权本次安装的选定版本，尝试结束或失败后即清除授权。没有活动任务时不再弹出普通二次确认；有任务时仍需确认停止任务，直接协调器入口、目标版本变化和强制更新保留确认。任务检查、锁定、新任务出现时中止及安全关停均保留。macOS 需要确认时使用同一个仍存活的更新窗口，窗口已关闭则回退到工作区。Windows 原生标题栏遮罩适配暂缓，保留原确认宿主。仅下载完成不代表安装授权。
 

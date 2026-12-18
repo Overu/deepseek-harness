@@ -38,6 +38,8 @@ Image and video parameters follow the active model schema: choices use the allow
 
 The iframe builds from `canvas-app`; its guidance remains package-owned. [upstream.json](upstream.json) records the source input and retained identity.
 
+When [product analytics](../product-analytics/README.md#use-this-package) permits collection, a visible Canvas sidebar tab reports `page_view` with the Canvas ID and an unknown entry source; iframe loading does not create another display.
+
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
@@ -50,7 +52,7 @@ Insight desktop packaging rebuilds the Canvas iframe before packing the plugin. 
 
 Canvas uses the [Desktop Integration gateway configuration](../desktop-integration/README.md#understand-the-implementation) and owns its Web, matting, and model-parameter CDN addresses.
 
-Authenticated bridge requests admit the exact `dsh-app://app` origin alongside existing Web origins. Connection authentication and Canvas ownership checks still apply. Shutdown stops admission, cancels consumers, waits for dispatch and result writes, then drains OSS uploads before closing bridge and storage resources. Stopping local tracking does not promise cancellation of an accepted cloud operation.
+Authenticated bridge requests admit the exact `dsh-app://app` origin alongside existing Web origins. Connection authentication and Canvas ownership checks still apply. Canvas HTTP routes require the owner Peer admitted by WebServer. When that Peer is revoked, active responses and event streams close; unavailable authentication returns 503. Shutdown stops admission, cancels consumers, waits for dispatch and result writes, then drains OSS uploads before closing bridge and storage resources. Stopping local tracking does not promise cancellation of an accepted cloud operation.
 
 The Client reports UI-requested Sessions separately from the Host's effective bindings. After the UI switches conversations, the Host keeps the original Client bound while that Session's Agent, inbox, Canvas Job, or submitted run can still issue Canvas work, then sends a revisioned binding snapshot when the Session becomes idle. The attach handshake requires the matching Host-session capability, so an outdated page must reload instead of accepting retention events it cannot interpret.
 

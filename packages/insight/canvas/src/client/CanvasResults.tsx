@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { callsForClosing, canvasResultsClosingSeq, CanvasResultsStore, groupCanvasResults, resultsForClosing } from './canvas-results.ts'
 import { CANVAS_RESULT_AUDIO_WIDTH, CANVAS_RESULT_CARD_INSET, CANVAS_RESULT_TILE_GAP, CANVAS_RESULT_TILE_SIZE,
   canvasResultGroups, canvasResultLayout, canvasResultProducts, type CanvasResultProduct } from './canvas-result-gallery.ts'
@@ -35,7 +35,7 @@ export const resultsEn: Record<CanvasResultsKey, string> = {
   unknown: 'Other',
   previewUnavailable: 'Preview unavailable',
 }
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap { 'desktop-canvas-results': CanvasResultsKey }
 }
 
@@ -72,6 +72,7 @@ function ResultThumbnail({ product, t }: { product: CanvasResultProduct } & Resu
 function CanvasResultCard({ canvasId, sources, results, openCanvasResult, t }:
   { canvasId: string
     sources: readonly CanvasResultSource[] } & Pick<CanvasResultsInjected, 'results' | 'openCanvasResult'> & ResultsLocale) {
+  const open = useCallback(() => { openCanvasResult(canvasId) }, [openCanvasResult, canvasId])
   const container = useRef<HTMLDivElement>(null)
   const [availableWidth, setAvailableWidth] = useState(CANVAS_RESULT_CARD_INSET + CANVAS_RESULT_TILE_SIZE)
   const [title, setTitle] = useState<string>()
@@ -99,7 +100,7 @@ function CanvasResultCard({ canvasId, sources, results, openCanvasResult, t }:
         <strong title={name} style={{ fontSize: 14, fontWeight: 600, flex: '1 1 auto', minWidth: 0, maxWidth: 240,
           overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</strong>
         <Button size="sm" variant="outline" style={{ flexShrink: 0 }}
-          onClick={() =>{  openCanvasResult(canvasId) }}>{t('openCanvas')}</Button>
+          onClick={open}>{t('openCanvas')}</Button>
       </div>
       <div style={{ display: 'grid', gap: 16, marginTop: 12 }}>
         {groups.map((group) => {

@@ -4,7 +4,7 @@ import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { EntryMenus, type EntryMenusInjected } from './EntryMenus.tsx'
 import { en, zh, ja, es, fr, de, ru, pt } from './entry-menu-locales.ts'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap { insightEntryMenus: keyof typeof en }
 }
 
@@ -14,10 +14,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
  */
 export function registerEntryMenus(ctx: Context): void {
   ctx.inject(['locale', 'uiWorkspace'], (scope) => {
-    const locale = scope.get('locale') as {
-      register: (namespace: string, dictionaries: Record<string, Record<keyof typeof en, string>>) => () => void
-      bind: (namespace: string) => (key: keyof typeof en) => string
-    }
+    const locale = scope.locale
     const workspace = scope.get('uiWorkspace') as {
       startSession: (target: undefined, options: { agentPreset: string; prompt: string; whenDraftExists: 'append' }) => void
     }
@@ -33,10 +30,12 @@ export function registerEntryMenus(ctx: Context): void {
     const injected = (region: EntryMenusInjected['region']): EntryMenusInjected => ({
       region, hooks: { pluginNavigation },
       browsePlugins: () => {
+        scope.get('productAnalytics')?.track('more_menu_item_click', { region, action: 'browse_plugins' })
         const navigation = scope.get('pluginNavigation') as { openList: () => void } | undefined
         navigation?.openList()
       },
       createPlugin: () => {
+        scope.get('productAnalytics')?.track('more_menu_item_click', { region, action: 'create_plugin' })
         workspace.startSession(undefined, {
           agentPreset: 'cordis', prompt: t(`createPrompt.${region}`), whenDraftExists: 'append',
         })

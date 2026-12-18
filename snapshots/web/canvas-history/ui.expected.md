@@ -1,13 +1,11 @@
 - banner:
   - navigation "Session hierarchy": Canvas history
+  - button "Session panel"
   - button "More actions"
   - tablist:
     - tab "Chat" [selected]
     - tab "Trajectory"
   - button "More conversation views"
-- navigation "Turn navigation":
-  - button "Jump to turn 1"
-  - button "Jump to turn 2"
 - button "历史节点"
 - text: 请保留这个画布节点。 {{clock}}
 - button "Copy"
@@ -44,6 +42,7 @@
 - textbox "Message or run a task, / commands, @ files or sessions"
 - button "Add files or run commands"
 - 'button "Access mode, current: Workspace Write"': Workspace Write
+- 'button "Agent preset: Standard mode"': Standard mode
 - button "Select model, current DeepSeek-V4-Flash": DeepSeek-V4-Flash
 - button "Send message" [disabled]
 - button "2 turns 3 steps"

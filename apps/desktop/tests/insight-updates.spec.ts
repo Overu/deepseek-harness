@@ -22,6 +22,8 @@ const fixture = await vi.hoisted(async () => {
     }>,
   }
   const controller = {
+    bindAnalyticsAccount: vi.fn(),
+    recordInstallRestart: vi.fn(),
     automaticCheck: vi.fn(async () => {}), updateState: vi.fn(), dispose: vi.fn(), snapshot: { phase: 'idle' },
     checkForUpdates: vi.fn(async () => {}), checkCandidate: vi.fn(async () => {}), download: vi.fn(async () => {}),
     install: vi.fn(async () => {}), fullInstaller: vi.fn(async () => {}), skip: vi.fn(async () => {}),
@@ -40,8 +42,8 @@ vi.mock('electron', () => ({
   net: { fetch: vi.fn() }, shell: { openExternal: vi.fn() },
 }))
 vi.mock('electron-updater', () => ({ default: { autoUpdater: { disableDifferentialDownload: false } } }))
-vi.mock('../src/update-coordinator.ts', () => ({
-  DesktopUpdateCoordinator: class {
+vi.mock('../src/insight-update-coordinator.ts', () => ({
+  InsightUpdateCoordinator: class {
     readonly entry: {
       state: DesktopUpdateState
       publish: (state: DesktopUpdateState) => DesktopUpdateState
@@ -86,7 +88,8 @@ vi.mock('../src/update-schedule.ts', () => ({
 }))
 vi.mock('../src/insight-update-provider.ts', () => ({ insightUpdateFeed: vi.fn(() => ({ id: 'fixture', options: {}, allowPrerelease: false })) }))
 vi.mock('../src/insight-update-window.ts', () => ({ createInsightUpdateWindow: () => fixture.window }))
-vi.mock('@insight-ai/desktop-integration/desktop', () => ({
+vi.mock('@insight-ai/desktop-integration/desktop', async importOriginal => ({
+  insightNativeUpdateState: (await importOriginal<typeof import('@insight-ai/desktop-integration/desktop')>()).insightNativeUpdateState,
   InsightUpdateStateStore: class { constructor(...args: unknown[]) { void args.length } async acceptRollout() { return true } },
   readInsightUpdateDistribution: vi.fn(async () => ({ origin: 'https://updates.example.com', publicKeyPem: 'fixture' })),
   resolveInsightUpdate: vi.fn(),
@@ -113,7 +116,8 @@ beforeEach(() => {
   fixture.menu.setApplicationMenu.mockReset(); fixture.menu.buildFromTemplate.mockClear()
   vi.mocked(resolveInsightUpdate).mockReset()
   vi.mocked(insightUpdateFeed).mockClear()
-  for (const method of [fixture.controller.automaticCheck, fixture.controller.updateState, fixture.controller.dispose,
+  for (const method of [fixture.controller.bindAnalyticsAccount, fixture.controller.recordInstallRestart,
+    fixture.controller.automaticCheck, fixture.controller.updateState, fixture.controller.dispose,
     fixture.controller.checkForUpdates, fixture.controller.checkCandidate, fixture.controller.download, fixture.controller.install,
     fixture.controller.fullInstaller, fixture.controller.skip]) method.mockReset()
   fixture.controller.automaticCheck.mockResolvedValue(undefined)
@@ -146,9 +150,21 @@ describe('Insight desktop updates', () => {
     service.beginWorkspace()
     const publish = vi.fn((state: DesktopUpdateState) => state)
     const restart = vi.fn(async () => true)
-    service.bindWorkspace(publish, restart)
+    const readAccount = () => ({ userId: 'profile-user', environment: 'test' })
+    service.bindWorkspace(publish, restart, readAccount)
+    expect(fixture.controller.bindAnalyticsAccount).toHaveBeenCalledWith(readAccount)
     expect(fixture.coordinator.instances).toHaveLength(1)
     expect(publish).toHaveBeenCalledWith({ phase: 'idle' })
+  })
+
+  it('reports native configuration failures as Insight discovery failures', async () => {
+    const service = await createInsightDesktopUpdates()
+    try {
+      fixture.coordinator.instances[0]!.publish({ phase: 'error', failedOperation: 'configuration', message: 'configuration unavailable' })
+      expect(fixture.controller.updateState).toHaveBeenCalledWith({
+        phase: 'error', failedOperation: 'check', message: 'configuration unavailable',
+      })
+    } finally { service.dispose() }
   })
 
   it('does not hand an accepted login-era installer confirmation to workspace startup', async () => {

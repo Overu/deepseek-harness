@@ -55,8 +55,8 @@ export function installMermaid(ctx) {
     cancel = webCtx.effect(() => webCtx.webServer.register({
       kind: 'prefix',
       path: '/memory-evolve/mermaid',
-      handler: async (req, res) => {
-        if (!authorizeMemoryRequest(webCtx, req, res)) return
+      handler: async (req, res, peer) => {
+        if (!authorizeMemoryRequest(peer, res)) return
         const url = new URL(req.url ?? '/', 'http://localhost')
         if (req.method === 'GET' && url.pathname === '/memory-evolve/mermaid/mermaid.min.js') {
           try {

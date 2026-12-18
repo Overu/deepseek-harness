@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import { AttachmentId, type FileAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { Context } from '@deepseek-ai/cordis'
-import type { Agent } from '@deepseek-ai/dsh-agent'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { mediaAgent } from './fixtures/media-agent.ts'
+import { createDetachedSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
@@ -133,10 +134,11 @@ describe('current-turn attachment authority', () => {
   it('retains images from exactly three user-message turns while ordinary upload stays current-turn only', async () => {
     const ctx = new Context()
     try {
+      await ctx.plugin(MemorySessionDataService)
       await ctx.plugin(SessionProjectionRegistry)
       const projection = await ctx.sessionProjections.register(currentTurnUploadsProjection)
-      const session = Session.create(SessionId('three-turn-images'))
-      const agent = { session } as Agent
+      const session = await createDetachedSession(ctx, { id: SessionId('three-turn-images') })
+      const agent = mediaAgent(session)
       const images = [1, 2, 3, 4].map(n => ({ attachmentId: AttachmentId(`sha256:${String(n).repeat(64)}`),
         name: `photo-${String(n)}.png`, bytes: 8 }))
       for (let n = 0; n < 3; n++) {
@@ -163,14 +165,15 @@ describe('current-turn attachment authority', () => {
   it('selects normalized images, video, and text only from the open direct-user turn', async () => {
     const ctx = new Context()
     try {
+      await ctx.plugin(MemorySessionDataService)
       await ctx.plugin(SessionProjectionRegistry)
       const projection = await ctx.sessionProjections.register(currentTurnUploadsProjection)
-      const history = Session.create(SessionId('older-turn'))
+      const history = await createDetachedSession(ctx, { id: SessionId('older-turn') })
       history.append('turn/start', { turn: 1 })
       history.append('user/message', createUserMessage({ source: { kind: 'user' },
         content: [{ type: 'file', attachment: file }] }), { surfaceOp: 'append' })
       history.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
-      const agent = { session: history } as Agent
+      const agent = mediaAgent(history)
       expect(() => selectUploadSource(agent, 1, projection)).toThrow('No user attachment')
       history.append('turn/start', { turn: 2 })
       const text: FileAttachmentRef = { attachmentId: AttachmentId(`sha256:${'ef'.repeat(32)}`), name: 'note.txt', bytes: 3 }
@@ -203,10 +206,11 @@ describe('current-turn attachment authority', () => {
   it('drops a replaced file and accepts a normalized image without original bytes', async () => {
     const ctx = new Context()
     try {
+      await ctx.plugin(MemorySessionDataService)
       await ctx.plugin(SessionProjectionRegistry)
       const projection = await ctx.sessionProjections.register(currentTurnUploadsProjection)
-      const session = Session.create(SessionId('replaced-image'))
-      const agent = { session } as Agent
+      const session = await createDetachedSession(ctx, { id: SessionId('replaced-image') })
+      const agent = mediaAgent(session)
       session.append('turn/start', { turn: 1 })
       const first = session.append('user/message', createUserMessage({ source: { kind: 'user' },
         content: [{ type: 'file', attachment: file }] }), { surfaceOp: 'append' })
@@ -244,18 +248,19 @@ describe('general upload tool', () => {
     })
     vi.stubGlobal('fetch', transport)
     try {
+      await ctx.plugin(MemorySessionDataService)
       await ctx.plugin(SessionProjectionRegistry)
-      const currentSession = Session.create(SessionId('direct-upload-turn'))
+      const currentSession = await createDetachedSession(ctx, { id: SessionId('direct-upload-turn') })
       currentSession.append('turn/start', { turn: 1 })
       currentSession.append('user/message', createUserMessage({ source: { kind: 'user' },
         content: [{ type: 'image', attachment: imageRef }] }), { surfaceOp: 'append' })
-      const agent = { session: currentSession } as Agent
+      const agent = mediaAgent(currentSession)
       const register = vi.fn((_definition: ToolDefinition) => release)
       const getAccessToken = vi.fn(async () => 'account-token')
       const readImage = vi.fn(async () => ({ ref: imageRef, data: Uint8Array.of(1, 2, 3) }))
       const saveFile = vi.fn(async () => storedImage)
       ctx.provide('tools', { register } as never)
-      ctx.provide('agents', { roots: () => [agent] } as never)
+      ctx.provide('subagents', { rootOf: () => agent } as never)
       ctx.provide('insightAccount', { getAccessToken } as never)
       ctx.provide('attachments', { readImage, saveFile } as never)
       ctx.provide('connection', { fetch: { register: () => () => {} } } as never)
@@ -274,6 +279,9 @@ describe('general upload tool', () => {
       }])
       const exec = { agent, callId: ToolCallId('call-1'), name: 'upload_attachment', arguments: {},
         signal: new AbortController().signal } as ToolRunContext
+      await expect(definition?.execute({}, { ...exec, agent: { ...agent } }))
+        .rejects.toMatchObject({ code: 'AGENT_REQUIRED' })
+      expect(getAccessToken).not.toHaveBeenCalled()
       await expect(definition?.execute({}, exec)).resolves.toEqual({ url: imageUrl,
         urlAccess: 'unverified', filename: storedImage.name, sizeBytes: storedImage.bytes })
       expect(getAccessToken).toHaveBeenCalledOnce()
@@ -290,16 +298,17 @@ describe('general upload tool', () => {
   it('still requires an account before contacting the upload center', async () => {
     const ctx = new Context()
     try {
+      await ctx.plugin(MemorySessionDataService)
       await ctx.plugin(SessionProjectionRegistry)
-      const session = Session.create(SessionId('account-required-upload'))
+      const session = await createDetachedSession(ctx, { id: SessionId('account-required-upload') })
       session.append('turn/start', { turn: 1 })
       session.append('user/message', createUserMessage({ source: { kind: 'user' },
         content: [{ type: 'file', attachment: file }] }), { surfaceOp: 'append' })
-      const agent = { session } as Agent
+      const agent = mediaAgent(session)
       const definitions: ToolDefinition[] = []
       const getAccessToken = vi.fn(async () => { throw new Error('No account') })
       ctx.provide('tools', { register(definition: ToolDefinition) { definitions.push(definition); return () => {} } } as never)
-      ctx.provide('agents', { roots: () => [agent] } as never)
+      ctx.provide('subagents', { rootOf: () => agent } as never)
       ctx.provide('insightAccount', { getAccessToken } as never)
       ctx.provide('attachments', {} as never)
       ctx.provide('connection', { fetch: { register: () => () => {} } } as never)
@@ -316,14 +325,15 @@ describe('general upload tool', () => {
   it('rejects a missing current-turn attachment before requesting credentials', async () => {
     const ctx = new Context()
     try {
+      await ctx.plugin(MemorySessionDataService)
       await ctx.plugin(SessionProjectionRegistry)
-      const currentSession = Session.create(SessionId('missing-upload-source'))
+      const currentSession = await createDetachedSession(ctx, { id: SessionId('missing-upload-source') })
       currentSession.append('turn/start', { turn: 1 })
-      const agent = { session: currentSession } as Agent
+      const agent = mediaAgent(currentSession)
       const definitions: ToolDefinition[] = []
       const getAccessToken = vi.fn(async () => 'account-token')
       ctx.provide('tools', { register(definition: ToolDefinition) { definitions.push(definition); return () => {} } } as never)
-      ctx.provide('agents', { roots: () => [agent] } as never)
+      ctx.provide('subagents', { rootOf: () => agent } as never)
       ctx.provide('insightAccount', { getAccessToken } as never)
       ctx.provide('attachments', {} as never)
       ctx.provide('connection', { fetch: { register: () => () => {} } } as never)

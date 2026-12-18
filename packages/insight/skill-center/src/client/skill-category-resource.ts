@@ -19,7 +19,7 @@ export interface SkillCategory {
   }
 }
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface ResourceProtocolMap {
     /** Enabled skill categories for the Insight desktop business line. */
     'insight-skill-categories': readonly SkillCategory[]

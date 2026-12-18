@@ -6,6 +6,16 @@ import { join, resolve } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 
 const FATAL_NOTIFICATION = 'DSH_DESKTOP_PACKAGING_FATAL'
+const sensitiveName = /KEY|SECRET|TOKEN|PASSWORD|APPLE_ID|AUTHORIZATION|^DSH_INSIGHT_ANALYTICS_OTLP_URL$/iu
+
+/**
+ * Collect credentials to redact from child output and in-process errors.
+ * @param {NodeJS.ProcessEnv} environment Packaging stage environment.
+ * @returns {string[]} Nonempty credentials and collector URLs.
+ */
+export function packagingSecrets(environment) {
+  return Object.entries(environment).flatMap(([name, value]) => sensitiveName.test(name) && value ? [value] : [])
+}
 
 /**
  * Append one credential-free event before its corresponding operation starts.
@@ -91,7 +101,7 @@ export function createPackagingRun(root, metadata, settings = {}) {
     let timedOut = false
     let deadline
     let closed
-    const safeEnvironment = Object.fromEntries(Object.entries(options.env).filter(([name]) => !/KEY|SECRET|TOKEN|PASSWORD|^NODE_OPTIONS$/iu.test(name)))
+    const safeEnvironment = Object.fromEntries(Object.entries(options.env).filter(([name]) => !sensitiveName.test(name) && !/^NODE_OPTIONS$/iu.test(name)))
     function stop() {
       fatalObserved = true
       failed = true
@@ -126,7 +136,7 @@ export function createPackagingRun(root, metadata, settings = {}) {
       })
       recordPackagingEvent(directory, { type: 'stage-spawn', stage, stageId, childPid: child.pid })
       if (options.timeoutMs !== undefined) deadline = setTimeout(() => { timedOut = true; stop() }, options.timeoutMs)
-      const secrets = [...(settings.secrets ?? []), ...Object.entries(options.env).filter(([name]) => /KEY|SECRET|TOKEN|PASSWORD|APPLE_ID/iu.test(name)).map(([, value]) => value ?? '')]
+      const secrets = [...(settings.secrets ?? []), ...packagingSecrets(options.env)]
       const streams = [['stdout', child.stdout, process.stdout], ['stderr', child.stderr, process.stderr]]
       for (const [name, stream, consoleStream] of streams) {
         let notification = ''

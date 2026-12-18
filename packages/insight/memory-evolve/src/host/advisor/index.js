@@ -302,11 +302,7 @@ export function installAdvisor(ctx, config, deps = {}) {
     // B8：队列/超时/冷却/severity/投递配置变化也要触发重建或原地更新
     return [route.provider, route.model, config.advisorSystemPrompt, config.advisorMaxQueued, config.advisorCallTimeoutMs, config.advisorImmuneTurns, JSON.stringify(config.advisorSteerSeverities), config.advisorInfoInject].join('\u0000')
   }
-  const llm = (() => {
-    // NO_ADAPTER 教训：llm 适配器注册在应用根；隔离作用域的 ctx.llm 可能缺适配器
-    const root = ctx.get?.('root') ?? ctx.root
-    return root?.get?.('llm') ?? ctx.get('llm') ?? ctx.llm
-  })()
+  const llm = ctx.llm
   const ensureRuntime = (sessionId) => {
     if (!effectiveEnabled(sessionId)) return undefined
     const route = effectiveRoute(sessionId)
