@@ -21,6 +21,7 @@ import {
   powerMonitor,
   nativeImage,
   nativeTheme,
+  Notification,
   protocol,
   session,
   shell,
@@ -32,9 +33,10 @@ import {
 import { resolveDesktopProduct } from './product.ts'
 import { prepareInsightDesktop, InsightLoginClosedError, type InsightDesktopContext } from './insight-startup.ts'
 import {
+  InsightNotificationChannel, INSIGHT_TOAST_CLSID,
   InsightHostCredentialChannel, INSIGHT_REQUIRED_BUNDLES, insightHostEnvironment, InsightProfilePreparation, resolveAuthEnvironment,
 } from '@insight-ai/desktop-integration/desktop'
-import type { InsightAccountProfile } from '@insight-ai/desktop-integration/protocol'
+import { INSIGHT_DESKTOP_IPC, type InsightAccountProfile } from '@insight-ai/desktop-integration/protocol'
 import { bindInsightWorkspaceAccount } from './insight-workspace-account.ts'
 import { insightDeveloper, insightDeveloperEnabled } from './insight-developer.ts'
 import { insightNativeLocale, insightWindowTitle } from './insight-native-brand.ts'
@@ -89,6 +91,10 @@ import { DesktopBackgroundNotice } from './background-notice.ts'
 const desktopManifest: unknown = JSON.parse(readFileSync(join(app.getAppPath(), 'package.json'), 'utf8'))
 const desktopProduct = resolveDesktopProduct({ isPackaged: app.isPackaged, manifest: desktopManifest, environment: process.env })
 if (desktopProduct.kind === 'insight') {
+  if (app.isPackaged && process.platform === 'win32') {
+    app.setAppUserModelId(desktopProduct.appId)
+    app.setToastActivatorCLSID(INSIGHT_TOAST_CLSID)
+  }
   app.setName(`${desktopProduct.productName}${app.isPackaged ? '' : ' Dev'}`)
   app.setPath('userData', !app.isPackaged && process.env.DSH_DESKTOP_USER_DATA_DIR !== undefined
     ? resolve(process.env.DSH_DESKTOP_USER_DATA_DIR)
@@ -582,6 +588,23 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
     }
     return mainWindow
   }
+  const notifications = insight === undefined ? undefined : new InsightNotificationChannel({
+    active: () => insight.active && !quitting && !recovery.active && !isMandatory(),
+    focused: () => mainWindow?.isFocused() === true && mainWindow.isVisible() && !mainWindow.isMinimized(),
+    create: options => Notification.isSupported() ? new Notification(options) : undefined,
+    focus: () => { focusPrimaryWindow() },
+    activate: (id) => { mainWindow?.webContents.send(INSIGHT_DESKTOP_IPC.notificationActivate, id) },
+  })
+  if (notifications !== undefined) {
+    ipcMain.handle(INSIGHT_DESKTOP_IPC.notificationView, (event, view: unknown) => {
+      assertProductSender(event)
+      notifications.update(view)
+    })
+    app.once('will-quit', () => {
+      ipcMain.removeHandler(INSIGHT_DESKTOP_IPC.notificationView)
+      notifications.reset()
+    })
+  }
   const textures = createDesktopSharedTextures(app.getAppPath(), () => mainWindow)
   app.on('child-process-gone', (_event, details) => {
     // A new GPU process can composite on another adapter.
@@ -617,9 +640,14 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
       primaryRuntime,
       packageManager: resources,
       frameReceiverPath: resources.frameReceiverPath,
-      channels: [...(credentialChannel === undefined ? [] : [credentialChannel]), textures.channel],
+      channels: [
+        ...(credentialChannel === undefined ? [] : [credentialChannel]),
+        ...(notifications === undefined ? [] : [notifications]),
+        textures.channel,
+      ],
       onFailure(error) {
         credentialChannel?.dispose()
+        notifications?.reset()
         void textures.dispose().catch((closeError: unknown) => { console.error('Shared texture cleanup failed', closeError) })
         onFailure(error)
       },
@@ -695,6 +723,7 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
       },
       stop: async () => {
         credentialChannel?.dispose()
+        notifications?.reset()
         analyticsEnabled = false
         stopAccount?.()
         try { await host.stop(requireCleanStop) }
@@ -1521,6 +1550,7 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
     browserGuests.bind(window, (guest, name) => shortcuts.attachGuest(window, guest, name))
     shortcuts.attach(window)
     window.on('focus', automaticCheck)
+    if (notifications !== undefined) window.on('focus', () => { notifications.focused() })
     // Closing hides: the page and the Host keep running, and the next show resumes the same document.
     window.on('close', (event) => {
       if (quitting || shellInstallerOwnsQuit || sessionEnding) return
@@ -1562,6 +1592,7 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
     // Only a committed cross-document navigation replaces the document; cancelled, intercepted, and same-document
     // navigations keep its textures.
     window.webContents.on('did-navigate', () => {
+      notifications?.navigating()
       void textures.reset().catch((error: unknown) => { console.error('Shared texture cleanup after navigation failed', error) })
     })
     window.webContents.on('render-process-gone', (_event, details) => {
@@ -1766,6 +1797,7 @@ async function main(insight?: InsightDesktopContext, insightUpdates?: InsightDes
       assertSender: assertProductSender,
       confirm: () => quitConfirmation.confirm(),
       disconnect: () => {
+        notifications?.reset()
         hostUrl = undefined
         hostCookie = undefined
         injections = []

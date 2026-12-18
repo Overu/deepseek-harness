@@ -23,6 +23,8 @@ export const INSIGHT_DESKTOP_IPC = {
   accountChanged: 'insight:account:changed',
   accountSignOut: 'insight:account:sign-out',
   accountInfo: 'insight:account:info',
+  notificationView: 'insight:notification:view',
+  notificationActivate: 'insight:notification:activate',
 } as const
 
 /** Workspace entry state paired with the renderer-safe session state. */

@@ -1,10 +1,44 @@
 /** Cold-start launcher preserves workspace paths without evaluating shell syntax. */
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, it, onTestFinished } from 'vitest'
-import { developmentLauncher } from '../scripts/development-app.ts'
+import { expect, it, onTestFinished, vi } from 'vitest'
+import { developmentLauncher, prepareDevelopmentApp } from '../scripts/development-app.ts'
+
+vi.mock('node:child_process', async (importOriginal) => {
+  const child = await importOriginal<typeof import('node:child_process')>()
+  return { ...child, execFileSync: vi.fn(child.execFileSync) }
+})
+
+it('signs the Insight Electron process with the development bundle identifier and seals the outer bundle last', () => {
+  const root = mkdtempSync(join(tmpdir(), 'insight-dev-signing-'))
+  const run = vi.mocked(execFileSync)
+  onTestFinished(() => {
+    run.mockReset()
+    rmSync(root, { recursive: true, force: true })
+  })
+  const source = join(root, 'Electron.app')
+  const bundle = join(root, 'Insight Dev.app')
+  mkdirSync(join(source, 'Contents', 'MacOS'), { recursive: true })
+  mkdirSync(join(source, 'Contents', 'Resources'))
+  writeFileSync(join(source, 'Contents', 'Info.plist'), 'fixture')
+  run.mockClear().mockImplementation((file) => {
+    if (file === '/usr/bin/ditto') cpSync(source, bundle, { recursive: true })
+    return Buffer.alloc(0)
+  })
+  prepareDevelopmentApp({
+    electron: join(source, 'Contents', 'MacOS', 'Electron'), appRoot: root, directory: root,
+    home: join(root, 'home'), userData: join(root, 'user'), mainPort: 9229, rendererPort: 9222, hostPort: 9230,
+    openDevtools: '0', productName: 'Insight', productAppId: 'com.example.insight',
+  })
+  const id = run.mock.calls.find(([file, args]) => file === '/usr/bin/plutil' && args?.[1] === 'CFBundleIdentifier')?.[1]?.[3]
+  expect(id).toMatch(/^"com\.example\.insight\.dev\.[a-f0-9]{12}"$/u)
+  expect(run.mock.calls.filter(([file]) => file === '/usr/bin/codesign').slice(-2).map(([, args]) => args)).toEqual([
+    ['--force', '--sign', '-', '--identifier', id?.slice(1, -1), join(bundle, 'Contents', 'MacOS', 'Electron')],
+    ['--force', '--sign', '-', bundle],
+  ])
+})
 
 it.skipIf(process.platform === 'win32')('passes literal workspace paths and cold-start settings to Electron', () => {
   const root = mkdtempSync(join(tmpdir(), 'dsh-development-app-'))
