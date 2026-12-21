@@ -3,13 +3,15 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
 import type { PeerScope } from '@deepseek-ai/dsh-client-connection'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
-import { desktopServiceEnvironment, InsightAccountAccessError } from '@insight-ai/desktop-integration/host'
+import {
+  desktopServiceEnvironment, InsightAccountAccessError, InsightHttpClient, InsightRequestNotSentError,
+} from '@insight-ai/desktop-integration/host'
 import type { Config } from '../config.ts'
 import { SKILL_CATALOG_PATH, SKILL_CATEGORIES_PATH } from '../shared/catalog-api.ts'
 
 /** Inputs needed by the authenticated read-only catalogue route. */
 interface CatalogRouteDependencies {
-  readonly token: (signal: AbortSignal) => Promise<string>
+  readonly token: (signal?: AbortSignal) => Promise<string>
   readonly register: (route: WebRoute) => () => void
   readonly gatewayOrigin: string
   readonly timeoutMs: number
@@ -91,6 +93,9 @@ async function readResponse(response: Response, maxBytes: number, signal: AbortS
  * @returns A disposer that stops admission, cancels requests, and waits for them to settle.
  */
 export function startSkillCatalogRoute(dependencies: CatalogRouteDependencies): () => Promise<void> {
+  const http = new InsightHttpClient({
+    baseUrl: dependencies.gatewayOrigin, getAccessToken: dependencies.token, transport: dependencies.transport,
+  })
   const lifetime = new AbortController()
   const pending = new Set<Promise<void>>()
   const responses = new Set<ServerResponse>()
@@ -111,11 +116,7 @@ export function startSkillCatalogRoute(dependencies: CatalogRouteDependencies): 
     const revoke = (): void => { response.destroy() }
     peer.addEventListener('abort', revoke, { once: true })
     try {
-      const token = await dependencies.token(signal)
-      signal.throwIfAborted()
-      const upstream = await dependencies.transport(`${dependencies.gatewayOrigin}${path}`, {
-        method: 'GET', headers: { accept: 'application/json', token }, redirect: 'error', signal,
-      })
+      const upstream = await http.request(path, { method: 'GET', headers: { accept: 'application/json' }, signal })
       if (!upstream.ok) {
         await upstream.body?.cancel()
         signal.throwIfAborted()
@@ -136,7 +137,8 @@ export function startSkillCatalogRoute(dependencies: CatalogRouteDependencies): 
       response.end(body)
     } catch (error) {
       if (client.signal.aborted || lifetime.signal.aborted || peer.aborted || response.destroyed) return
-      if (error instanceof InsightAccountAccessError && error.reason === 'expired') {
+      const cause = error instanceof InsightRequestNotSentError ? error.cause : error
+      if (cause instanceof InsightAccountAccessError && cause.reason === 'expired') {
         fail(response, 401, 'LOGIN_REQUIRED')
       } else if (timeout.aborted) {
         fail(response, 504, 'CATALOG_TIMEOUT')

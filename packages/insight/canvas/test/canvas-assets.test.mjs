@@ -54,6 +54,7 @@ test('identity uses current desktop token and fixed test/production GET with no 
       assert.equal(f.calls[0].url, `${api}/user-server/getUserDetail`)
       assert.equal(f.calls[0].init.method, 'GET'); assert.equal(f.calls[0].init.body, undefined)
       assert.equal(f.calls[0].init.headers.token, identity.token)
+      assert.equal(f.calls[0].init.headers['x-insight-biz-line'], undefined)
       assert.equal(f.calls[0].init.headers.origin, web)
       assert.equal(f.calls[0].init.redirect, 'error')
     }
@@ -92,6 +93,7 @@ test('upload uses native STS payload, trusted MIME extension and public URL rath
   const result = await f.api.uploadMedia(image, identity)
   assert.equal(f.calls.length, 1); assert.equal(f.puts.length, 1)
   assert.equal(f.calls[0].url, 'https://gapi-test.insight-aigc.com/game-ai-editor-center/upload/sts/token')
+  assert.equal(f.calls[0].init.headers['x-insight-biz-line'], undefined)
   assert.deepEqual(JSON.parse(f.calls[0].init.body), { fileName: 'image.png', libraryId: '1001', type: 1, userId: 103 })
   assert.equal(f.puts[0].credentials.endPoint, undefined)
   assert.match(f.puts[0].objectKey, /^canvas\/images\/[a-f0-9-]+\.png$/u)
@@ -176,6 +178,18 @@ test('invalid registration destinations, IDs and pre-cancellation start no reque
   const result = await f.api.registerMedia(url, '103', 'node', identity, c.signal)
   assert.equal(result.status, 'rejected'); assert.equal(result.error.code, 'CANCELLED_BEFORE_DISPATCH')
   assert.equal(f.calls.length, 0); assert.equal(f.puts.length, 0)
+})
+test('cancelling while preparing registration reports no submission', async () => {
+  const f = fixture()
+  const controller = new AbortController()
+  const url = 'https://insight-canvas.oss-cn-hangzhou.aliyuncs.com/canvas/image.png'
+  const pending = f.api.registerMedia(url, '103', 'node', identity, controller.signal)
+  controller.abort()
+  const result = await pending
+  assert.equal(result.status, 'rejected')
+  assert.equal(result.error.code, 'CANCELLED_BEFORE_DISPATCH')
+  assert.equal(result.error.retry, 'after_input')
+  assert.equal(f.calls.length, 0)
 })
 test('identity reads the body envelope used by desktop login services', async () => {
   const f = fixture({ reply: () => new Response('{"code":0,"body":{"id":"103"}}') })

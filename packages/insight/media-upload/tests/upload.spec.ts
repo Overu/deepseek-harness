@@ -8,7 +8,7 @@ import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
-import { uploadCenterServiceBaseUrl } from '@insight-ai/desktop-integration/host'
+import { InsightHttpClient, uploadCenterServiceBaseUrl } from '@insight-ai/desktop-integration/host'
 import { apply } from '../src/index.ts'
 import { currentTurnUploadsProjection, listLayeringSources, selectLayeringSource,
   selectUploadSource, uploadFileForSource, uploadTurnSeq } from '../src/upload-source.ts'
@@ -24,6 +24,11 @@ const session: UploadSession = {
   objectKey: 'users/stored-clip.mp4', uploadUrl: ossUrl,
 }
 
+function requestSession(transport: typeof fetch) {
+  const http = new InsightHttpClient({ baseUrl: serviceBaseUrl, getAccessToken: () => 'account-token', transport })
+  return requestUploadSession(http, file, new AbortController().signal, 15_000)
+}
+
 describe('direct upload-center protocol', () => {
   it('uses the fixed upload-center gateway path for both product environments', () => {
     expect(uploadCenterServiceBaseUrl('test')).toBe(serviceBaseUrl)
@@ -33,14 +38,14 @@ describe('direct upload-center protocol', () => {
   it('requests STS with the account token and uses the returned object name', async () => {
     const transport = vi.fn(async (_url: URL | RequestInfo, init?: RequestInit) => {
       expect(init?.headers).toMatchObject({ token: 'account-token' })
+      expect(new Headers(init?.headers).has('X-insight-Biz-Line')).toBe(false)
       expect(init?.body).toBe(JSON.stringify({ fileName: 'clip.mp4', libraryId: '1001', type: 1, fileType: 'video' }))
       return Response.json({ code: 'SUCCESS', data: { ...session.credentials,
         endPoint: 'oss-cn-shanghai.aliyuncs.com', dir: 'users/', fileName: 'stored-clip.mp4', fileType: 'video',
         expiration: new Date(Date.now() + 300_000).toISOString(), url: null } })
     })
-    expect(await requestUploadSession(serviceBaseUrl, 'account-token', file,
-      new AbortController().signal, transport)).toEqual(session)
-    expect(transport.mock.calls[0]?.[0]).toEqual(new URL(`${serviceBaseUrl}/upload/sts/token`))
+    expect(await requestSession(transport)).toEqual(session)
+    expect(transport.mock.calls[0]?.[0]).toBe(`${serviceBaseUrl}/upload/sts/token`)
   })
 
   it('classifies committed filenames without model-selected file types', () => {
@@ -52,8 +57,7 @@ describe('direct upload-center protocol', () => {
     const transport = vi.fn(async () => Response.json({ code: 'SUCCESS', data: { ...session.credentials,
       endPoint: 'other.example', dir: 'users/', fileName: 'clip.mp4', fileType: 'video',
       expiration: new Date(Date.now() + 300_000).toISOString() } }))
-    await expect(requestUploadSession(serviceBaseUrl, 'account-token', file,
-      new AbortController().signal, transport)).rejects.toMatchObject({ code: 'STS_RESPONSE_INVALID' })
+    await expect(requestSession(transport)).rejects.toMatchObject({ code: 'STS_RESPONSE_INVALID' })
   })
 
   it('rejects an expired credential or unsafe returned object name', async () => {
@@ -62,16 +66,14 @@ describe('direct upload-center protocol', () => {
     for (const invalidData of [{ ...data, expiration: new Date(Date.now() - 1000).toISOString() },
       { ...data, fileName: '../other.mp4' }, { ...data, dir: 'users/../other/' }]) {
       const transport = vi.fn(async () => Response.json({ code: 'SUCCESS', data: invalidData }))
-      await expect(requestUploadSession(serviceBaseUrl, 'account-token', file,
-        new AbortController().signal, transport)).rejects.toMatchObject({ code: 'STS_RESPONSE_INVALID' })
+      await expect(requestSession(transport)).rejects.toMatchObject({ code: 'STS_RESPONSE_INVALID' })
     }
   })
 
   it('reports a rejected STS status and safe code without exposing the response message', async () => {
     const transport = vi.fn(async () => Response.json({ code: 'UPLOAD_STS_FAILED',
       msg: 'sensitive upstream detail' }, { status: 502 }))
-    await expect(requestUploadSession(serviceBaseUrl, 'account-token', file,
-      new AbortController().signal, transport)).rejects.toMatchObject({
+    await expect(requestSession(transport)).rejects.toMatchObject({
       code: 'STS_REJECTED',
       message: 'Upload-center authorization failed (HTTP 502, UPLOAD_STS_FAILED); no OSS upload was started.',
     })
@@ -79,8 +81,7 @@ describe('direct upload-center protocol', () => {
 
   it('rejects a non-success business result even when HTTP succeeded', async () => {
     const transport = vi.fn(async () => Response.json({ code: 'USER_NOT_LOGIN' }))
-    await expect(requestUploadSession(serviceBaseUrl, 'account-token', file,
-      new AbortController().signal, transport)).rejects.toMatchObject({ code: 'AUTH_REQUIRED' })
+    await expect(requestSession(transport)).rejects.toMatchObject({ code: 'AUTH_REQUIRED' })
   })
 })
 
@@ -242,6 +243,7 @@ describe('general upload tool', () => {
     const put = vi.spyOn(ossPut, 'putOssObject').mockResolvedValue()
     const transport = vi.fn(async (_url: URL | RequestInfo, init?: RequestInit) => {
       expect(init?.headers).toMatchObject({ token: 'account-token' })
+      expect(new Headers(init?.headers).has('X-insight-Biz-Line')).toBe(false)
       return Response.json({ code: 'SUCCESS', data: { ...session.credentials,
         endPoint: 'oss-cn-shanghai.aliyuncs.com', dir: 'users/', fileName: 'stored-photo.jpg', fileType: 'image',
         expiration: new Date(Date.now() + 300_000).toISOString(), url: null } })

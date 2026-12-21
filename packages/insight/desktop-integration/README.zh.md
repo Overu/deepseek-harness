@@ -104,6 +104,10 @@ Insight Client 注册 `conversation.hero.headline`，提供八种语言的欢迎
 <a id="business-services"></a>
 ## 业务服务
 
+[`InsightHttpClient`](src/shared/http-client.ts) 为每个服务绑定固定的 HTTPS 基础地址。客户端为每次请求读取当前账号的令牌。Insight 请求不携带 `X-insight-Biz-Line`。登录时可以没有令牌。服务可通过 `prepareHeaders` 改写默认的 `token` 请求头。模型 SDK 使用同一令牌来源，自行处理鉴权。OSS 直传和 CDN 下载不携带这些请求头。
+
+客户端拒绝重定向，且不自动重试。`InsightRequestNotSentError` 表示请求在发送前失败。请求发出后，由各服务判断操作成功、失败或结果未知。
+
 Host 账号服务提供 Desktop Main 选定账号 Home 的非凭据哈希。图像分层任务将该范围绑定到 Session 记录，账号切换后拒绝恢复；哈希不暴露令牌或原始账号 ID。
 
 使用输入框的模型选择器或 `/model` 命令切换当前会话的模型。工作区启动时，Host 使用已登录账号获取 `/v1/models`；保留同时支持工具和流式响应的已保存偏好，否则选择列表中第一个同时支持这两项能力的模型。获取失败或目录中没有符合条件的模型时工作区无法启动；请检查账号和网络后重试。[模型选择器](../../client/ui-model-selection/README.zh.md)

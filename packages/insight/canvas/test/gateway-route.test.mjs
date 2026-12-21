@@ -95,6 +95,7 @@ test('gateway forwards exact JSON and query with the current desktop Token', asy
   assert.equal(calls[0].url, 'https://gapi-test.insight-aigc.com/game-ai-editor-center/api/canvas/get?source=desktop')
   assert.equal(calls[0].init.method, 'POST')
   assert.equal(calls[0].init.headers.token, 'current-token')
+  assert.equal(calls[0].init.headers['x-insight-biz-line'], undefined)
   assert.equal(calls[0].init.headers.origin, 'https://dynsight-test.insight-aigc.com')
   assert.equal(calls[0].init.redirect, 'error')
   assert.equal(calls[0].init.body.toString('utf8'), body)

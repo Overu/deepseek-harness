@@ -106,6 +106,10 @@ The Insight client registers `conversation.hero.headline` with eight localized h
 <a id="business-services"></a>
 ## Business services
 
+[`InsightHttpClient`](src/shared/http-client.ts) binds each service to its HTTPS base URL. It reads the current account token for each request. Insight requests omit `X-insight-Biz-Line`. Login can proceed without a token. A service can adapt the default `token` header through `prepareHeaders`. The model SDK handles its own authentication with the same token source. Direct OSS transfers and CDN downloads omit these headers.
+
+The client rejects redirects and never retries a request. `InsightRequestNotSentError` identifies failures before dispatch. After dispatch, each service determines whether the operation succeeded, failed or has an unknown outcome.
+
 The Host account service exposes a noncredential hash of the Main-selected account Home. Image-layering tasks bind this scope to their Session record and refuse recovery after an account switch; it does not expose a token or raw account ID.
 
 Use the model picker in the composer or the `/model` command to choose a Session model. At workspace startup, the Host fetches `/v1/models` with the signed-in account and keeps a saved preference that supports tools and streaming, or selects the first model with both capabilities. A failed directory request or a directory without such a model prevents the workspace from starting; check the account and network, then retry. [Model picker](../../client/ui-model-selection/README.md)

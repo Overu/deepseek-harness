@@ -27,6 +27,7 @@ export {
   type InsightAccountServiceOptions,
   type InsightAccountTransport,
 } from './host/account-service.ts'
+export { InsightHttpClient, InsightRequestNotSentError, type InsightHttpClientOptions } from './shared/http-client.ts'
 /** Fixed service bases shared by authenticated Host integrations. */
 export { desktopServiceEnvironment, skillProxyServiceBaseUrl, uploadCenterServiceBaseUrl } from './shared/service-environment.ts'
 /** Authenticated NDJSON transport shared by Host-only skill consumers. */

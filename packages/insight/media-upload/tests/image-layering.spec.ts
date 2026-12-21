@@ -344,7 +344,9 @@ describe('image layering proxy', () => {
       expect(transport).toHaveBeenCalledTimes(1)
       const [submitUrl, submitInit] = transport.mock.calls[0]!
       expect(submitUrl).toBe('https://gapi-test.insight-aigc.com/insight-harness-service/api/skill-proxy/call-insight-api')
-      expect(submitInit.headers).toMatchObject({ token: 'account-token', authorization: 'Bearer account-token',
+      expect(new Headers(submitInit.headers).has('X-insight-Biz-Line')).toBe(false)
+      expect(submitInit.headers).toMatchObject({
+        token: 'account-token', authorization: 'Bearer account-token',
         accept: 'application/x-ndjson' })
       expect(jsonBody(submitInit)).toEqual({ method: 'POST', path: '/v1/proxy_async_create',
         body: { model_id: 'decompose-1.0-flash', task_type: 'async_tencent_multi_layer_create',

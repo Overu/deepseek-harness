@@ -1,3 +1,4 @@
+import { InsightRequestNotSentError } from '@insight-ai/desktop-integration/host'
 import { browserRejection } from './browser-auth.ts'
 import type { PeerScope } from '@deepseek-ai/dsh-client-connection'
 import { registerCanvasRoute, type CanvasActivities } from './activities.ts'
@@ -5,7 +6,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import { LoginRequiredError } from './account-errors.ts'
-import { desktopServiceProfile } from './service-environment.ts'
+import { canvasHttpClient, desktopServiceProfile } from './service-environment.ts'
 import { CanvasAssetApiError, createCanvasAssetApi } from './canvas-assets.ts'
 import { UPLOAD_LIBRARY_ID, UPLOAD_TYPE } from '../shared/upload/constants.ts'
 
@@ -131,12 +132,9 @@ export function gatewayHandler(
         }
         uploadFileName = params.fileName
       }
-      const profile = desktopServiceProfile()
-      const token = await tokenProvider(signal)
-      signal.throwIfAborted()
       if (uploadFileName !== undefined) {
         // Resolve the identity with the same token used for STS; never trust an iframe userId.
-        const assets = createCanvasAssetApi({ tokenProvider: () => Promise.resolve(token), transport })
+        const assets = createCanvasAssetApi({ tokenProvider, transport })
         const identity = await assets.getIdentity(signal)
         const credentials = await assets.getUploadCredentials(uploadFileName, identity, signal)
         if (clientAbort.signal.aborted) return
@@ -144,18 +142,10 @@ export function gatewayHandler(
         res.end(JSON.stringify(credentials))
         return
       }
-      const upstream = await transport(`${profile.api}${servicePath}${url.search}`, {
-        method,
-        headers: {
-          accept: 'application/json',
-          ...(method === 'GET' ? {} : { 'content-type': 'application/json' }),
-          origin: profile.web,
-          referer: `${profile.web}/`,
-          token,
-        },
-        ...(body === undefined ? {} : { body: body.toString('utf8') }),
-        redirect: 'error',
-        signal,
+      const http = canvasHttpClient(desktopServiceProfile(), tokenProvider, transport)
+      const upstream = await http.request(`${servicePath}${url.search}`, {
+        method, signal,
+        ...(body === undefined ? {} : { body: body.toString('utf8'), headers: { 'content-type': 'application/json' } }),
       })
       if (clientAbort.signal.aborted) return
       const upstreamType = upstream.headers.get('content-type') ?? ''
@@ -176,8 +166,9 @@ export function gatewayHandler(
         'x-content-type-options': 'nosniff',
       })
       res.end(bytes)
-    } catch (error) {
+    } catch (failure) {
       if (clientAbort.signal.aborted || res.destroyed) return
+      const error = failure instanceof InsightRequestNotSentError ? failure.cause : failure
       if (error instanceof LoginRequiredError) { send(res, 401, '请在桌面客户端重新登录'); return }
       if (error instanceof RequestTooLargeError) { send(res, 413, '画布请求过大'); return }
       if (error instanceof ResponseTooLargeError) { send(res, 502, '画布响应过大'); return }

@@ -346,6 +346,9 @@ describe('Insight Gateway model adapter', () => {
     vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
       const request = new Request(input, init)
       expect(request.url).toBe(catalogUrl)
+      expect(request.headers.has('X-insight-Biz-Line')).toBe(false)
+      expect(request.headers.has('token')).toBe(false)
+      expect(request.headers.has('x-api-key')).toBe(false)
       expect(request.headers.get('authorization')).toBe('Bearer account-token')
       return Response.json(catalog)
     }))
@@ -472,7 +475,10 @@ describe('Insight Gateway model adapter', () => {
           .resolves.toEqual({ kind: 'stop' })
       }
       expect(token).toHaveBeenCalledTimes(2)
-      const credentials = observed.map(headers => headers.get('authorization') ?? headers.get('x-api-key'))
+      expect(observed.map(headers => headers.has('X-insight-Biz-Line'))).toEqual([false, false])
+      const authHeader = api === 'anthropic-messages' ? 'x-api-key' : 'authorization'
+      expect(observed.every(headers => !headers.has('token'))).toBe(true)
+      const credentials = observed.map(headers => headers.get(authHeader))
       expect(credentials).toEqual(api === 'anthropic-messages' ? ['first-token', 'second-token'] : ['Bearer first-token', 'Bearer second-token'])
     },
   )
@@ -665,6 +671,8 @@ describe('Insight Gateway model adapter', () => {
     const request = requests[0]!
     expect(request.url).toBe('https://gapi-test.insight-aigc.com/insight-harness-llm-gateway/v1/chat/completions')
     expect(request.headers.get('authorization')).toBe('Bearer fixture-token')
+    expect(request.headers.has('X-insight-Biz-Line')).toBe(false)
+    expect(request.headers.has('token')).toBe(false)
     expect(request.headers.get('traceid')).toMatch(/^[0-9a-f-]{36}$/i)
     expect(request.body).toMatchObject({ model: 'qwen38-flash-next', max_tokens: expectedTokens, stream: true })
     expect(request.body).not.toHaveProperty('thinking')

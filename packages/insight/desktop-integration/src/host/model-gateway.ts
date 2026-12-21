@@ -29,6 +29,7 @@ import type { PiAiAdapterOptions, ResolvedPiAiProviderProfile } from '@deepseek-
 import type {} from '@deepseek-ai/dsh-fs'
 import type {} from '../host.ts'
 import type { AuthEnvironment } from '../shared/auth-contracts.ts'
+import { InsightHttpClient, InsightRequestNotSentError } from '../shared/http-client.ts'
 import { desktopServiceEnvironment } from '../shared/service-environment.ts'
 import { InsightAccountAccessError } from './account-service.ts'
 
@@ -207,6 +208,7 @@ interface ActiveGatewayStream {
  * does not stop a prepared or already-dispatched stream that captured this adapter.
  */
 export class InsightGatewayAdapter extends LlmAdapter {
+  private readonly http: InsightHttpClient
   private readonly defaults = resolveAdapterOptions({})
   private catalog: GatewayCatalog | undefined
   private refreshGeneration = 0
@@ -221,10 +223,18 @@ export class InsightGatewayAdapter extends LlmAdapter {
   constructor(
     ctx: Context,
     private readonly environment: AuthEnvironment,
-    private readonly account: { getAccessToken(signal?: AbortSignal): Promise<string> },
+    account: { getAccessToken(signal?: AbortSignal): Promise<string> },
     private readonly imageOffloadCountQuantum: number,
   ) {
     super()
+    this.http = new InsightHttpClient({
+      baseUrl: desktopServiceEnvironment(environment).modelBaseUrl,
+      getAccessToken: signal => account.getAccessToken(signal),
+      prepareHeaders(headers, token) {
+        headers.delete('token')
+        headers.set('authorization', `Bearer ${token}`)
+      },
+    })
     this.options = {
       auth: { credentials: new InMemoryCredentialStore(), authContext: {
         env: () => Promise.resolve(undefined), fileExists: () => Promise.resolve(false),
@@ -446,8 +456,8 @@ export class InsightGatewayAdapter extends LlmAdapter {
   }
 
   /** Resolve credentials without retaining them in a catalog or prepared call. */
-  private async accessToken(signal: AbortSignal): Promise<string> {
-    try { return await this.account.getAccessToken(signal) }
+  private async accessToken(signal: AbortSignal): Promise<string | undefined> {
+    try { return await this.http.accessToken(signal) }
     catch (error) { return this.credentialFailure(error, signal) }
   }
 
@@ -472,14 +482,12 @@ export class InsightGatewayAdapter extends LlmAdapter {
   private async loadCatalog(signal: AbortSignal): Promise<GatewayCatalog> {
     const generation = ++this.refreshGeneration
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(this.defaults.streamIdleTimeoutMs)])
-    const token = await this.accessToken(deadline)
     try {
       let response: Response
       try {
-        response = await fetch(`${desktopServiceEnvironment(this.environment).modelBaseUrl}/models`, {
-          headers: { Authorization: `Bearer ${token}` }, signal: deadline, redirect: 'error',
-        })
-      } catch (_error) {
+        response = await this.http.request('/models', { signal: deadline })
+      } catch (error) {
+        if (error instanceof InsightRequestNotSentError) this.credentialFailure(error.cause, deadline)
         throw new LlmError('无法连接模型服务，请检查网络后重试', deadline.aborted ? 'TIMEOUT' : 'TRANSPORT')
       }
       if (!response.ok) throw new LlmError('无法获取模型列表，请检查登录状态和网络后重试', 'TRANSPORT', { status: response.status })
@@ -664,6 +672,7 @@ function gatewayProfiles(
     ...settings,
     provider: INSIGHT_MODEL_PROVIDER,
     displayName: INSIGHT_MODEL_PROVIDER,
+    headers: InsightHttpClient.commonHeaders,
     imageOffloadCountQuantum,
     maxImageBytes: official.maxInlineRequestImageBytes,
     retryPolicy: official.retryPolicy,

@@ -5,6 +5,7 @@ import type {} from '@deepseek-ai/dsh-web'
 import { DeepSeekSearchProvider, type DeepSeekSearchProviderOptions } from '@deepseek-ai/dsh-web-search-deepseek'
 import type { WebSearchProvider, WebSearchRequest, WebSearchResult } from '@deepseek-ai/dsh-web'
 import type { AuthEnvironment } from '../shared/auth-contracts.ts'
+import { InsightHttpClient, InsightRequestNotSentError } from '../shared/http-client.ts'
 import { desktopServiceEnvironment } from '../shared/service-environment.ts'
 
 /** The product search provider has its own id so DSH selection stays explicit. */
@@ -61,13 +62,25 @@ export function createInsightWebSearchService(
   const operations = new Set<Promise<void>>()
   let closed = false
   const baseURL = service.modelBaseUrl.replace(/\/$/u, '')
+  const http = new InsightHttpClient({
+    baseUrl: baseURL,
+    getAccessToken: signal => account.getAccessToken(signal),
+    prepareHeaders(headers, token) {
+      headers.delete('token')
+      headers.set('authorization', `Bearer ${token}`)
+      headers.set('x-api-key', token)
+    },
+  })
   const search = new DeepSeekSearchProvider((): DeepSeekSearchProviderOptions => ({
     baseURL,
     authorize: async (endpoint, signal) => {
       if (endpoint !== `${baseURL}/messages`) return undefined
-      const token = await account.getAccessToken(signal)
-      if (!token) return undefined
-      return { kind: 'api-key', headers: { authorization: `Bearer ${token}`, 'x-api-key': token } }
+      try {
+        return { kind: 'api-key', headers: await http.headers(signal) }
+      } catch (error) {
+        if (error instanceof InsightRequestNotSentError) return undefined
+        throw error
+      }
     },
     model: 'enterprise-search',
     apiVersion: '2023-06-01',

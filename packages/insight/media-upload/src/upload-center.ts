@@ -1,5 +1,6 @@
 /** Authenticated upload-center STS requests for direct OSS writes. */
 
+import { type InsightHttpClient, InsightRequestNotSentError } from '@insight-ai/desktop-integration/host'
 import type { FileAttachmentRef } from '@deepseek-ai/dsh-attachment'
 
 /** Temporary OSS write authority for an uploaded object, kept in Host memory. */
@@ -96,28 +97,27 @@ function parseSession(value: unknown, requestedType: ReturnType<typeof objectFil
 }
 
 /** Request one short-lived OSS upload session for a selected stored file.
- * @param baseUrl - Fixed HTTPS upload-center base including its gateway path.
- * @param token - Current Desktop account access token, never logged or returned.
+ * @param http - Authenticated client bound to the upload-center service.
  * @param file - Committed file or normalized-image copy.
- * @param signal - Cancellation and request deadline.
- * @param transport - HTTP implementation, replaced only in protocol tests.
+ * @param signal - Caller cancellation.
+ * @param timeoutMs - Transport deadline after retrieving the account token.
  * @returns Validated temporary OSS authority and object address.
  */
-export async function requestUploadSession(baseUrl: string, token: string, file: FileAttachmentRef,
-  signal: AbortSignal, transport: typeof fetch = fetch): Promise<UploadSession> {
+export async function requestUploadSession(http: InsightHttpClient, file: FileAttachmentRef,
+  signal: AbortSignal, timeoutMs: number): Promise<UploadSession> {
   signal.throwIfAborted()
   const type = objectFileType(file.name)
-  const url = new URL('upload/sts/token', `${baseUrl}/`)
-  if (url.protocol !== 'https:' || url.origin !== new URL(baseUrl).origin || url.username || url.password ||
-    url.pathname !== '/game-ai-editor-center/upload/sts/token') {
-    throw new UploadFailure('CONFIGURATION_ERROR', 'Upload-center service URL is invalid.')
-  }
   let response: Response
   try {
-    response = await transport(url, { method: 'POST', redirect: 'error', signal,
-      headers: { token, accept: 'application/json', 'accept-language': 'zh_CN', 'content-type': 'application/json' },
+    response = await http.request('/upload/sts/token', { method: 'POST', signal, timeoutMs,
+      headers: { accept: 'application/json', 'accept-language': 'zh_CN', 'content-type': 'application/json' },
       body: JSON.stringify({ fileName: file.name, libraryId: '1001', type: 1, fileType: type }) })
-  } catch { throw new UploadFailure('STS_UNAVAILABLE', 'Upload-center authorization is unavailable; no OSS upload was started.') }
+  } catch (error) {
+    if (error instanceof InsightRequestNotSentError) {
+      throw new UploadFailure('AUTH_REQUIRED', 'Desktop login is required before uploading an attachment.')
+    }
+    throw new UploadFailure('STS_UNAVAILABLE', 'Upload-center authorization is unavailable; no OSS upload was started.')
+  }
   let body: unknown
   try { body = await readJson(response) }
   catch (error) { if (response.ok) throw error }

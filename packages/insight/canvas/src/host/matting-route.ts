@@ -1,3 +1,4 @@
+import { InsightRequestNotSentError } from '@insight-ai/desktop-integration/host'
 import { browserRejection } from './browser-auth.ts'
 import type { PeerScope } from '@deepseek-ai/dsh-client-connection'
 import { registerCanvasRoute, type CanvasActivities } from './activities.ts'
@@ -7,7 +8,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import { parseCanvasId } from '../shared/protocol.ts'
 import { requestCanvasJson } from './canvas-api.ts'
-import { desktopServiceProfile } from './service-environment.ts'
+import { canvasHttpClient, desktopServiceProfile } from './service-environment.ts'
 import { isPublicAddress } from './remote-image-reader.ts'
 const PATH = '/desktop-canvas/api/legacy/game-ai-editor-center/api/desktop/matting'
 const validUrl = (value: unknown): value is string => {
@@ -104,12 +105,11 @@ transport: typeof fetch }) {
       }
       const source = authorizedMattingSource(await deps.read('get', { id: input.canvasId }, signal),
         input.sourceNodeId, input.outputIndex, input.expectedSourceUrl)
-      const profile = desktopServiceProfile(), token = await deps.token(signal)
-      signal.throwIfAborted()
+      const profile = desktopServiceProfile()
+      const http = canvasHttpClient({ api: profile.matting, web: profile.web }, deps.token, deps.transport)
       submitted = true
-      const response = await deps.transport(profile.matting + '/image/matting', { method: 'POST', headers: {
-        'content-type': 'application/json', accept: 'application/json', token, origin: profile.web,
-        referer: profile.web + '/' }, body: JSON.stringify({ inputImageUrl: source, clickCount: 1 }), signal, redirect: 'error' })
+      const response = await http.request('/image/matting', { method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ inputImageUrl: source, clickCount: 1 }), signal })
       const text = await response.text()
       if (text.length > 1000000) {
         throw new Error('unknown')
@@ -126,7 +126,7 @@ transport: typeof fetch }) {
       answer(200, { code: 'SUCCESS', data: { mattingImageUrl: output.mattingImageUrl } })
     }
     catch (error: unknown) {
-      if (submitted) {
+      if (submitted && !(error instanceof InsightRequestNotSentError)) {
         answer(502, { code: 'SUBMISSION_UNKNOWN', msg: '抠图处理结果未确认，请勿重复提交' })
         return
       }

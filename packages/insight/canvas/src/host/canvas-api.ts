@@ -1,7 +1,8 @@
+import { InsightRequestNotSentError } from '@insight-ai/desktop-integration/host'
 import type { ErrorCode } from '../shared/canvas-agent-protocol.ts'
 import { MAX_TITLE_LENGTH } from '../shared/canvas-agent-protocol.ts'
 import { parseCanvasId, type CanvasId } from '../shared/protocol.ts'
-import { desktopServiceProfile } from './service-environment.ts'
+import { canvasHttpClient, desktopServiceProfile } from './service-environment.ts'
 
 export function desktopGatewayProfile(): { api: string
   web: string } {
@@ -35,23 +36,14 @@ export async function requestCanvasJson(
   operation: 'get' | 'create' | 'list', body: unknown, signal: AbortSignal | undefined,
   { tokenProvider, transport = fetch }: Pick<CanvasApiDependencies, 'tokenProvider'> & Partial<CanvasApiDependencies>,
 ): Promise<unknown> {
-  const profile = desktopGatewayProfile()
-  let token: string
-  try {
-    signal?.throwIfAborted(); token = await tokenProvider(signal); signal?.throwIfAborted()
-  } catch (cause) {
-    if (operation !== 'create') throw cause
-    throw new CanvasApiError(signal?.aborted ? 'CANCELLED_BEFORE_DISPATCH' : 'AUTH_REQUIRED',
-      signal?.aborted ? '创建已取消，尚未发送' : '无法取得桌面登录态，请检查登录', 'not_sent')
-  }
+  const http = canvasHttpClient(desktopGatewayProfile(), tokenProvider, transport)
   let response: Response
   let text: string
   try {
-    response = await transport(`${profile.api}/game-ai-editor-center/api/canvas/${operation === 'get' ? 'get' : operation === 'list' ? 'list' : 'saveOrUpdate'}`, {
-      method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/json', origin: profile.web,
-        referer: `${profile.web}/`, token },
-      body: JSON.stringify(body), redirect: 'error',
-      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000),
+    const endpoint = operation === 'create' ? 'saveOrUpdate' : operation
+    response = await http.request(`/game-ai-editor-center/api/canvas/${endpoint}`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+      ...(signal === undefined ? {} : { signal }), timeoutMs: 15_000,
     })
     if (!response.ok) {
       if (operation !== 'create') throw new CanvasHttpError(response.status)
@@ -64,6 +56,11 @@ export async function requestCanvasJson(
     text = await response.text()
     if (text.length > 10_000_000) throw new Error('画布响应过大')
   } catch (cause) {
+    if (cause instanceof InsightRequestNotSentError) {
+      if (operation !== 'create') throw cause.cause instanceof Error ? cause.cause : cause
+      throw new CanvasApiError(signal?.aborted ? 'CANCELLED_BEFORE_DISPATCH' : 'AUTH_REQUIRED',
+        signal?.aborted ? '创建已取消，尚未发送' : '无法取得桌面登录态，请检查登录', 'not_sent')
+    }
     if (operation !== 'create' || cause instanceof CanvasApiError) throw cause
     throw unknown()
   }

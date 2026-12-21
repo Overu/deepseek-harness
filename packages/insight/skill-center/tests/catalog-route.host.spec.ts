@@ -16,6 +16,7 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
 
 const list = `${SKILL_CATALOG_PATH}?businessChannel=A&source=OFFICIAL&page=1&pageSize=50`
 const categories = `${SKILL_CATEGORIES_PATH}?businessChannels=A`
+const upstreamHeaders = { token: 'account-token', accept: 'application/json' }
 const json = (value: object) => Response.json(value)
 
 function browserPeer(signal = new AbortController().signal): PeerScope {
@@ -28,7 +29,7 @@ async function fixture(options: {
   peer?: AbortSignal
   omitPeer?: boolean
   viewer?: boolean
-  token?: (signal: AbortSignal) => Promise<string>
+  token?: (signal?: AbortSignal) => Promise<string>
   transport?: typeof fetch
   timeoutMs?: number
   maxResponseBytes?: number
@@ -82,7 +83,7 @@ describe('skill catalogue route', () => {
     expect(token).toHaveBeenCalledOnce()
     expect(transport).toHaveBeenCalledWith(
       'https://gapi-test.insight-aigc.com/game-ai-editor-center/api/skill-categories?businessChannels=A',
-      expect.objectContaining({ headers: { token: 'account-token', accept: 'application/json' }, redirect: 'error' }),
+      expect.objectContaining({ headers: upstreamHeaders, redirect: 'error' }),
     )
   })
 
@@ -103,7 +104,9 @@ describe('skill catalogue route', () => {
   it.each(['https://gapi-test.insight-aigc.com', 'https://gapi-dsh.idealead.com'])
   ('forwards the list to the selected environment %s', async (origin) => {
     const { url, token, transport } = await fixture({ gatewayOrigin: origin })
-    const response = await fetch(`${url}${list}`, { headers: { token: 'forged', authorization: 'Bearer forged' } })
+    const response = await fetch(`${url}${list}`, {
+      headers: { token: 'forged', authorization: 'Bearer forged', 'X-insight-Biz-Line': 'forged' },
+    })
     expect(response.status).toBe(200)
     expect(response.headers.get('cache-control')).toBe('no-store')
     expect(await response.json()).toEqual({ code: 'SUCCESS', data: {} })
@@ -112,9 +115,9 @@ describe('skill catalogue route', () => {
       `${origin}/game-ai-editor-center/api/skills?businessChannel=A&source=OFFICIAL&page=1&pageSize=50`,
     ])
     expect(transport.mock.calls[0]?.[1]).toMatchObject({
-      method: 'GET', headers: { token: 'account-token', accept: 'application/json' }, redirect: 'error',
+      method: 'GET', redirect: 'error',
     })
-    expect([...new Headers(transport.mock.calls[0]?.[1]?.headers).keys()].sort()).toEqual(['accept', 'token'])
+    expect(transport.mock.calls[0]?.[1]?.headers).toEqual(upstreamHeaders)
   })
 
   it.each([401, 403, 503] as const)('denies browser rejection %s before obtaining credentials', async (rejection) => {

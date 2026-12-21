@@ -1,3 +1,5 @@
+import { InsightRequestNotSentError } from '@insight-ai/desktop-integration/host'
+import { canvasHttpClient } from './service-environment.ts'
 import { createRequire } from 'node:module'
 import { createReadStream, type ReadStream } from 'node:fs'
 import type { PreparedCanvasFile } from './media-inspector.ts'
@@ -121,11 +123,10 @@ export function createCanvasAssetApi({ tokenProvider, transport = fetch,
     const refused = () => stage === 'prepare' ? rejected()
       : new CanvasAssetApiError('ASSET_REGISTRATION_REJECTED', '素材入库被拒绝，请核对素材权限', 'rejected')
     try {
-      const response = await transport(`${profile.api}${path}`, { method: body === undefined ? 'GET' : 'POST',
-        headers: { accept: 'application/json', 'content-type': 'application/json', origin: profile.web,
-          referer: `${profile.web}/`, token: identity.token },
-        ...(body === undefined ? {} : { body }), redirect: 'error', signal: signal ? AbortSignal.any([signal,
-          AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000) })
+      const http = canvasHttpClient(profile, () => identity.token, transport)
+      const response = await http.request(path, { method: body === undefined ? 'GET' : 'POST',
+        headers: { 'content-type': 'application/json' },
+        ...(body === undefined ? {} : { body }), ...(signal === undefined ? {} : { signal }), timeoutMs: 15_000 })
       if (!response.ok) {
         if ([401, 403].includes(response.status)) throw new CanvasAssetApiError('AUTH_REQUIRED', '桌面登录已失效，请重新登录',
           stage === 'prepare' ? 'not_sent' : 'rejected')
@@ -140,8 +141,15 @@ export function createCanvasAssetApi({ tokenProvider, transport = fetch,
         stage === 'prepare' ? 'not_sent' : 'rejected')
       if (!success(envelope.code)) throw refused()
       return envelope
-    } catch (cause) { if (cause instanceof CanvasAssetApiError) throw cause; if (stage === 'prepare' &&
- signal?.aborted) throw cancelled(); throw unavailable() }
+    } catch (cause) {
+      if (cause instanceof CanvasAssetApiError) throw cause
+      if (cause instanceof InsightRequestNotSentError) {
+        if (signal?.aborted) throw cancelled()
+        throw new CanvasAssetApiError('CONTEXT_NOT_READY', '素材服务请求未发送，请重试', 'not_sent')
+      }
+      if (stage === 'prepare' && signal?.aborted) throw cancelled()
+      throw unavailable()
+    }
   }
   return {
     /** Await uploads whose user-facing cancellation already reported an unknown outcome. */

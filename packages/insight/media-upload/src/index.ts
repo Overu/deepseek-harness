@@ -12,7 +12,7 @@ import type {} from '@deepseek-ai/dsh-working-directory'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-session-query'
-import { uploadCenterServiceBaseUrl } from '@insight-ai/desktop-integration/host'
+import { InsightHttpClient, uploadCenterServiceBaseUrl } from '@insight-ai/desktop-integration/host'
 import type {} from '@insight-ai/skill-center'
 import { currentTurnUploadsProjection, listLayeringSources, selectLayeringSource, selectUploadSource,
   uploadFileForSource, uploadTurnSeq } from './upload-source.ts'
@@ -104,7 +104,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   if (ctx.get('insightPlatformSkills')) await skillFiber
   const projection = await ctx.sessionProjections.register(currentTurnUploadsProjection)
   ctx.effect(() => () => projection.dispose(), 'insight-media-upload: current-turn attachment projection')
-  const baseUrl = uploadCenterServiceBaseUrl(config.serviceEnvironment)
+  const http = new InsightHttpClient({
+    baseUrl: uploadCenterServiceBaseUrl(config.serviceEnvironment),
+    getAccessToken: signal => ctx.insightAccount.getAccessToken(signal),
+  })
   const lifetime = new AbortController()
   const pending = new Set<Promise<UploadAttachmentResult>>()
   const uploaded = new WeakMap<object, { turnSeq: number; urls: Set<string> }>()
@@ -136,7 +139,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         const turnSeq = uploadTurnSeq(agent, projection)
         if (turnSeq === undefined) throw new UploadFailure('AGENT_REQUIRED', 'The upload turn has ended.')
         const file = await uploadFileForSource(ctx.attachments, source, signal)
-        const result = await uploadAttachment(ctx, baseUrl, file, config, signal)
+        const result = await uploadAttachment(ctx, http, file, config, signal)
         if ((source.kind === 'image' || mimeType(file.name).startsWith('image/'))
           && uploadTurnSeq(agent, projection) === turnSeq) {
           const previous = uploaded.get(agent.session)
@@ -177,30 +180,25 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       return selectLayeringSource(agent, sourceRef, projection)
     },
     async upload(exec, file) {
-      return (await uploadAttachment(ctx, baseUrl, file, config,
+      return (await uploadAttachment(ctx, http, file, config,
         AbortSignal.any([exec.signal, lifetime.signal]))).url
     },
   })
 }
 
 /** Transfer one selected current-turn file, then return its non-secret OSS address.
- * @param ctx - Host attachment reader and account-token owner.
- * @param baseUrl - Fixed upload-center base including its gateway path.
+ * @param ctx - Host attachment reader.
+ * @param http - Authenticated client for the fixed upload center.
  * @param file - Selected file or a stored normalized image copied to file storage.
  * @param config - Validated STS and OSS request deadlines.
  * @param signal - Combined tool and plugin-lifetime cancellation.
  * @returns Unverified OSS object address after a confirmed write.
  */
-async function uploadAttachment(ctx: Context, baseUrl: string,
+async function uploadAttachment(ctx: Context, http: InsightHttpClient,
   file: import('@deepseek-ai/dsh-attachment').FileAttachmentRef, config: Config,
   signal: AbortSignal): Promise<UploadAttachmentResult> {
-  let token: string
-  try { token = await ctx.insightAccount.getAccessToken(signal) }
-  catch { throw new UploadFailure('AUTH_REQUIRED', 'Desktop login is required before uploading an attachment.') }
-  if (!token) throw new UploadFailure('AUTH_REQUIRED', 'Desktop login is required before uploading an attachment.')
   const type = mimeType(file.name)
-  const session = await requestUploadSession(baseUrl, token, file,
-    AbortSignal.any([signal, AbortSignal.timeout(config.requestTimeoutMs)]))
+  const session = await requestUploadSession(http, file, signal, config.requestTimeoutMs)
   await putOssObject(ctx.attachments, file, session, type, config.ossTimeoutMs, signal)
   return { url: session.uploadUrl, urlAccess: 'unverified', filename: file.name, sizeBytes: file.bytes }
 }
