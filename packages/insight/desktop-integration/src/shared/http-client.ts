@@ -81,11 +81,12 @@ export class InsightHttpClient {
   /**
    * Send a single request under the configured service prefix without following redirects.
    * @param path - Service-relative path beginning with a slash, optionally including a query.
-   * @param init - Fetch options. An optional transport timeout starts after credential lookup.
+   * @param options - Fetch options. An optional transport timeout starts after credential lookup.
    * @returns The unconsumed response. Transport failures may have reached the service.
    * @throws InsightRequestNotSentError if preparation fails before dispatch.
    */
-  async request(path: string, { timeoutMs, ...init }: RequestInit & { timeoutMs?: number } = {}): Promise<Response> {
+  async request(path: string, options: RequestInit & { timeoutMs?: number } = {}): Promise<Response> {
+    const { timeoutMs, ...init } = options
     let url: URL
     let headers: Record<string, string>
     try {
