@@ -7,7 +7,7 @@ import test from '../config/test.json'
 import production from '../config/production.json'
 import { putSnapshot, type OssAuthority } from './oss.ts'
 import { readBytes } from './read-bytes.ts'
-import type { ShareMessage } from './transcript.ts'
+import { MAX_ARCHIVE } from '../archive.ts'
 import { ShareFailure } from './failure.ts'
 
 /** Trusted host settings, never accepted from a share request. */
@@ -123,16 +123,14 @@ async function writeOnce(directory: string, filename: string, bytes: Buffer, sig
 
 /** Encrypt a frozen export and release its key only after exact HTTP readback.
  * @param site - Validated viewer and write target.
- * @param messages - Visible messages, in chat order.
+ * @param body - Validated Session ZIP from the Host export route.
  * @param signal - Request and plugin lifetime.
  * @param authority - Desktop account access, required for OSS.
  * @returns A viewer URL containing the key in its fragment.
  */
-export async function publish(site: Site, messages: readonly ShareMessage[], signal: AbortSignal,
+export async function publish(site: Site, body: Uint8Array<ArrayBuffer>, signal: AbortSignal,
   authority?: OssAuthority): Promise<string> {
-  if (messages.length > 10_000) throw new ShareFailure('too_large')
-  const body = Buffer.from(JSON.stringify({ version: 1, messages }))
-  if (body.length > 8 * 1024 * 1024) throw new ShareFailure('too_large')
+  if (body.length > MAX_ARCHIVE) throw new ShareFailure('too_large')
   const issued = await issuance(site, signal)
   const id = randomBytes(16).toString('base64url')
   const aad = `v1/${issued}/${id}`
@@ -141,7 +139,7 @@ export async function publish(site: Site, messages: readonly ShareMessage[], sig
   const iv = randomBytes(12)
   const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: Buffer.from(aad) }, key, body)
   const bytes = Buffer.concat([Buffer.from([1]), iv, new Uint8Array(ciphertext)])
-  const filename = id + '.bin'
+  const filename = id + '.zip'
   signal.throwIfAborted()
   if (site.kind === 'oss') {
     if (!authority) throw new ShareFailure('forbidden')

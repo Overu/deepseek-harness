@@ -1,43 +1,67 @@
+import { strToU8, zipSync } from 'fflate'
 import { describe, expect, it } from 'vitest'
-import type { SessionEvent } from '@deepseek-ai/dsh-session'
-import { shareMessages } from '../src/host/transcript.ts'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import { checkExport } from '../src/host/transcript.ts'
+import { readBytes } from '../src/host/read-bytes.ts'
 
-const event = (type: string, data: object, surfaceOp: object | string = 'append'): SessionEvent =>
-  ({ type, data, surfaceOp, seq: 0, time: 0 }) as SessionEvent
-const human = (text: string) => event('user/message', {
-  role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }],
+const root = SessionId('root')
+const child = SessionId('child')
+const signal = new AbortController().signal
+const counts = new Map([[root, 1], [child, 1]])
+const message = (...text: string[]) => ({
+  type: 'user/message', surfaceOp: 'append',
+  data: { role: 'user', source: { kind: 'user' }, content: text.map(text => ({ type: 'text', text })) },
 })
-const assistant = (text: string, interrupted?: true) => event('assistant/message', {
-  turn: 1, step: 1, message: { role: 'assistant', content: [{ type: 'text', text }] }, interrupted,
-})
+function log(id: string, ...events: object[]) {
+  const rows = [{ type: 'session', version: 4, id }, ...events.map((event, seq) => ({ ...event, seq, time: 0 }))]
+  return strToU8(rows.map(row => JSON.stringify(row)).join('\n') + '\n')
+}
+const files = {
+  'session.v4.jsonl': log(root, message('Read the attached file.')),
+  'subagents/child/session.v4.jsonl': log(child, { type: 'tool/result', data: { output: 'done' } }),
+  'files/aa/aa/example.txt': strToU8('document'),
+}
 
-describe('shareMessages', () => {
-  it('retains the complete conversation around compaction and omits injected context', () => {
-    const checkpoint = event('user/message', {
-      source: { kind: 'compact-checkpoint' }, content: [{ type: 'text', text: 'hidden summary' }],
-    }, { op: 'replace', startSeq: 0, endSeq: 1 })
-    expect(shareMessages([human('first'), assistant('reply'), checkpoint,
-      event('user/message', { source: { kind: 'other' }, content: [{ type: 'text', text: 'private context' }] }),
-      human('second'), assistant('done', true)])).toEqual([
-      { role: 'user', text: 'first' }, { role: 'assistant', text: 'reply' },
-      { role: 'user', text: 'second' }, { role: 'assistant', text: 'done', interrupted: true },
-    ])
+describe('Session ZIP publication checks', () => {
+  it('accepts the confirmed root, child log and files without changing the ZIP', async () => {
+    const bytes = zipSync(files)
+    const copy = bytes.slice()
+    await checkExport(bytes, root, counts, signal)
+    expect(bytes).toEqual(copy)
   })
 
-  it('exports the chat and omits model-only replacement copies', () => {
-    expect(shareMessages([human('old'), event('user/message', {
-      source: { kind: 'user' }, content: [{ type: 'text', text: 'new' }],
-    }, { op: 'replace', startSeq: 0, endSeq: 0 })])).toEqual([{ role: 'user', text: 'old' }])
+  it('rejects changed membership, log lengths and root identity', async () => {
+    for (const archive of [
+      { 'session.v4.jsonl': files['session.v4.jsonl'] },
+      { ...files, 'session.v4.jsonl': log(root, message('a'), message('b')) },
+      { ...files, 'session.v4.jsonl': log('other', message('a')) },
+      { ...files, 'subagents/child/session.v4.jsonl': log(child, message('a'), message('b')) },
+      { ...files, 'subagents/child/session.v4.jsonl': log('other', message('a')) },
+    ]) await expect(checkExport(zipSync(archive), root, counts, signal)).rejects.toMatchObject({ reason: 'changed' })
   })
 
-  it('blocks known credentials and strips URL credentials and local paths', () => {
-    expect(() => shareMessages([human('sk-abcdefghijklmnopqrstuvwxyz123456')])).toThrow()
-    expect(() => shareMessages([event('user/message', { source: { kind: 'user' }, content: [
-      { type: 'text', text: 'sk-abcdefghijkl' }, { type: 'text', text: 'mnopqrstuvwxyz123456' },
-    ] })])).toThrow()
-    expect(shareMessages([human('file:///Users/name/private.txt /用户/文档/文件.md C:\\Users\\me\\private.txt')]))
-      .toEqual([{ role: 'user', text: '[路径已隐藏] [路径已隐藏] [路径已隐藏]' }])
-    expect(shareMessages([human('see https://example.com/a?token=secret and /Users/me/file')]))
-      .toEqual([{ role: 'user', text: 'see https://example.com/a and [路径已隐藏]' }])
+  it('rejects a session without a visible conversation', async () => {
+    await expect(checkExport(zipSync({ 'session.v4.jsonl': log(root) }), root, new Map([[root, 0]]), signal))
+      .rejects.toMatchObject({ reason: 'empty' })
+  })
+
+  it('blocks credentials across text blocks, in tool output, and in attachments', async () => {
+    const secret = 'sk-' + 'x'.repeat(30)
+    for (const patch of [
+      { 'session.v4.jsonl': log(root, message(secret.slice(0, 12), secret.slice(12))) },
+      { 'subagents/child/session.v4.jsonl': log(child, { type: 'tool/result', data: { output: secret } }) },
+      { 'files/aa/aa/example.txt': strToU8('Bearer ' + 'x'.repeat(32)) },
+    ]) await expect(checkExport(zipSync({ ...files, ...patch }), root, counts, signal))
+      .rejects.toMatchObject({ reason: 'sensitive' })
+  })
+
+  it('cancels the producer when a streaming export exceeds its byte limit', async () => {
+    let cancelled = false
+    const response = new Response(new ReadableStream({
+      pull(controller) { controller.enqueue(new Uint8Array(10)) },
+      cancel() { cancelled = true },
+    }))
+    await expect(readBytes(response, 15, 'too_large')).rejects.toMatchObject({ reason: 'too_large' })
+    expect(cancelled).toBe(true)
   })
 })

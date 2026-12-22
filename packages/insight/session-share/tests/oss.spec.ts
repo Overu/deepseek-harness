@@ -1,10 +1,11 @@
+import { zipSync, strToU8 } from 'fflate'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ShareFailure } from '../src/host/failure.ts'
 import { publish, resolveSite } from '../src/host/site.ts'
 import { authority, config, testSite, filenameOf, grant, pageResponse, production, site, transport, uploadFixture } from './oss-fixture.ts'
 
 const signal = new AbortController().signal
-const messages = [{ role: 'user', text: 'confidential test text' }] as const
+const archive = zipSync({ 'session.v4.jsonl': strToU8('confidential test text') }, { level: 0 })
 
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs() })
 
@@ -31,13 +32,13 @@ describe('STS publication', () => {
     const ids = new Set<string>()
     for (const token of ['account-one', 'account-two']) {
       const { fetch, objects } = uploadFixture(testSite)
-      const link = new URL(await publish(testSite, messages, signal, { ...authority, async getAccessToken() { return token } }))
+      const link = new URL(await publish(testSite, archive, signal, { ...authority, async getAccessToken() { return token } }))
       expect(fetch).toHaveBeenCalledTimes(5)
       const [, , sts, put, readback] = fetch.mock.calls
       const id = link.hash.split('/')[3]!
       expect(id).toMatch(/^[A-Za-z0-9_-]{22}$/u)
       ids.add(id)
-      const fileName = id + '.bin'
+      const fileName = id + '.zip'
       const path = '/share/sessions/v1/' + fileName
       expect(sts![0]).toBe('https://gapi-test.insight-aigc.com/game-ai-editor-center/upload/sts/token')
       expect(sts![1]).toMatchObject({ method: 'POST', headers: { token, 'content-type': 'application/json' } })
@@ -52,7 +53,7 @@ describe('STS publication', () => {
       expect(link.href.split('#')[0]).toBe(testSite.base.href)
       expect(new Request(readback![0]).url).toBe(testSite.dataBase.origin + path)
       expect(new Headers(readback![1]?.headers).get('origin')).toBe(link.origin)
-      expect(objects.get(path)?.includes(messages[0].text)).toBe(false)
+      expect(objects.get(path)?.includes('confidential test text')).toBe(false)
       for (const [url, init] of fetch.mock.calls) {
         if (init?.method !== 'POST') expect(new Headers(init?.headers).has('token')).toBe(false)
         expect(new Request(url).url).not.toContain('test-secret')
@@ -63,13 +64,13 @@ describe('STS publication', () => {
 
   it.each([undefined, 'https://other.example.com/share/'])('rejects a viewer pointing at %s before uploading', async (dataBaseUrl) => {
     const fetch = transport(dataBaseUrl)
-    await expect(publish(testSite, messages, signal, authority)).rejects.toMatchObject({ reason: 'site_unavailable' })
+    await expect(publish(testSite, archive, signal, authority)).rejects.toMatchObject({ reason: 'site_unavailable' })
     expect(fetch).toHaveBeenCalledTimes(2)
   })
 
   it.each(['', 'https://another.example.com'])('withholds links when CORS allows only "%s"', async (origin) => {
     uploadFixture(testSite, origin)
-    await expect(publish(testSite, messages, signal, authority)).rejects.toMatchObject({ reason: 'cors_denied' })
+    await expect(publish(testSite, archive, signal, authority)).rejects.toMatchObject({ reason: 'cors_denied' })
   })
 
   it.each([
@@ -79,16 +80,16 @@ describe('STS publication', () => {
   ])('stops before writing if the OSS viewer is a directory marker or download (%o)', async (headers) => {
     const fetch = vi.fn().mockResolvedValueOnce(new Response('viewer', { headers }))
     vi.stubGlobal('fetch', fetch)
-    await expect(publish(testSite, messages, signal, authority)).rejects.toMatchObject({ reason: 'site_unavailable' })
+    await expect(publish(testSite, archive, signal, authority)).rejects.toMatchObject({ reason: 'site_unavailable' })
     expect(fetch).toHaveBeenCalledTimes(1)
   })
 
   it('signs one create-only PUT and checks the same object on the public viewer before issuing a link', async () => {
     const { fetch, objects } = uploadFixture()
-    const link = new URL(await publish(site, messages, signal, authority))
+    const link = new URL(await publish(site, archive, signal, authority))
     const [, , , id, key] = link.hash.split('/')
     if (!id || !key) throw new Error('Missing snapshot ID or key')
-    const filename = id + '.bin'
+    const filename = id + '.zip'
     const path = '/share/sessions/v1/' + filename
     expect(link.href.split('#')[0]).toBe(production.siteBaseUrl)
     expect(fetch).toHaveBeenCalledTimes(5)
@@ -109,7 +110,7 @@ describe('STS publication', () => {
     expect(new Request(readback![0]).url).toBe(link.origin + path)
     const bytes = objects.get(path)!
     expect(bytes[0]).toBe(1)
-    expect(bytes.includes(messages[0].text)).toBe(false)
+    expect(bytes.includes('confidential test text')).toBe(false)
     for (const [url, init] of fetch.mock.calls) {
       expect(init).toMatchObject({ credentials: 'omit', redirect: 'error' })
       expect(new Request(url).url).not.toContain(key)
@@ -122,7 +123,7 @@ describe('STS publication', () => {
     const { fetch } = uploadFixture(target, target.base.origin, {
       bucket: 'new-share-bucket', region: 'oss-cn-beijing', endPoint: 'oss-cn-beijing.aliyuncs.com',
     })
-    await publish(target, messages, signal, authority)
+    await publish(target, archive, signal, authority)
     const upload = new URL(new Request(fetch.mock.calls[3]![0]).url)
     expect(upload.origin).toBe('https://new-share-bucket.oss-cn-beijing.aliyuncs.com')
     expect(new Request(fetch.mock.calls[4]![0]).url).toBe(target.dataBase.origin + upload.pathname)
@@ -130,12 +131,12 @@ describe('STS publication', () => {
 
   it.each([
     { bucket: 'bad.bucket' }, { bucket: null }, { region: 'oss-other.example.com' },
-    { region: 'oss-cn-beijing' }, { dir: 'sessions/v1/' }, { fileName: 'renamed.bin' },
+    { region: 'oss-cn-beijing' }, { dir: 'sessions/v1/' }, { fileName: 'renamed.zip' },
     { endPoint: 'oss-cn-guangzhou.aliyuncs.com.example.com' }, { fileType: 'image' }, { securityToken: '' },
     { expiration: 'invalid' }, { durationSeconds: 3600 }, { accessKeySecret: '' },
   ])('rejects an untrusted or expired grant before PUT (%o)', async (overrides) => {
     const fetch = transport().mockImplementationOnce(async (_, init) => grant(filenameOf(init), overrides))
-    await expect(publish(site, messages, signal, authority)).rejects.toMatchObject({ reason: 'authorization_failed' })
+    await expect(publish(site, archive, signal, authority)).rejects.toMatchObject({ reason: 'authorization_failed' })
     expect(fetch).toHaveBeenCalledTimes(3)
   })
 
@@ -144,7 +145,7 @@ describe('STS publication', () => {
       .mockImplementationOnce(async (_, init) => grant(filenameOf(init), { expiration: new Date(0).toISOString() }))
       .mockImplementationOnce(async (_, init) => grant(filenameOf(init), { securityToken: 'refreshed' }))
       .mockResolvedValueOnce(new Response(null, { status: 409 }))
-    await expect(publish(site, messages, signal, authority)).rejects.toMatchObject({ reason: 'upload_failed' })
+    await expect(publish(site, archive, signal, authority)).rejects.toMatchObject({ reason: 'upload_failed' })
     expect(fetch).toHaveBeenCalledTimes(5)
     expect(fetch.mock.calls[2]![1]?.body).toBe(fetch.mock.calls[3]![1]?.body)
     expect(new URL(new Request(fetch.mock.calls[4]![0]).url).searchParams.get('x-oss-security-token')).toBe('refreshed')
@@ -152,13 +153,13 @@ describe('STS publication', () => {
 
   it('rejects repeated stale grants without trying to upload', async () => {
     const fetch = transport().mockImplementation(async (_, init) => grant(filenameOf(init), { expiration: new Date(0).toISOString() }))
-    await expect(publish(site, messages, signal, authority)).rejects.toMatchObject({ reason: 'authorization_failed' })
+    await expect(publish(site, archive, signal, authority)).rejects.toMatchObject({ reason: 'authorization_failed' })
     expect(fetch).toHaveBeenCalledTimes(4)
   })
 
   it('stops before authorization without login and before upload when the account changes', async () => {
     const fetch = transport()
-    await expect(publish(site, messages, signal, { ...authority, async getAccessToken() { return '' } }))
+    await expect(publish(site, archive, signal, { ...authority, async getAccessToken() { return '' } }))
       .rejects.toMatchObject({ reason: 'forbidden' })
     expect(fetch).toHaveBeenCalledTimes(2)
     let changed = false
@@ -166,7 +167,7 @@ describe('STS publication', () => {
       changed = true
       return grant(filenameOf(init))
     })
-    await expect(publish(site, messages, signal, { ...authority, check() { if (changed) throw new ShareFailure('changed') } }))
+    await expect(publish(site, archive, signal, { ...authority, check() { if (changed) throw new ShareFailure('changed') } }))
       .rejects.toMatchObject({ reason: 'changed' })
     expect(fetch).toHaveBeenCalledTimes(5)
   })
@@ -174,14 +175,14 @@ describe('STS publication', () => {
   it.each([409, 403, 503, 201])('never retries a failed or ambiguous PUT (HTTP %s)', async (status) => {
     const fetch = transport().mockImplementationOnce(async (_, init) => grant(filenameOf(init)))
       .mockResolvedValueOnce(new Response('upstream detail', { status }))
-    await expect(publish(site, messages, signal, authority)).rejects.toMatchObject({ reason: 'upload_failed' })
+    await expect(publish(site, archive, signal, authority)).rejects.toMatchObject({ reason: 'upload_failed' })
     expect(fetch).toHaveBeenCalledTimes(4)
   })
 
   it('withholds the link after an unverified write', async () => {
     const fetch = transport().mockImplementationOnce(async (_, init) => grant(filenameOf(init)))
       .mockResolvedValueOnce(new Response(null)).mockResolvedValueOnce(new Response('different bytes'))
-    await expect(publish(site, messages, signal, authority)).rejects.toMatchObject({ reason: 'unverified' })
+    await expect(publish(site, archive, signal, authority)).rejects.toMatchObject({ reason: 'unverified' })
     expect(fetch).toHaveBeenCalledTimes(5)
   })
 })

@@ -37,7 +37,7 @@ async function post(operation: 'prepare' | 'publish', body: object, signal: Abor
     method: 'POST',
     credentials: 'same-origin',
     redirect: 'error',
-    headers: { 'content-type': 'application/json', 'x-insight-share': '1' },
+    headers: { 'content-type': 'application/json', 'x-insight-share': 'session-zip' },
     body: JSON.stringify(body),
     signal,
   })
@@ -54,6 +54,34 @@ async function copyLink(url: string): Promise<boolean> {
   } catch {
     return false
   }
+}
+
+function ShareLink({ url, copied, t }: { url: string; copied: boolean; t: Props['t'] }) {
+  const input = useRef<HTMLInputElement>(null)
+  const [status, setStatus] = useState<'copied' | 'manual' | 'copyFailed'>(copied ? 'copied' : 'manual')
+  const [showCopied, setShowCopied] = useState(false)
+  useEffect(() => {
+    if (!showCopied) return
+    const timeout = setTimeout(() => { setShowCopied(false) }, 1500)
+    return () => { clearTimeout(timeout) }
+  }, [showCopied])
+
+  const copy = async () => {
+    const success = await copyLink(url)
+    setStatus(success ? 'copied' : 'copyFailed')
+    setShowCopied(success)
+    if (!success) input.current?.select()
+  }
+
+  return (
+    <>
+      <p role="status">{t(status)}</p>
+      <div className="session-share-link">
+        <input ref={input} readOnly value={url} aria-label={t('manual')} onFocus={(event) => { event.currentTarget.select() }} />
+        <button type="button" onClick={() => { void copy() }}>{showCopied ? t('copyDone') : t('copy')}</button>
+      </div>
+    </>
+  )
 }
 
 function ShareButton(props: Props) {
@@ -134,8 +162,7 @@ function ShareAction({ sessionId, t }: Props) {
         {state.kind === 'working' && <p role="status">{t('working')}</p>}
         {state.kind === 'result' && (
           <>
-            <p role="status">{state.copied ? t('copied') : t('manual')}</p>
-            <input readOnly value={state.url} aria-label={t('manual')} onFocus={(event) => { event.currentTarget.select() }} />
+            <ShareLink url={state.url} copied={state.copied} t={t} />
             <div className="session-share-actions"><button type="button" onClick={stop}>{t('close')}</button></div>
           </>
         )}

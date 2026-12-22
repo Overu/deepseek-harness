@@ -5,10 +5,10 @@ import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-session-query'
 import type {} from '@insight-ai/desktop-integration/host'
-import { SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import { ShareFailure } from './failure.ts'
 import { publish, resolveSite, type Config } from './site.ts'
-import { shareMessages } from './transcript.ts'
+import { captureSession, exportSession } from './transcript.ts'
 
 export type { Config }
 /** Cordis plugin identity. */
@@ -23,7 +23,7 @@ function json(value: object, status = 200) {
 interface Ticket {
   scope: string
   sessionId: SessionId
-  cursor: number
+  counts: ReadonlyMap<SessionId, number>
   expires: number
 }
 
@@ -43,7 +43,8 @@ export function apply(ctx: Context, config: Config): void {
   async function handle(request: Request, operation: 'prepare' | 'publish') {
     if (!site || !enabled()) throw new ShareFailure('unavailable')
     const identity = ctx.get('insightAccount')
-    if (request.headers.get('x-insight-share') !== '1'
+    // A client that disclosed only a text snapshot cannot confirm a full Session ZIP.
+    if (request.headers.get('x-insight-share') !== 'session-zip'
       || request.headers.get('content-type')?.split(';')[0] !== 'application/json') throw new ShareFailure('forbidden')
     const body: unknown = await request.json()
     if (!body || typeof body !== 'object' || !('sessionId' in body) || typeof body.sessionId !== 'string'
@@ -57,9 +58,8 @@ export function apply(ctx: Context, config: Config): void {
       signal.throwIfAborted()
       if (account() !== scope) throw new ShareFailure('changed')
     }
-    const observe = () => ctx.sessionQuery.observeSession(sessionId, { signal, projectionMode: 'none' })
     if (operation === 'prepare') {
-      using cut = await observe()
+      const counts = await captureSession(ctx, sessionId, signal)
       check()
       for (const [id, entry] of tickets) {
         if (entry.expires <= Date.now()) tickets.delete(id)
@@ -67,7 +67,7 @@ export function apply(ctx: Context, config: Config): void {
       const oldest = tickets.keys().next()
       if (tickets.size >= 128 && !oldest.done) tickets.delete(oldest.value)
       const ticket = randomBytes(24).toString('base64url')
-      tickets.set(ticket, { sessionId, scope, cursor: cut.cursor, expires: Date.now() + site.ticketLifetimeMs })
+      tickets.set(ticket, { sessionId, scope, counts, expires: Date.now() + site.ticketLifetimeMs })
       return json({ ticket })
     }
     if (!('ticket' in body) || typeof body.ticket !== 'string') throw new ShareFailure('invalid')
@@ -77,15 +77,9 @@ export function apply(ctx: Context, config: Config): void {
     if (entry.sessionId !== sessionId || entry.scope !== scope) throw new ShareFailure('changed')
     pending.add(sessionId)
     try {
-      using cut = await observe()
-      if (cut.cursor !== entry.cursor) throw new ShareFailure('changed')
-      const live = ctx.sessions.get(sessionId)
-      if (live && ctx.agents.turnBoundaryOf(live).openTurnStartSeq !== null) throw new ShareFailure('busy')
-      // Export the actual message payloads at this cursor, including the inherited prefix.
-      const events = await cut.data.readEvents(undefined, SessionLogOffset(cut.cursor + 1))
-      if (events.length !== cut.cursor + 1) throw new ShareFailure('changed')
+      const archive = await exportSession(ctx, sessionId, entry.counts, signal)
       check()
-      const url = await publish(site, shareMessages(events), signal, identity && {
+      const url = await publish(site, archive, signal, identity && {
         check,
         async getAccessToken(requestSignal) {
           check()

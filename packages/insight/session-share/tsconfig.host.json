@@ -30,7 +30,9 @@
   ],
   "include": [
     "src/index.ts",
+    "src/archive.ts",
     "src/host",
+    "src/viewer",
     "src/config/*.json"
   ]
 }

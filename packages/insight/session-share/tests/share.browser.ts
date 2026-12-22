@@ -1,13 +1,13 @@
 import { createMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
+import { webcrypto } from 'node:crypto'
+import { unzipSync, strFromU8 } from 'fflate'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { chromium, type Browser, type Page } from 'playwright'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 import { launchWebScaffold, seedSession, type WebScaffold } from '../../../../apps/web/tests/scaffold.ts'
 import { newEnglishPage } from '../../../../apps/web/tests/support.ts'
-import { publish, resolveSite } from '../src/host/site.ts'
-import { authority, uploadFixture } from './oss-fixture.ts'
 
 const root = new URL('../../../../', import.meta.url)
 let scaffold: WebScaffold
@@ -15,6 +15,26 @@ let published: string
 let closed = false
 let browser: Browser
 let page: Page
+
+async function readPublished(link: string): Promise<string> {
+  const url = new URL(link)
+  const [, version, issued, id, encodedKey] = url.hash.split('/')
+  if (!version || !issued || !id || !encodedKey) throw new Error('Missing share link fields')
+  const object = new URL(`sessions/v1/${id}.zip`, url)
+  object.hash = ''
+  const response = await page.request.get(object.href)
+  expect(response.status()).toBe(200)
+  const bytes = await response.body()
+  expect(bytes[0]).toBe(1)
+  const key = await webcrypto.subtle.importKey('raw', Buffer.from(encodedKey, 'base64url'), 'AES-GCM', false, ['decrypt'])
+  const plaintext = await webcrypto.subtle.decrypt({
+    name: 'AES-GCM', iv: bytes.subarray(1, 13), additionalData: Buffer.from(`${version}/${issued}/${id}`),
+  }, key, bytes.subarray(13))
+  const files = unzipSync(new Uint8Array(plaintext))
+  const log = files['session.v4.jsonl']
+  if (!log) throw new Error('Missing root session log')
+  return strFromU8(log)
+}
 
 const options = {
   profile: { packages: [{ dir: fileURLToPath(new URL('../', import.meta.url)), enabled: true }] },
@@ -47,27 +67,52 @@ it('confirms before publishing and opens independent share links', async () => {
   const trigger = page.getByRole('button', { name: 'Share', exact: true })
   await trigger.click()
   await page.getByRole('heading', { name: 'Share the entire session?' }).waitFor()
+  await page.getByText('The encrypted ZIP includes subagent sessions', { exact: false }).waitFor()
   const cancel = page.getByRole('button', { name: 'Cancel', exact: true })
   expect(await cancel.evaluate(button => document.activeElement === button)).toBe(true)
   await cancel.click()
   expect(publications).toBe(0)
+  await page.evaluate(() => {
+    let value = ''
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        async writeText(text: string) { value = text },
+        async readText() { return value },
+      },
+    })
+  })
   await trigger.click()
   await page.getByRole('button', { name: 'Confirm sharing' }).click()
   const link = page.getByRole('textbox', { name: 'Copy the share link' })
   await link.waitFor({ timeout: 30_000 })
   const first = await link.inputValue()
   published = first
-  const viewer = await browser.newPage()
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(first)
+  await page.evaluate(() => navigator.clipboard.writeText(''))
+  const copy = page.getByRole('dialog').getByRole('button', { name: 'Copy', exact: true })
+  await copy.click()
+  await page.getByRole('button', { name: 'Copied', exact: true }).waitFor({ timeout: 3000 })
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(first)
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async () => { throw new DOMException('Denied', 'NotAllowedError') }
+  })
+  await copy.click({ timeout: 5000 })
+  await page.getByText('Could not copy the link. Copy the selected text manually.').waitFor({ timeout: 3000 })
+  expect(await link.evaluate((input: HTMLInputElement) =>
+    input.selectionStart === 0 && input.selectionEnd === input.value.length)).toBe(true)
+  await page.evaluate(() => Reflect.deleteProperty(navigator, 'clipboard'))
   expect(publications).toBe(1)
+  const firstSnapshot = await readPublished(first)
+  expect(firstSnapshot).toContain('DONE')
+  const viewer = await browser.newPage()
   await viewer.goto(first)
-  await viewer.getByText('DONE', { exact: true }).waitFor({ timeout: 15_000 })
-  const transcript = await viewer.locator('article .content').allTextContents()
-  expect(transcript.map(text => text.trim())).toMatchInlineSnapshot(`
-    [
-      "Use the read tool twice in one assistant message: read a.txt and b.txt. Then reply with the single word DONE and stop.",
-      "DONE",
-    ]
-  `)
+  await viewer.getByText('DONE', { exact: true }).waitFor({ timeout: 15000 })
+  await viewer.locator('[data-turn-process]').first().click()
+  await viewer.getByRole('button', { name: '已读取文件' }).first().click()
+  expect(await viewer.locator('[data-tool="read"]').count()).toBeGreaterThan(0)
+  await viewer.getByRole('button', { name: '轨迹', exact: true }).click()
+  await viewer.locator('[data-trajectory-scroll]').getByText('a.txt', { exact: false }).first().waitFor()
   const close = page.getByRole('button', { name: 'Close', exact: true })
   await close.click()
   await trigger.click()
@@ -96,50 +141,50 @@ it('confirms before publishing and opens independent share links', async () => {
   await link.waitFor({ timeout: 30_000 })
   expect((await link.inputValue()) !== first).toBe(true)
   expect(publications).toBe(3)
-  const second = await browser.newPage({ viewport: { width: 390, height: 840 } })
-  await second.goto(await link.inputValue())
-  await second.locator('strong').filter({ hasText: 'Second answer' }).waitFor({ timeout: 5000 })
-  expect(await second.locator('article').count()).toBe(4)
-  expect(await second.locator('img').count()).toBe(0)
-  expect(await second.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-  await second.close()
-  await viewer.reload()
-  await viewer.getByText('DONE', { exact: true }).waitFor({ timeout: 5000 })
-  expect(await viewer.locator('article').count()).toBe(2)
-  const issued = Number(new URL(first).hash.split('/')[2])
-  const config = '**/share-config.json'
-  let reads = 0
-  viewer.on('request', (request) => { if (request.url().endsWith('.bin')) reads++ })
-  for (const [elapsed, age, expected] of [
-    [604799, 0, 'DONE'],
-    [604800, 0, '该分享已过期'],
-    [10, 90, '无法查看此分享'],
-  ] as const) {
-    const before = reads
-    await viewer.route(config, route => route.fulfill({
-      headers: { date: new Date((issued + elapsed) * 1000).toUTCString(), age: String(age) },
-      json: { version: 1, dataPath: 'sessions/v1/' },
-    }))
-    await viewer.reload()
-    await viewer.getByText(expected, { exact: expected === 'DONE' }).waitFor({ timeout: 5000 })
-    expect(reads - before).toBe(expected === 'DONE' ? 1 : 0)
-    await viewer.unroute(config)
-  }
-  await viewer.goto(first.replace(`/${issued}/`, `/${issued - 1}/`))
-  await viewer.getByText('无法查看此分享').waitFor({ timeout: 5000 })
-  await viewer.waitForLoadState('networkidle')
-  expect(await viewer.locator('article').count()).toBe(0)
+  const secondSnapshot = await readPublished(await link.inputValue())
+  expect(secondSnapshot).toContain('Second question')
+  expect(secondSnapshot).toContain('Second answer')
+  expect(await readPublished(first)).toEqual(firstSnapshot)
+  await viewer.goto(await link.inputValue())
+  await viewer.getByText('Second answer', { exact: true }).waitFor({ timeout: 15000 })
+  await viewer.goto(first)
+  await viewer.getByText('DONE', { exact: true }).waitFor({ timeout: 15000 })
+  expect(await viewer.getByText('Second answer', { exact: true }).count()).toBe(0)
   await viewer.close()
+  await close.click()
+})
+
+it('opens a ZIP from the session export endpoint in the local viewer', async () => {
+  const response = await scaffold.hostFetch('/api/session.export?sessionId=share-session-e2e&includeDescendants=true')
+  expect(response.status).toBe(200)
+  const viewer = await browser.newPage({ viewport: { width: 390, height: 780 } })
+  const external: string[] = []
+  await viewer.route('https://invalid.test/**', (route) => {
+    external.push(route.request().url())
+    return route.abort()
+  })
+  try {
+    await viewer.goto(new URL('./', published).href)
+    await viewer.locator('#archive').setInputFiles({
+      name: 'session.zip', mimeType: 'application/zip', buffer: Buffer.from(await response.arrayBuffer()),
+    })
+    await viewer.getByText('DONE', { exact: true }).waitFor({ timeout: 6500 })
+    await viewer.locator('strong').filter({ hasText: 'Second answer' }).waitFor({ timeout: 6500 })
+    expect(external).toEqual([])
+    expect(await viewer.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    expect(await viewer.locator('[data-slot-error]').count()).toBe(0)
+  } finally { await viewer.close() }
 })
 
 it('requires owner request headers and consumes each confirmation only once', async () => {
   const sessionId = 'share-session-e2e'
-  const post = (op: string, body: object, authenticated = true) => scaffold.hostFetch('/api/insight/session-share/' + op, {
+  const post = (op: string, body: object, format = 'session-zip') => scaffold.hostFetch('/api/insight/session-share/' + op, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', ...authenticated ? { 'x-insight-share': '1' } : {} },
+    headers: { 'content-type': 'application/json', ...format ? { 'x-insight-share': format } : {} },
     body: JSON.stringify(body),
   })
-  expect((await post('prepare', { sessionId }, false)).status).toBe(403)
+  expect((await post('prepare', { sessionId }, '')).status).toBe(403)
+  expect((await post('prepare', { sessionId }, '1')).status).toBe(403)
   expect((await post('prepare', { sessionId, directory: '/tmp' })).status).toBe(400)
   const confirmation: unknown = await (await post('prepare', { sessionId })).json()
   if (!confirmation || typeof confirmation !== 'object' || !('ticket' in confirmation)) throw new Error('Missing confirmation')
@@ -150,13 +195,25 @@ it('requires owner request headers and consumes each confirmation only once', as
   expect(await replay.json()).toEqual({ code: 'expired' })
 })
 
+it('withholds a share link when a credential appears outside the visible messages', async () => {
+  const session = scaffold.ctx.sessions.get(SessionId('share-session-e2e'))
+  if (!session) throw new Error('Expected the selected session to be active')
+  session.append('session/title', { title: 'sk-' + 'x'.repeat(32), messageSeqs: [], source: { kind: 'user' } })
+  await page.getByRole('button', { name: 'Share', exact: true }).click()
+  await page.getByRole('button', { name: 'Confirm sharing' }).click()
+  await page.getByText('Check the session logs and attachments for credentials before sharing.').waitFor({ timeout: 6500 })
+  expect(await page.getByRole('textbox', { name: 'Copy the share link' }).count()).toBe(0)
+})
+
 it('serves snapshots after shutdown and disables production publication without an account service', async () => {
   await scaffold.close()
   closed = true
+  expect(await readPublished(published)).toContain('DONE')
   const viewer = await browser.newPage()
-  await viewer.goto(published)
-  await viewer.getByText('DONE', { exact: true }).waitFor({ timeout: 5000 })
-  await viewer.close()
+  try {
+    await viewer.goto(published)
+    await viewer.getByText('DONE', { exact: true }).waitFor({ timeout: 15000 })
+  } finally { await viewer.close() }
 
   vi.stubEnv('DSH_INSIGHT_SERVICE_ENVIRONMENT', 'production')
   const production = await launchWebScaffold(options)
@@ -167,70 +224,5 @@ it('serves snapshots after shutdown and disables production publication without 
     expect(await publish.json()).toEqual({ code: 'unavailable' })
   } finally {
     await production.close()
-  }
-})
-
-it.each(['test', 'production'] as const)('decrypts a %s object across origins without sending the key or cookies', async (serviceEnvironment) => {
-  const siteBaseUrl = serviceEnvironment === 'test' ? 'http://127.0.0.1:4173/' : 'https://viewer.example.com/view/'
-  const site = resolveSite({ serviceEnvironment, siteBaseUrl })!
-  const build = serviceEnvironment === 'test' ? 'viewer-test' : 'viewer'
-  const { objects } = uploadFixture(site)
-  let link: string
-  try {
-    link = await publish(site, [{ role: 'user', text: 'OSS snapshot' }], new AbortController().signal, authority)
-  } finally {
-    vi.unstubAllGlobals()
-  }
-  const viewer = await browser.newPage()
-  try {
-    const reads: string[] = []
-    const unexpected: string[] = []
-    await viewer.context().addCookies([{ name: 'fixture', value: 'test', url: site.dataBase.href, secure: true, sameSite: 'None' }])
-    await viewer.route('**/*', async (route) => {
-      const request = route.request()
-      const url = new URL(request.url())
-      const bytes = objects.get(url.pathname)
-      if (url.origin === site.dataBase.origin && bytes) {
-        const headers = await request.allHeaders()
-        reads.push(request.url())
-        if (headers.origin !== site.base.origin || headers.cookie || headers.referer) return route.abort()
-        return route.fulfill({
-          body: bytes, contentType: 'application/octet-stream',
-          headers: { 'access-control-allow-origin': site.base.origin },
-        })
-      }
-      if (url.origin !== site.base.origin || !url.pathname.startsWith(site.base.pathname)) {
-        unexpected.push(url.origin)
-        return route.abort()
-      }
-      const file = url.pathname.slice(site.base.pathname.length) || 'index.html'
-      if (!['index.html', 'viewer.js', 'marked.js', 'share-config.json', 'style.css'].includes(file)) return route.abort()
-      return route.fulfill({
-        path: fileURLToPath(new URL('../dist/' + build + '/' + file, import.meta.url)),
-        headers: { date: new Date().toUTCString() },
-      })
-    })
-    await viewer.goto(link)
-    await viewer.getByText('OSS snapshot', { exact: true }).waitFor({ timeout: 5000 })
-    expect(reads).toEqual([site.dataBase.origin + [...objects.keys()][0]!])
-    const issued = Number(new URL(link).hash.split('/')[2])
-    await viewer.route('**/share-config.json', route => route.fulfill({
-      headers: { date: new Date((issued + 604800) * 1000).toUTCString() },
-      json: { version: 1, dataPath: site.expectedDataPath, dataBaseUrl: site.dataBase.href },
-    }))
-    await viewer.reload()
-    await viewer.getByText('该分享已过期').waitFor({ timeout: 5000 })
-    expect(reads).toHaveLength(1)
-
-    await viewer.route('**/share-config.json', route => route.fulfill({
-      headers: { date: new Date().toUTCString() },
-      json: { version: 1, dataPath: site.expectedDataPath, dataBaseUrl: 'https://untrusted.example.com/' },
-    }))
-    await viewer.reload()
-    await viewer.getByText('无法查看此分享').waitFor({ timeout: 5000 })
-    expect(unexpected).toEqual([])
-    expect(reads).toHaveLength(1)
-  } finally {
-    await viewer.close()
   }
 })

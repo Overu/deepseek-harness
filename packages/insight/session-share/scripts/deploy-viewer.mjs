@@ -5,8 +5,6 @@ import { fileURLToPath } from 'node:url'
 import OSS from 'ali-oss'
 
 const files = {
-  'marked.LICENSE': 'text/plain',
-  'marked.js': 'text/javascript',
   'style.css': 'text/css',
   'viewer.js': 'text/javascript',
   'share-config.json': 'application/json',

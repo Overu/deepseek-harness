@@ -17,7 +17,7 @@ if BASE.hostname != '127.0.0.1' or LOCAL:
 DATA = CONFIG['expectedDataPath']
 TEMP = Path(tempfile.gettempdir() if os.name == 'nt' else '/tmp').resolve()
 DIRECTORY = TEMP / 'insight-share' / 'site-root' / BASE.path.lstrip('/') / DATA
-ASSETS = {'index.html', 'share-config.json', 'viewer.js', 'marked.js', 'style.css'}
+ASSETS = {'index.html', 'share-config.json', 'viewer.js', 'style.css'}
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -27,7 +27,7 @@ class Handler(SimpleHTTPRequestHandler):
             relative = route[len(BASE.path):] or 'index.html'
             if relative in ASSETS:
                 return str(VIEWER / relative)
-            if LOCAL and re.fullmatch(re.escape(DATA) + r'[A-Za-z0-9_-]{22}\.bin', relative):
+            if LOCAL and re.fullmatch(re.escape(DATA) + r'[A-Za-z0-9_-]{22}\.zip', relative):
                 file = DIRECTORY / Path(relative).name
                 if not file.is_symlink() and file.is_file():
                     return str(file)

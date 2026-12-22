@@ -1,3 +1,4 @@
+import { zipSync, strToU8 } from 'fflate'
 import { mkdtemp, readdir, readFile, realpath, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -6,7 +7,7 @@ import { publish, resolveSite } from '../src/host/site.ts'
 
 let directory: string
 const signal = new AbortController().signal
-const messages = [{ role: 'user', text: 'test text' }] as const
+const archive = zipSync({ 'session.v4.jsonl': strToU8('confidential test text') }, { level: 0 })
 const config = { version: 1, dataPath: 'sessions/v1/' }
 const headers = () => ({ date: new Date().toUTCString() })
 
@@ -46,18 +47,18 @@ describe('directory publisher', () => {
       expect(file.includes('test text')).toBe(false)
       return new Response(file)
     })
-    const url = new URL(await publish(local(), messages, signal))
+    const url = new URL(await publish(local(), archive, signal))
     const [, version, issued, id, key] = url.hash.split('/')
     if (!id || !key) throw new Error('Missing snapshot ID or key')
-    expect(paths).toEqual(['/demo/share-config.json', '/demo/sessions/v1/' + id + '.bin'])
+    expect(paths).toEqual(['/demo/share-config.json', '/demo/sessions/v1/' + id + '.zip'])
     expect(url.pathname).toBe('/demo/')
-    const bytes = await readFile(join(directory, id + '.bin'))
+    const bytes = await readFile(join(directory, id + '.zip'))
     const secret = await crypto.subtle.importKey('raw', Buffer.from(key, 'base64url'), 'AES-GCM', false, ['decrypt'])
     const plaintext = await crypto.subtle.decrypt({
       name: 'AES-GCM', iv: bytes.subarray(1, 13), additionalData: Buffer.from([version, issued, id].join('/')),
     }, secret, bytes.subarray(13))
-    expect(JSON.parse(Buffer.from(plaintext).toString())).toEqual({ version: 1, messages })
-    expect(await readdir(directory)).toEqual([id + '.bin'])
+    expect(new Uint8Array(plaintext)).toEqual(archive)
+    expect(await readdir(directory)).toEqual([id + '.zip'])
   })
 
   it('does not write if the site disagrees on the path or returns a stale response', async () => {
@@ -67,7 +68,7 @@ describe('directory publisher', () => {
       Response.json(config),
     ]) {
       vi.stubGlobal('fetch', async () => response)
-      await expect(publish(local(), messages, signal)).rejects.toMatchObject({ reason: 'site_unavailable' })
+      await expect(publish(local(), archive, signal)).rejects.toMatchObject({ reason: 'site_unavailable' })
     }
     expect(await readdir(directory)).toEqual([])
   })
@@ -77,17 +78,15 @@ describe('directory publisher', () => {
       ? Response.json(config, { headers: headers() }) : new Response('<html></html>'))
     const link = join(directory, 'link')
     await symlink(directory, link, 'dir')
-    await expect(publish({ ...local(), directory: link }, messages, signal)).rejects.toMatchObject({ reason: 'write_failed' })
+    await expect(publish({ ...local(), directory: link }, archive, signal)).rejects.toMatchObject({ reason: 'write_failed' })
     expect(await readdir(directory)).toEqual(['link'])
-    await expect(publish(local(), messages, signal)).rejects.toMatchObject({ reason: 'unverified' })
+    await expect(publish(local(), archive, signal)).rejects.toMatchObject({ reason: 'unverified' })
   })
 
   it('rejects oversize exports before contacting the site', async () => {
     const fetch = vi.fn()
     vi.stubGlobal('fetch', fetch)
-    await expect(publish(local(), Array(10_001).fill(messages[0]), signal)).rejects.toMatchObject({ reason: 'too_large' })
-    await expect(publish(local(), [{ role: 'user', text: 'a'.repeat(8 * 1024 * 1024) }], signal))
-      .rejects.toMatchObject({ reason: 'too_large' })
+    await expect(publish(local(), new Uint8Array(64 * 1024 * 1024 + 1), signal)).rejects.toMatchObject({ reason: 'too_large' })
     expect(fetch).not.toHaveBeenCalled()
   })
 })
