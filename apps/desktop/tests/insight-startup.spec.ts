@@ -18,12 +18,12 @@ const fixture = vi.hoisted(() => {
       mainFrame: {}, send: vi.fn(), setWindowOpenHandler: vi.fn(),
       on: vi.fn((name: string, listener: (event: { preventDefault(): void }) => void) => { listeners.set(name, listener) }),
     },
-    loadFile: vi.fn(), isDestroyed: vi.fn(), destroy: vi.fn(), show: vi.fn(), focus: vi.fn(),
+    loadFile: vi.fn(), isDestroyed: vi.fn(), destroy: vi.fn(), show: vi.fn(), hide: vi.fn(), focus: vi.fn(),
     once: vi.fn((name: string, callback: () => void) => { callbacks.set(name, callback) }), on: vi.fn(),
   }
   return { handlers, callbacks, listeners, account, manager, window, subscriptions: [] as Array<(value: unknown) => void>,
     prepareHome: vi.fn(), credentialClear: vi.fn(), authFetch: vi.fn(), appActivate: vi.fn(), appQuit: vi.fn(),
-    showMessageBox: vi.fn(), insertMenu: vi.fn(), packaged: true }
+    showMessageBox: vi.fn(), insertMenu: vi.fn(), clearCache: vi.fn(), packaged: true }
 })
 
 vi.mock('electron', () => ({
@@ -48,7 +48,7 @@ vi.mock('electron', () => ({
       setPermissionCheckHandler: vi.fn(),
       closeAllConnections: vi.fn(),
       clearStorageData: vi.fn(),
-      clearCache: vi.fn(),
+      clearCache: fixture.clearCache,
     }),
   },
 }))
@@ -84,6 +84,7 @@ function reset(): void {
   fixture.prepareHome.mockReset(); fixture.credentialClear.mockReset(); fixture.authFetch.mockReset(); fixture.appQuit.mockReset()
   fixture.window.loadFile.mockReset().mockResolvedValue(undefined); fixture.window.isDestroyed.mockReset().mockReturnValue(false)
   fixture.window.destroy.mockReset(); fixture.window.show.mockReset(); fixture.window.focus.mockReset()
+  fixture.window.hide.mockReset(); fixture.clearCache.mockReset()
   fixture.window.webContents.send.mockReset()
   fixture.window.webContents.setWindowOpenHandler.mockReset(); fixture.window.webContents.on.mockClear(); fixture.window.once.mockClear()
   fixture.manager.current.mockReset().mockReturnValue({ kind: 'unauthenticated' })
@@ -119,7 +120,7 @@ async function authenticate(home: { kind: 'ready'; dshHome: string } | { kind: '
 }
 
 describe('Insight desktop login startup', () => {
-  it.each([true, false])('switches from the login screen only when local credentials clear (clears=%s)', async (clears) => {
+  it.each([true, false])('schedules a login switch before closing the last window (cleanup succeeds=%s)', async (clears) => {
     const cleanup = Promise.withResolvers<undefined>()
     fixture.manager.signOut.mockReturnValueOnce(cleanup.promise)
     const restart = vi.fn()
@@ -130,15 +131,36 @@ describe('Insight desktop login startup', () => {
     menu.click()
     await vi.waitFor(() => { expect(fixture.manager.signOut).toHaveBeenCalledOnce() })
     expect(restart).not.toHaveBeenCalled()
+    expect(fixture.window.destroy).not.toHaveBeenCalled()
     if (clears) cleanup.resolve(undefined)
     else cleanup.reject(new Error('credential cleanup failed'))
     await stopped
     if (clears) {
       expect(restart).toHaveBeenCalledOnce()
+      expect(restart).toHaveBeenCalledBefore(fixture.window.destroy)
+      expect(fixture.window.hide).toHaveBeenCalledBefore(fixture.clearCache)
+      expect(fixture.clearCache).toHaveBeenCalledBefore(restart)
       expect(restart.mock.calls[0]?.[0]).toHaveProperty('args', [...process.argv.slice(1), '--insight-rc-service-environment=test'])
     }
     else expect(restart).not.toHaveBeenCalled()
     expect(fixture.prepareHome).not.toHaveBeenCalled()
+  })
+
+  it('does not relaunch if the login window is destroyed during session cleanup', async () => {
+    const cleanup = Promise.withResolvers<undefined>()
+    fixture.clearCache.mockReturnValueOnce(cleanup.promise)
+    const restart = vi.fn()
+    const pending = prepareInsightDesktop(product, '0.2.0', () => {}, undefined, restart)
+    const stopped = expect(pending).rejects.toBeInstanceOf(InsightLoginClosedError)
+    await vi.waitFor(() => { expect(fixture.window.show).toHaveBeenCalledOnce() })
+    const menu = fixture.insertMenu.mock.calls[0]?.[1] as { click: () => void }
+    menu.click()
+    await vi.waitFor(() => { expect(fixture.clearCache).toHaveBeenCalledOnce() })
+    expect(restart).not.toHaveBeenCalled()
+    fixture.callbacks.get('closed')!()
+    cleanup.resolve(undefined)
+    await stopped
+    expect(restart).not.toHaveBeenCalled()
   })
 
   it('shows test as the default for an unpackaged Insight launch', async () => {
