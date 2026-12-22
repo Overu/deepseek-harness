@@ -1,0 +1,49 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/insight/session-share/README.md
+/:
+  en: 13dac5c2d68e3659
+  zh: 74f990e48e21299b
+/insight-ai-session-share:
+  en: 8f78566a79098fc8
+  zh: 75974155b1c9e3d5
+/insight-ai-session-share/summary:
+  en: a03c064086290f63
+  zh: 33fa1a74061e3343
+/insight-ai-session-share/table-of-contents:
+  en: 5d145eacc534ca33
+  zh: 0b68b789b8a852ba
+/insight-ai-session-share/run-locally:
+  en: 99b44b85e61dfa01
+  zh: fc745bd7bef33c92
+/insight-ai-session-share/deploy-to-oss:
+  en: cf3a3c662e43819b
+  zh: a7aeac91bc1a9ff8
+/insight-ai-session-share/data-and-expiry:
+  en: e6b96ea2778d67e0
+  zh: 348f957b3ea29e7e
+/insight-ai-session-share/verify:
+  en: 02a95a3ab079b1b9
+  zh: 0b707e689336b0d4
+/insight-ai-session-share/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/insight-ai-session-share/model-experience/session-snapshot:
+  en: 0cd9b1623513036e
+  zh: 4fb20e7e537121f9
+/insight-ai-session-share/model-experience/session-snapshot/what-the-model-sees:
+  en: a8386b56ce26b00d
+  zh: b4520791d4fb44f8
+/insight-ai-session-share/model-experience/session-snapshot/token-effect:
+  en: e1762ced340d9395
+  zh: fe06feb50109dbfd
+/insight-ai-session-share/model-experience/session-snapshot/kv-cache-effect:
+  en: fa1cb5429c9dbf17
+  zh: b64abd748cf9658d
+/insight-ai-session-share/known-limitations-and-deferred-work:
+  en: ad604c3f48c47840
+  zh: 63c7e72ce3adf0d5
+/insight-ai-session-share/known-limitations-and-deferred-work/dev-note:
+  en: 1a4bf7a6fc9091cf
+  zh: b33edfeb7996b569

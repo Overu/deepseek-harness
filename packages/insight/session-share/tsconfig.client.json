@@ -1,0 +1,36 @@
+{
+  "extends": "../../../tsconfig.base.client.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types",
+    "types": [
+      "node",
+      "react",
+      "client-build-environment",
+      "client-assets"
+    ]
+  },
+  "references": [
+    {
+      "path": "../../../vendor/cordis"
+    },
+    {
+      "path": "../../client/locale/tsconfig.client.json"
+    },
+    {
+      "path": "../../client/ui-conversation/tsconfig.client.json"
+    },
+    {
+      "path": "../../client/ui-slots/tsconfig.json"
+    },
+    {
+      "path": "../../core/session"
+    },
+    {
+      "path": "../../client/ui-renderer/tsconfig.json"
+    }
+  ],
+  "include": [
+    "src/client"
+  ]
+}

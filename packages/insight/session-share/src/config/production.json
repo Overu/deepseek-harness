@@ -1,0 +1,7 @@
+{
+  "siteBaseUrl": "https://desktop.insight-aigc.com/share/",
+  "dataBaseUrl": "https://desktop.insight-aigc.com/share/",
+  "expectedDataPath": "sessions/v1/",
+  "requestTimeoutMs": 30000,
+  "ticketLifetimeMs": 300000
+}

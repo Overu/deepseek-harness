@@ -67,6 +67,7 @@
     { "path": "packages/insight/prompt-enhance/tsconfig.host.json" },
     { "path": "packages/insight/canvas/tsconfig.host.json" },
     { "path": "packages/insight/media-upload/tsconfig.host.json" },
+    { "path": "packages/insight/session-share/tsconfig.host.json" },
     { "path": "packages/insight/skill-center/tsconfig.host.json" },
     { "path": "packages/insight/builtin-skill-extensions/tsconfig.json" },
     { "path": "./packages/boot/remote-config" },

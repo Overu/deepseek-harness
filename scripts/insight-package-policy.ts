@@ -5,6 +5,7 @@ export const INSIGHT_PRODUCT_PACKAGES: Readonly<Record<string, string>> = {
   'packages/insight/desktop-integration': '@insight-ai/desktop-integration',
   'packages/insight/canvas': '@insight-ai/desktop-canvas-plugin',
   'packages/insight/media-upload': '@insight-ai/desktop-media-upload-plugin',
+  'packages/insight/session-share': '@insight-ai/session-share',
   'packages/insight/memory-evolve': 'dsh-memory-evolve',
   'packages/insight/prompt-enhance': 'dsh-prompt-enhance',
   'packages/insight/product-analytics': '@insight-ai/product-analytics',
@@ -16,6 +17,7 @@ export const INSIGHT_PRODUCT_PACKAGES: Readonly<Record<string, string>> = {
 export const INSIGHT_PRODUCT_ROLES = {
   'packages/insight/canvas': { category: 'insight-product', reason: 'Required by the Insight distribution; the official Desktop composition remains unchanged.' },
   'packages/insight/media-upload': { category: 'insight-product', reason: 'Required authenticated attachment upload tool for the Insight Desktop distribution.' },
+  'packages/insight/session-share': { category: 'insight-product', reason: 'Built-in read-only conversation sharing for Insight Desktop.' },
   'packages/insight/memory-evolve': { category: 'insight-product', reason: 'Fixed private memory source for the Insight distribution.' },
   'packages/insight/prompt-enhance': { category: 'insight-product', reason: 'Fixed private composer enhancement source for the Insight distribution.' },
   'packages/insight/product-analytics': { category: 'insight-product', reason: 'Product event collection and authenticated OTLP delivery for the Insight distribution.' },
@@ -97,6 +99,7 @@ export const INSIGHT_PEER_EXPORTS = {
   '@deepseek-ai/dsh-home-paths': ['resolveAgentsHome'],
   // Insight plugins share the installed account and proxy error classes and deployment settings.
   '@insight-ai/desktop-integration/host': [
+    'InsightHttpClient', 'InsightRequestNotSentError',
     'InsightAccountAccessError', 'InsightSkillProxyError', 'createInsightSkillProxyRequest',
     'desktopServiceEnvironment', 'skillProxyServiceBaseUrl', 'uploadCenterServiceBaseUrl',
   ],
@@ -111,7 +114,7 @@ export const INSIGHT_PRESET_FILES = [
 /** Reviewed, stateless ID constructors and storage descriptors used by private plugins. */
 const safeExports = {
   '@deepseek-ai/dsh-llm': ['ReasoningEffortId'],
-  '@deepseek-ai/dsh-session': ['SessionId'],
+  '@deepseek-ai/dsh-session': ['SessionId', 'isAppendSurfaceEvent'],
   '@deepseek-ai/dsh-attachment': ['AttachmentId'],
   '@deepseek-ai/dsh-storage-domain': ['domainTable'],
 } as const

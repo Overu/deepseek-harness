@@ -17,6 +17,7 @@ const requiredBundles = [
   ['@insight-ai/desktop-integration', 'packages/insight/desktop-integration'],
   ['@insight-ai/desktop-canvas-plugin', 'packages/insight/canvas'],
   ['@insight-ai/desktop-media-upload-plugin', 'packages/insight/media-upload'],
+  ['@insight-ai/session-share', 'packages/insight/session-share'],
   ['dsh-memory-evolve', 'packages/insight/memory-evolve'],
   ['dsh-prompt-enhance', 'packages/insight/prompt-enhance'],
   ['@insight-ai/skill-center', 'packages/insight/skill-center'],
