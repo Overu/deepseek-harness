@@ -103,7 +103,7 @@ function reset(): void {
 }
 
 beforeEach(reset)
-afterEach(() => { vi.clearAllMocks() })
+afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks() })
 
 async function begin() {
   const pending = prepareInsightDesktop(product, '0.2.0', () => {})
@@ -121,6 +121,7 @@ async function authenticate(home: { kind: 'ready'; dshHome: string } | { kind: '
 
 describe('Insight desktop login startup', () => {
   it.each([true, false])('schedules a login switch before closing the last window (cleanup succeeds=%s)', async (clears) => {
+    vi.stubGlobal('process', { ...process, platform: 'win32' })
     const cleanup = Promise.withResolvers<undefined>()
     fixture.manager.signOut.mockReturnValueOnce(cleanup.promise)
     const restart = vi.fn()
@@ -146,7 +147,30 @@ describe('Insight desktop login startup', () => {
     expect(fixture.prepareHome).not.toHaveBeenCalled()
   })
 
+  it.each([true, false])('switches through Launch Services only for a packaged Mac app (packaged=%s)', async (packaged) => {
+    fixture.packaged = packaged
+    const bundle = '/Applications/因赛 AI.app'
+    const flag = '--insight-rc-service-environment='
+    vi.stubGlobal('process', { ...process, platform: 'darwin', resourcesPath: `${bundle}/Contents/Resources`,
+      argv: ['desktop', `${flag}production`, '--lang=zh-CN', `${flag}test`] })
+    const restart = vi.fn()
+    const pending = prepareInsightDesktop(product, '0.2.0', () => {}, undefined, restart)
+    const stopped = expect(pending).rejects.toBeInstanceOf(InsightLoginClosedError)
+    await vi.waitFor(() => { expect(fixture.window.show).toHaveBeenCalledOnce() })
+    const menu = fixture.insertMenu.mock.calls[0]?.[1] as { click: () => void }
+    menu.click()
+    await stopped
+    if (packaged) {
+      expect(restart).toHaveBeenCalledExactlyOnceWith({
+        execPath: '/usr/bin/open', args: ['-n', '-a', bundle, '--args', '--lang=zh-CN', `${flag}test`],
+      })
+    } else {
+      expect(restart).toHaveBeenCalledExactlyOnceWith({ args: ['--lang=zh-CN', `${flag}production`] })
+    }
+  })
+
   it('does not relaunch if the login window is destroyed during session cleanup', async () => {
+    vi.stubGlobal('process', { ...process, platform: 'darwin', resourcesPath: '/Applications/因赛AI.app/Contents/Resources' })
     const cleanup = Promise.withResolvers<undefined>()
     fixture.clearCache.mockReturnValueOnce(cleanup.promise)
     const restart = vi.fn()
