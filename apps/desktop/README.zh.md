@@ -191,7 +191,7 @@ macOS 和 Linux 从图形界面启动的程序只继承会话管理器提供的�
 
 安装后的 Insight 在埋点启动前将[采集配置](../../packages/insight/product-analytics/README.zh.md#use-this-package)写入主进程环境。Host、登录 shell 和其他子进程可以继承这些值。
 
-Insight 使用独立的 Host 通道请求当前账号凭据。[Insight profile 准备](../../packages/insight/desktop-integration/README.zh.md)在初始化前后持有同一把 profile 锁。Host 启动前必须完成登录，账号退出或 Host 关闭时取消尚未完成的请求。在内部 RC 版本的登录页切换环境时，客户端会隐藏登录窗口，清除本地登录状态，在关闭窗口前安排重启。所选环境仅对这次重启生效。工作区主题加载前，Insight 独立登录窗口会为协议复选框加载 DSH 默认对勾图标。Insight 通过独立适配器使用签名的正式版和内测版更新源，工作区不提供官方渠道选择。 `insight-workspace-account.ts` 协调退出与凭据过期，`insight-preload-workspace.ts` 仅向受信任的工作区主帧公开账号操作。
+Insight 使用独立的 Host 通道请求当前账号凭据。[Insight profile 准备](../../packages/insight/desktop-integration/README.zh.md)在初始化前后持有同一把 profile 锁。Host 启动前必须完成登录，账号退出或 Host 关闭时取消尚未完成的请求。在内部 RC 版本的登录页切换环境时，客户端会隐藏登录窗口，清除本地登录状态，在关闭窗口前安排重启。所选环境仅对这次重启生效。macOS 上的 RC 安装版通过启动服务（Launch Services）切换环境，避免旧实例退出时系统一并终止新登录页的渲染进程。工作区主题加载前，Insight 独立登录窗口会为协议复选框加载 DSH 默认对勾图标。Insight 通过独立适配器使用签名的正式版和内测版更新源，工作区不提供官方渠道选择。 `insight-workspace-account.ts` 协调退出与凭据过期，`insight-preload-workspace.ts` 仅向受信任的工作区主帧公开账号操作。
 
 <a id="insight-bundled-skills"></a>
 
