@@ -1,5 +1,7 @@
 /** Internal RC controls for changing the environment for a single launch. */
-import { app, dialog, Menu, MenuItem } from 'electron'
+import { posix } from 'node:path'
+import { app, dialog, Menu, MenuItem, type RelaunchOptions } from 'electron'
+import type { AuthEnvironment } from '@insight-ai/desktop-integration/protocol'
 import { resolveAuthEnvironment } from '@insight-ai/desktop-integration/desktop'
 import type { InsightDeveloperControls } from './insight-developer.ts'
 
@@ -14,6 +16,14 @@ const zh = {
 
 function ordinaryRelaunchArguments(): string[] {
   return process.argv.slice(1).filter(argument => !argument.startsWith(ENVIRONMENT_ARGUMENT))
+}
+
+function environmentRelaunchOptions(target: AuthEnvironment): RelaunchOptions {
+  const args = [...ordinaryRelaunchArguments(), `${ENVIRONMENT_ARGUMENT}${target}`]
+  if (process.platform !== 'darwin' || !app.isPackaged) return { args }
+  // Launch Services keeps the new renderer out of the previous app's subprocess cleanup.
+  const bundle = posix.resolve(process.resourcesPath, '../..')
+  return { execPath: '/usr/bin/open', args: ['-n', '-a', bundle, '--args', ...args] }
 }
 
 /** Whether this bundle includes the internal RC implementation. */
@@ -48,7 +58,7 @@ export const insightDeveloper: InsightDeveloperControls = {
         buttons: [zh.cancel, zh.switchTo(zh.environment[target])], defaultId: 0, cancelId: 0,
       })
       if (response === 1 && !window.isDestroyed()) {
-        await switchEnvironment({ args: [...ordinaryRelaunchArguments(), `${ENVIRONMENT_ARGUMENT}${target}`] })
+        await switchEnvironment(environmentRelaunchOptions(target))
       }
     }
     return [{ label: zh.menu, click: () => { void show().catch(report) } }]
