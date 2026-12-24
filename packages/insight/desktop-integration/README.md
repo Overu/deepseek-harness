@@ -16,6 +16,7 @@ Insight Desktop uses this private bundle for product branding, authentication be
 - [Use this package](#use-this-package)
 - [Understand the implementation](#understand-the-implementation)
 - [Business services](#business-services)
+  - [Model permission checks for DSH upgrades](#model-permission-checks-for-dsh-upgrades)
 - [Desktop updates](#desktop-updates)
 - [Further Exploration](#further-exploration)
 - [Model Experience](#model-experience)
@@ -77,7 +78,7 @@ When `DSH_INSIGHT_ANALYTICS_OTLP_URL` and `DSH_INSIGHT_ANALYTICS_AUTHORIZATION` 
 
 The Host service validates request and response fields, provides tokens and authenticated account facts through the same IPC channel, limits concurrent requests, applies a deadline, and cancels pending requests when the caller aborts or the IPC channel closes. The Insight credential channel implements the upstream Desktop Host channel through a minimal IPC interface and accepts requests only from the current Host child; shutdown or replacement discards late responses. Sign-out revokes new account access, hides the workspace, stops account-owned resources, clears authentication, and relaunches into the login gate only after shutdown completes.
 
-Each model attempt sends a fresh random `traceid` request header. Non-cancelled model failures retain the same `traceId` in their Session-visible failure message so gateway logs can correlate failed attempts and retries. Successful trace IDs are available to gateway logs through the request header.
+Each model attempt sends a fresh random `traceid` request header. Diagnostics retain the same `traceId` for failed attempts except cancellation and model access denials. The Gateway can correlate each attempt using its request header.
 
 Non-cancelled Gateway failures retain a redacted diagnostic in their existing Session-visible LLM failure message. It distinguishes Main account-token retrieval from model request or stream failures and includes only structured source, code, errno, syscall, or HTTP-status facts when available. It excludes credentials, headers, prompts, request and response bodies, URLs, and Session identifiers. PiAi may discard an upstream cause, so a generic transport failure cannot always be narrowed further.
 
@@ -118,7 +119,31 @@ The Gateway supports `openai-completions`, `openai-responses`, and `anthropic-me
 
 Each model may declare `default_reasoning_effort`, which must belong to its `reasoning_efforts`. The picker displays that level instead of `Default`, and requests without an explicit effort use it. Omission preserves provider-default behavior and the `Default` choice for models with reasoning levels. An invalid default rejects the directory without replacing the last successful directory.
 
-Refreshing the model list fetches a new directory. Model resolution and preparation use the latest successful directory, and each prepared request retains its directory even if a refresh completes before dispatch. Failed refreshes do not replace the last successful directory. The startup default remains selected until the user chooses another model; if the Gateway withdraws that model, choose an available model from the picker.
+The picker and `/model` share the signed-in account's directory in Gateway order. The Host loads the directory at sign-in and refreshes it immediately on a confirmed access denial. Set `modelCatalogRefreshSeconds` in `cordis.patch.yml` to a whole number of seconds from 1 to 2147483. The default is 300 seconds. Profiles with only the old `modelCatalogRefreshMs` field use this default. A failed refresh preserves the last valid directory with denied models removed. A new Session uses the saved model and effort while available, otherwise the first tool-capable streaming model. The saved preference remains intact. A recorded Session selection stays fixed until the user chooses another model.
+
+The Gateway checks each actual request. For a selection missing from the directory, the Host resolves historical aliases and uses `POST /v1/models/check-access` when needed. Only a 403 marked `X-Insight-Model-Access: denied` confirms a model permission denial. The composer keeps unsent drafts and attachments while the user picks another model. If the prompt was already admitted, the conversation retains the submitted history. Select another model and continue manually. The Host never resends the prompt or recreates the draft automatically.
+
+DSH may check an explicit subagent model or image capability before queuing input. After a denied turn, an inactive subagent with an empty inbox can switch models directly. If unprocessed input is still queued, DSH preserves it and rejects the switch with `CONTINUATION_UNAVAILABLE`. Resume the subagent to process pending input before switching. The plugin never wakes the subagent or clears its inbox automatically.
+
+<a id="model-permission-checks-for-dsh-upgrades"></a>
+### Model permission checks for DSH upgrades
+
+When merging an upstream release, compare each DSH interface with its Insight caller. The Gateway authorizes each request. The desktop relies on these interfaces to update available models, prompt for a new selection, and preserve conversation content.
+
+| DSH entry point | Insight caller | What to verify after an upgrade | Regression tests |
+| --- | --- | --- | --- |
+| `streamSimple` and `onResponse` in [`PiAiAdapter`](../../llm/llm-pi-ai/src/adapter.ts) | [`trackGatewayResponse`](src/host/gateway-response.ts) | Preserve the original callback and read the final status and headers separately for each request. Across all three protocols, only a 403 marked `X-Insight-Model-Access: denied` signals lost access. An ordinary 403 must leave the model visible. | [Concurrency and retries](tests/gateway-response.spec.ts), [protocols and denials](tests/model-gateway.spec.ts) |
+| [`llm/models-updated` forwarding](../../api/remotes/src/remote-events.ts) and [client subscription](../../client/ui-model-selection/src/client/service.ts) | [`notifyAccessChange`](src/host/model-gateway.ts) | Both the picker and `/model` must reflect catalog changes. A confirmed denial immediately removes the model and its aliases. A late response from an earlier poll must not restore them. | [Host refresh](tests/model-gateway.spec.ts), [picker refresh](../../client/ui-model-selection/tests/browser-plugin.client.spec.ts) |
+| [`modelDirectories.directoryFor`](../../client/ui-model-selection/src/client/service.ts) and [directory state](../../client/ui-model-selection/src/client/directory.ts) | [`syncSelection`](src/client/model-access.ts) | Ask the Host about the Gateway model in `current` only when `status` is `ready` and `routable` is `false`. A loading directory, historical alias, or failed lookup alone cannot establish denial. | [Directory and aliases](tests/model-access.client.spec.ts) |
+| [`connection.rpc.handle` and `call`](../../client/connection/src/rpc.ts) | [Host registration](src/host/index.ts), [client query](src/client/model-access.ts), [channel constants](src/shared/model-access.ts) | Only the workspace owner may call `access` on `/insight-models`. Block sending only on a successful RPC result of `denied`. Ignore late replies to cancelled checks after a model switch or Session close. | [Caller identity](tests/model-gateway.spec.ts), [cancellation and late replies](tests/model-access.client.spec.ts) |
+| [`conversation.blocks`](../../client/ui-conversation/src/client/input/blocks.ts) | [`syncBlock`](src/client/model-access.ts) | Block sending per Session while keeping the draft, attachments, and picker available. When access returns or the user selects an available model, clear only the block this plugin set. | [Composer and Session isolation](tests/model-access.client.spec.ts) |
+| [`PreparedAdapterCall`](../../llm/llm/src/index.ts) and the [Agent loop](../../core/agent-loop/src/agent.ts) | [`prepare` and `streamWithLifetime`](src/host/model-gateway.ts) | Verify that `prepareCall` runs before the loop records `user/message` and calls `stream`. Return a denial for queued input through the stream. Throwing earlier can lose the message and image. Changing models must not resend the prompt. | [Image history and manual continuation](tests/model-access-session.spec.ts) |
+
+**Desktop integration check.** The tests above simulate the Gateway or remote events. In the test environment, open an Astra Session and a DeepSeek Session with the same account. Leave a draft with an image in the Astra Session. Revoke Astra access for that account. After the catalog refreshes, verify that both lists hide Astra and only the Astra Session prompts for a new model. Select DeepSeek and confirm that the draft and image remain and no new inference request starts until the user sends the message.
+
+**Send before the catalog refreshes.** Restore access and wait for Astra to reappear. Select Astra, revoke access again, and immediately send a message with an image. If the message entered the queue, verify that `MODEL_ACCESS_DENIED` immediately removes Astra from the list and that history contains the message and image exactly once. Check subagents with explicit and inherited models, distinguishing rejection before admission from failure after admission. For an inactive subagent with pending input, check the switching restriction against the [subagent continuation tests](../../subagent/subagent/tests/continuation.spec.ts).
+
+### Enterprise search and skill proxy
 
 The Host mounts an Insight enterprise search provider through DSH's public Web registry. Each search sends the current Insight account token as `Authorization: Bearer` and `x-api-key` to the enterprise Gateway's `/messages` endpoint. The provider’s `authorize` callback accepts only the configured Gateway endpoint and forwards the search cancellation signal to the token request. Shutdown unregisters the provider, aborts admitted work, and waits for it before the account service is released.
 

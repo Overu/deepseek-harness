@@ -1,5 +1,6 @@
 /** Managed Insight Gateway models backed by the Desktop Main-owned account token. */
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import z from 'zod'
 import { InMemoryCredentialStore } from '@earendil-works/pi-ai'
 import type { Api, Model, Provider, ProviderStreams, ThinkingLevelMap } from '@earendil-works/pi-ai'
@@ -8,14 +9,13 @@ import { openAIResponsesApi } from '@earendil-works/pi-ai/api/openai-responses.l
 import { anthropicMessagesApi } from '@earendil-works/pi-ai/api/anthropic-messages.lazy'
 import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
 import type { Context } from '@deepseek-ai/cordis'
-import { HarnessError, LlmAdapter, LlmError, resolveImageAttachmentAccess } from '@deepseek-ai/dsh-llm'
+import { HarnessError, LlmAdapter, LlmError, ReasoningEffortId, resolveImageAttachmentAccess } from '@deepseek-ai/dsh-llm'
 import type {
   GenerateOptions,
   LlmModelInfo,
   LlmProviderInfo,
   LlmResolvedModelInfo,
   PreparedAdapterCall,
-  ReasoningEffortId,
   ResolvedRetryPolicy,
   StreamChunk,
 } from '@deepseek-ai/dsh-llm'
@@ -32,9 +32,15 @@ import type { AuthEnvironment } from '../shared/auth-contracts.ts'
 import { InsightHttpClient, InsightRequestNotSentError } from '../shared/http-client.ts'
 import { desktopServiceEnvironment } from '../shared/service-environment.ts'
 import { InsightAccountAccessError } from './account-service.ts'
+import { trackGatewayResponse } from './gateway-response.ts'
 
 /** The fixed provider route exposed by Insight Desktop. */
 export const INSIGHT_MODEL_PROVIDER = 'yinsai-gateway'
+
+const accessDenied = {
+  code: 'MODEL_ACCESS_DENIED', status: 403, message: '当前模型已无使用权限，请重新选择模型',
+} as const
+const accessResponse = z.object({ allowed: z.literal(true), model: z.string().min(1) })
 
 const reasoningEffortSchema = z.enum(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
 
@@ -212,6 +218,9 @@ export class InsightGatewayAdapter extends LlmAdapter {
   private readonly defaults = resolveAdapterOptions({})
   private catalog: GatewayCatalog | undefined
   private refreshGeneration = 0
+  private refreshTimer?: ReturnType<typeof setInterval>
+  private refresh: { afterDenial: boolean; promise: Promise<GatewayCatalog> } | undefined
+  private readonly denied = new Set<string>()
   private readonly options: Omit<PiAiAdapterOptions, 'profiles' | 'resolveApiKey'>
   private readonly accountFailures = new WeakSet<Error>()
   private readonly lifetime = new AbortController()
@@ -221,7 +230,7 @@ export class InsightGatewayAdapter extends LlmAdapter {
   private closing: Promise<void> | undefined
 
   constructor(
-    ctx: Context,
+    private readonly ctx: Context,
     private readonly environment: AuthEnvironment,
     account: { getAccessToken(signal?: AbortSignal): Promise<string> },
     private readonly imageOffloadCountQuantum: number,
@@ -296,17 +305,148 @@ export class InsightGatewayAdapter extends LlmAdapter {
   override async listModels(provider: string, signal?: AbortSignal): Promise<readonly LlmModelInfo[]> {
     this.assertOpen()
     this.assertProvider(provider)
-    const catalog = await this.track(this.loadCatalog(this.requestSignal(signal)))
+    const requestSignal = this.requestSignal(signal)
+    // A live Host owns refreshes. Selector reads after an update reuse the published generation.
+    const catalog = await this.track(this.refreshTimer === undefined
+      ? this.loadCatalog(requestSignal) : this.catalogFor(requestSignal))
     return catalog.models.map(model => ({
       provider, id: model.id, name: model.name + (model.mock ? ' [Mock]' : ''), inputModalities: model.input_modalities,
     }))
+  }
+
+  /**
+   * Refresh the signed-in account's directory independently of the number of open sessions.
+   * @param intervalMs - Validated interval for the active desktop profile.
+   */
+  startCatalogRefresh(intervalMs: number): void {
+    this.assertOpen()
+    if (this.refreshTimer !== undefined) return
+    this.refreshTimer = setInterval(() => this.refreshInBackground(false), intervalMs)
+    this.refreshTimer.unref()
+  }
+
+  /**
+   * Distinguish a hidden alias or a service outage from a confirmed permission denial.
+   * @param model - Session model ID or alias missing from the selector.
+   * @param signal - Cancellation when the active selection changes.
+   * @returns A display hint only. The Gateway checks each actual request.
+   */
+  async selectionAccess(model: string, signal: AbortSignal): Promise<'allowed' | 'denied' | 'unknown'> {
+    this.assertOpen()
+    signal.throwIfAborted()
+    if (this.catalog?.byId.has(model)) return 'allowed'
+    if (this.denied.has(model)) return 'denied'
+    try {
+      await this.track(this.verifyAccess(model, this.requestSignal(signal)))
+      return 'allowed'
+    } catch (error) {
+      signal.throwIfAborted()
+      return error instanceof LlmError && error.code === accessDenied.code ? 'denied' : 'unknown'
+    }
+  }
+
+  /** Only a missing exact route needs a separate check. */
+  private async verifyAccess(model: string, signal: AbortSignal): Promise<void> {
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(this.defaults.streamIdleTimeoutMs)])
+    try {
+      const response = await this.http.request('/models/check-access', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ model }), signal: deadline,
+      })
+      const status = response.status
+      if (status === 403 && response.headers.get('x-insight-model-access') === 'denied') {
+        this.onAccessDenied(model)
+        throw LlmError.fromFailure(accessDenied)
+      }
+      if (status === 401) throw new LlmError('登录已失效，请重新登录后继续会话', 'AUTH', { status })
+      if (status === 403) throw new LlmError('模型服务拒绝访问，请检查登录状态或联系管理员', 'AUTH', { status })
+      if (!response.ok) throw new LlmError('暂时无法验证模型权限，请稍后重试', 'TRANSPORT', { status })
+      const result = accessResponse.safeParse(await response.json())
+      deadline.throwIfAborted()
+      if (!result.success) throw new LlmError('模型权限响应格式无效，请联系管理员', 'MALFORMED_RESPONSE')
+      if (this.catalog?.byId.get(model)?.id !== result.data.model) {
+        const refreshed = await this.refreshCatalog(false)
+        deadline.throwIfAborted()
+        if (this.modelOf(refreshed, INSIGHT_MODEL_PROVIDER, model).id !== result.data.model) {
+          throw new LlmError('模型目录已变更，请刷新模型列表并重新选择', 'UNKNOWN_MODEL')
+        }
+      }
+    } catch (error) {
+      if (signal.aborted) throw new LlmError('模型权限检查已取消', 'ABORTED')
+      if (deadline.aborted) throw new LlmError('模型权限检查超时，请稍后重试', 'TIMEOUT')
+      if (error instanceof InsightRequestNotSentError) this.credentialFailure(error.cause, deadline)
+      if (error instanceof LlmError) throw error
+      if (error instanceof SyntaxError) throw new LlmError('模型权限响应格式无效，请联系管理员', 'MALFORMED_RESPONSE')
+      throw new LlmError('无法验证模型权限，请检查网络后重试', 'TRANSPORT')
+    }
+  }
+
+  /** Immediately withdraw the denied route even when the following directory request fails. */
+  private onAccessDenied(model: string): void {
+    if (this.closed) return
+    const current = this.catalog
+    const entry = current?.byId.get(model)
+    const firstDenial = !this.denied.has(model)
+    if (!firstDenial && !entry && this.refresh?.afterDenial) return
+    // Even an unlisted model may appear in a poll that started before this refusal.
+    const generation = ++this.refreshGeneration
+    if (current && entry) {
+      const byId = new Map(current.byId)
+      for (const id of [entry.id, ...entry.aliases]) {
+        this.denied.add(id)
+        byId.delete(id)
+      }
+      const profiles = new Map(current.profiles)
+      profiles.delete(entry.id)
+      this.catalog = { generation, models: current.models.filter(m => m !== entry), byId, profiles }
+    } else {
+      this.denied.add(model)
+      if (current) this.catalog = { ...current, generation }
+    }
+    if (firstDenial || entry) this.notifyAccessChange()
+    this.refreshInBackground(true)
+  }
+
+  /** An older poll cannot satisfy a new denial. Concurrent denial refreshes share a request. */
+  private refreshCatalog(afterDenial: boolean): Promise<GatewayCatalog> {
+    if (this.refresh && (!afterDenial || this.refresh.afterDenial)) return this.refresh.promise
+    const before = this.catalog
+    const promise = this.track(this.loadCatalog(this.lifetime.signal)).then(catalog => {
+      if (this.refresh?.promise === promise && !isDeepStrictEqual(before?.models, catalog.models)) {
+        this.notifyAccessChange()
+      }
+      return catalog
+    }).finally(() => {
+      if (this.refresh?.promise === promise) this.refresh = undefined
+    })
+    this.refresh = { afterDenial, promise }
+    return promise
+  }
+
+  private refreshInBackground(afterDenial: boolean): void {
+    if (this.closed) return
+    void this.refreshCatalog(afterDenial).catch(() => {
+      if (!this.closed) this.ctx.logger.warn('Insight Gateway: model catalog refresh failed')
+    })
+  }
+
+  private notifyAccessChange(): void {
+    if (this.closed) return
+    try { this.ctx.emit('llm/models-updated', INSIGHT_MODEL_PROVIDER) }
+    catch (_error) { this.ctx.logger.warn('Insight Gateway: model catalog invalidation listener failed') }
   }
 
   override async resolveModel(provider: string, model: string, signal?: AbortSignal): Promise<LlmResolvedModelInfo> {
     this.assertOpen()
     const requestSignal = this.requestSignal(signal)
     return await this.track((async () => {
-      const catalog = await this.catalogFor(requestSignal)
+      let catalog = await this.catalogFor(requestSignal)
+      // Explicit subagent choices are resolved before there is a queue or a prepared stream.
+      if (provider === INSIGHT_MODEL_PROVIDER && !catalog.byId.has(model)) {
+        const access = await this.selectionAccess(model, requestSignal)
+        if (access === 'denied') throw LlmError.fromFailure(accessDenied)
+        if (access === 'allowed') catalog = await this.catalogFor(requestSignal)
+      }
       const entry = this.modelOf(catalog, provider, model)
       const delegate = this.delegate(requestSignal, undefined, catalog.profiles.get(entry.id))
       const resolved = await delegate.resolveModel(provider, entry.id, requestSignal)
@@ -327,6 +467,7 @@ export class InsightGatewayAdapter extends LlmAdapter {
   /** Stop new requests and cancel admitted work before Cordis waits for dependent initialization. */
   beginShutdown(): void {
     this.closed = true
+    clearInterval(this.refreshTimer)
     this.lifetime.abort()
   }
 
@@ -347,7 +488,23 @@ export class InsightGatewayAdapter extends LlmAdapter {
 
   /** Prepare a call while retaining the product profile but binding dispatch to its own signal. */
   private async prepare(provider: string, model: string, signal: AbortSignal): Promise<PreparedAdapterCall> {
-    const catalog = await this.catalogFor(signal)
+    let catalog = await this.catalogFor(signal)
+    if (!catalog.byId.has(model) && provider === INSIGHT_MODEL_PROVIDER) {
+      try {
+        await this.verifyAccess(model, signal)
+      } catch (error) {
+        if (!(error instanceof LlmError) || error.code !== accessDenied.code) throw error
+        // The loop writes admitted input after preparation. Settle the refusal on its stream,
+        // including historical selections with an explicit effort, without dispatching any model.
+        return {
+          model: { provider, id: model, name: model, reasoning: {
+            efforts: reasoningEffortSchema.options.map(name => ({ id: ReasoningEffortId(name), name })),
+          } },
+          async * stream() { yield { type: 'finish', reason: { kind: 'error', failure: accessDenied } } },
+        }
+      }
+      catalog = await this.catalogFor(signal)
+    }
     const entry = this.modelOf(catalog, provider, model)
     const prepared = await this.delegate(signal, undefined, catalog.profiles.get(entry.id)).prepareCall(provider, entry.id, signal)
     this.assertOpen()
@@ -364,13 +521,15 @@ export class InsightGatewayAdapter extends LlmAdapter {
     const signal = this.requestSignal(options.signal)
     const traceId = brandString<GatewayTraceId>(randomUUID())
     let upstream: AsyncIterator<StreamChunk>
+    let response: ReturnType<typeof trackGatewayResponse>
     try {
       const catalog = preparedCatalog ?? await this.track(this.catalogFor(signal))
       this.assertOpen()
       signal.throwIfAborted()
       const entry = this.modelOf(catalog, options.provider, options.model)
       const request = gatewayRequestOptions(options, entry)
-      upstream = this.delegate(signal, traceId, catalog.profiles.get(entry.id)).stream({ ...request, signal })[Symbol.asyncIterator]()
+      response = trackGatewayResponse(catalog.profiles.get(entry.id))
+      upstream = this.delegate(signal, traceId, response.profiles).stream({ ...request, signal })[Symbol.asyncIterator]()
     } catch (error) {
       if (error instanceof Error && this.accountFailures.has(error)) throw error
       throw this.modelFailure('model-request', error, signal, traceId)
@@ -395,6 +554,13 @@ export class InsightGatewayAdapter extends LlmAdapter {
           throw error
         }
         if (next.done) return
+        const chunk = next.value
+        if (!signal.aborted && chunk.type === 'finish' && chunk.reason.kind === 'error'
+          && chunk.reason.failure.status === 403 && response.denied()) {
+          this.onAccessDenied(options.model)
+          yield { type: 'finish', reason: { kind: 'error', failure: accessDenied } }
+          return
+        }
         yield this.withFinishDiagnostic(next.value, signal, traceId)
       }
     } finally {
@@ -461,7 +627,7 @@ export class InsightGatewayAdapter extends LlmAdapter {
     catch (error) { return this.credentialFailure(error, signal) }
   }
 
-  /** Reuse the last successful generation until the next explicit menu refresh. */
+  /** Reuse the last complete generation while the account refreshes. */
   private catalogFor(signal: AbortSignal): Promise<GatewayCatalog> {
     signal.throwIfAborted()
     return this.catalog === undefined ? this.loadCatalog(signal) : Promise.resolve(this.catalog)
@@ -505,7 +671,10 @@ export class InsightGatewayAdapter extends LlmAdapter {
       deadline.throwIfAborted()
       this.assertOpen()
       const catalog = { generation, models: parsed.data.data, byId, profiles }
-      if (this.catalog === undefined || this.catalog.generation < generation) this.catalog = catalog
+      if (this.catalog === undefined || this.catalog.generation < generation) {
+        this.catalog = catalog
+        for (const id of byId.keys()) this.denied.delete(id)
+      }
       return this.catalog
     } catch (error) {
       if (signal.aborted) throw new LlmError('模型列表请求已取消', 'ABORTED')
@@ -556,6 +725,7 @@ export class InsightGatewayAdapter extends LlmAdapter {
     if (signal.aborted || chunk.type !== 'finish' || chunk.reason.kind !== 'error') return chunk
     try {
       const { failure } = chunk.reason
+      if (failure.code === accessDenied.code) return chunk
       const message = failure.code === 'TRANSPORT' || failure.code === 'TIMEOUT'
         ? '模型网络请求失败，请检查网络后重试'
         : failure.message

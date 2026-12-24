@@ -16,6 +16,7 @@ Insight Desktop 使用此私有 bundle 提供产品品牌、Host 启动前认证
 - [使用本包](#use-this-package)
 - [理解实现](#understand-the-implementation)
 - [业务服务](#business-services)
+  - [升级 DSH 内核时的模型权限检查](#model-permission-checks-for-dsh-upgrades)
 - [桌面更新](#desktop-updates)
 - [进一步探索](#further-exploration)
 - [模型体验](#model-experience)
@@ -77,7 +78,7 @@ Main 通过登录环境解析器选择服务环境，在登录前启动遥测，
 
 Host 服务校验请求与响应字段、通过同一条 IPC 通道提供令牌和已认证账号资料、限制并发请求、应用截止时间，并在调用方取消或 IPC 通道关闭时取消待处理请求。Insight 凭据通道通过最小 IPC 接口实现上游 Desktop Host channel，只接受当前 Host 子进程的请求，关停或替换后丢弃迟到响应。退出会撤销新的账号访问、隐藏工作区、停止账号自有资源、清除认证，并且只在关停完成后重启回登录门。
 
-每次模型尝试都会发送一个全新随机的 `traceid` 请求头。未取消的模型失败会在可被 Session 查看的失败消息中保留同一个 `traceId`，供网关日志关联失败尝试和重试。成功请求的 trace ID 通过请求头提供给网关日志。
+每次模型尝试都会发送随机的 `traceid` 请求头，供网关日志关联请求。除取消和模型权限拒绝外，失败诊断也会保留同一个 `traceId`。
 
 未取消的 Gateway 失败会在既有、可被 Session 查看的 LLM 失败消息中保留脱敏诊断。该诊断区分 Main 账号令牌获取失败与模型请求或流失败，并且只在可得时包含结构化的 source、错误码、errno、syscall 或 HTTP 状态；不包含凭据、请求头、提示词、请求和响应正文、URL 或 Session 标识。PiAi 可能丢弃上游原因，因此通用传输失败不一定能进一步定位。
 
@@ -101,6 +102,8 @@ Insight Client 注册 `conversation.hero.headline`，提供八种语言的欢迎
 
 </details>
 
+-----
+
 <a id="business-services"></a>
 ## 业务服务
 
@@ -116,7 +119,31 @@ Gateway 支持 `openai-completions`、`openai-responses` 和 `anthropic-messages
 
 每个模型可声明 `default_reasoning_effort`，其值必须属于该模型的 `reasoning_efforts`。选择器显示该等级而不提供 `Default`，未显式指定推理等级的请求采用该值。省略此字段时保留提供方的默认行为，并为有推理等级的模型保留 `Default` 选项。非法默认值会导致目录被拒绝，最近一次成功获取的目录保持可用。
 
-刷新模型列表会重新获取目录。模型解析和请求准备使用最近一次成功获取的目录；已准备的请求在发送前即使发生刷新，也继续使用准备时的目录。刷新失败不会替换最近一次成功获取的目录。启动时选定的默认模型会保留，直到用户选择其他模型；若网关下线该模型，请在选择器中改选可用模型。
+模型选择器与 `/model` 共用当前账号的模型目录，顺序由网关决定。Host 在登录后加载目录，收到明确的模型权限拒绝时立即刷新。在 `cordis.patch.yml` 中通过 `modelCatalogRefreshSeconds` 设置定时刷新间隔，单位为秒，取值为 1 至 2147483 的整数，默认 300 秒。仅保存了旧字段 `modelCatalogRefreshMs` 的账号使用默认间隔。刷新失败时保留上次成功加载的目录，并隐藏已确认失权的模型。新会话优先使用仍可用的模型和推理档位，否则暂用第一个支持工具和流式输出的模型，保留原偏好。已有会话仅在用户手动选择后切换模型。
+
+网关在每次实际调用时鉴权。当前模型不在目录时，Host 先识别旧别名，必要时通过 `POST /v1/models/check-access` 核实权限。只有带 `X-Insight-Model-Access: denied` 的 403 表示模型失权。确认失权后，输入框保留未发送的草稿和附件，用户仍可重选模型。若消息已经入队，权限拒绝会保留已提交的会话历史。请重选模型后手动继续，Host 不自动重发或回填草稿。
+
+子代理显式指定模型或接收图片时，DSH 可能在入队前检查模型。已因权限拒绝而结束且队列为空的子代理可以直接重选模型。若未活跃的子代理仍有未处理的队列消息，DSH 会先保留队列并拒绝切换（`CONTINUATION_UNAVAILABLE`）。需先恢复执行、处理队列后再切换，插件不会自动唤醒子代理或清空队列。
+
+<a id="model-permission-checks-for-dsh-upgrades"></a>
+### 升级 DSH 内核时的模型权限检查
+
+合并上游版本时，对照下表检查原生接口和 Insight 调用点。网关负责每次请求的授权判定。桌面端依赖以下接口同步可选模型、提示用户重选并保留会话内容。
+
+| DSH 原生入口 | Insight 调用点 | 升级后核对 | 回归测试 |
+| --- | --- | --- | --- |
+| [`PiAiAdapter`](../../llm/llm-pi-ai/src/adapter.ts) 的 `streamSimple`、`onResponse` | [`trackGatewayResponse`](src/host/gateway-response.ts) | 保留原回调，按请求读取最后一次响应的状态码和响应头。三种协议都只将带 `X-Insight-Model-Access: denied` 的 403 判为失权，普通 403 不隐藏模型。 | [并发与重试](tests/gateway-response.spec.ts)、[协议与拒绝判定](tests/model-gateway.spec.ts) |
+| [`llm/models-updated` 事件转发](../../api/remotes/src/remote-events.ts)与[客户端订阅](../../client/ui-model-selection/src/client/service.ts) | [`notifyAccessChange`](src/host/model-gateway.ts) | 目录变化后，选择器与 `/model` 都要更新。确认失权后立即隐藏模型及其别名，先前发出的目录请求即使晚返回也不能恢复它们。 | [Host 刷新](tests/model-gateway.spec.ts)、[选择器刷新](../../client/ui-model-selection/tests/browser-plugin.client.spec.ts) |
+| [`modelDirectories.directoryFor`](../../client/ui-model-selection/src/client/service.ts) 和[目录状态](../../client/ui-model-selection/src/client/directory.ts) | [`syncSelection`](src/client/model-access.ts) | 仅当 `status` 为 `ready` 且 `routable` 为 `false` 时，向 Host 核实 `current` 指向的网关模型。加载中、旧别名或查询失败都不能直接判为失权。 | [目录与别名](tests/model-access.client.spec.ts) |
+| [`connection.rpc.handle` 与 `call`](../../client/connection/src/rpc.ts) | [Host 注册](src/host/index.ts)、[客户端查询](src/client/model-access.ts)、[通道定义](src/shared/model-access.ts) | `/insight-models` 的 `access` 仅允许工作区所有者调用。仅成功返回 `denied` 时阻止发送。切换模型或关闭会话后，忽略已取消查询的迟到结果。 | [调用身份](tests/model-gateway.spec.ts)、[取消与迟到响应](tests/model-access.client.spec.ts) |
+| [`conversation.blocks`](../../client/ui-conversation/src/client/input/blocks.ts) | [`syncBlock`](src/client/model-access.ts) | 按会话阻止发送，保留草稿、附件和模型选择入口。重选可用模型或恢复授权时，只解除本插件设置的限制。 | [输入框与会话隔离](tests/model-access.client.spec.ts) |
+| [`PreparedAdapterCall`](../../llm/llm/src/index.ts) 与 [Agent 循环](../../core/agent-loop/src/agent.ts) | [`prepare` 与 `streamWithLifetime`](src/host/model-gateway.ts) | 核对 `prepareCall`、写入 `user/message`、调用 `stream` 的顺序。已入队消息的权限拒绝应在流中结束，过早抛错可能丢失消息和图片。重选模型不自动重发。 | [带图会话与手动继续](tests/model-access-session.spec.ts) |
+
+**桌面端联调。** 上表的测试使用模拟网关或模拟事件。在测试环境中，用同一账号分别打开 Astra 和 DeepSeek 会话，在 Astra 会话中保留带图草稿。撤销该账号的 Astra 权限，等目录刷新后，确认两边的列表都隐藏 Astra，只有 Astra 会话提示重选。切换到 DeepSeek 后，确认草稿和图片仍在，手动发送前没有新的推理请求。
+
+**目录刷新前发送。** 恢复授权并等 Astra 重新出现在列表中。选中 Astra，再次撤权后立即发送带图消息。若消息已入队，确认收到 `MODEL_ACCESS_DENIED` 后模型立即从列表消失，历史中只保留一份消息和图片。再用显式指定模型及继承父会话模型的子代理验证入队前拒绝与入队后失败。未活跃子代理有待处理消息时，参照[子代理恢复测试](../../subagent/subagent/tests/continuation.spec.ts)核对切换限制。
+
+### 企业搜索与技能代理
 
 Host 通过 DSH 的公开 Web 注册表挂载 Insight 企业搜索提供方。每次搜索均将当前 Insight 账号令牌通过 `Authorization: Bearer` 和 `x-api-key` 发送至企业 Gateway 的 `/messages` 端点。提供方的 `authorize` 回调仅接受配置的 Gateway 端点，并将本次搜索的取消信号传给令牌请求。停机时先注销提供方，再中止并等待已接收工作结束，最后才释放账号服务。
 

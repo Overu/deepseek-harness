@@ -48,11 +48,13 @@ it('selects the first discovered model and retains a valid legacy preference', a
   })
 })
 
-it('uses the validated initial default until the user saves a different choice', async () => {
+it('rechecks the account catalog and restores the saved preference when access returns', async () => {
   const { ctx, entry, setModels } = await fixture({ provider: 'yinsai-gateway', model: 'removed', reasoningEffort: 'high' })
   expect(ctx.agentDefaultModel.currentSelection()).toEqual({ provider: 'yinsai-gateway', model: 'first' })
   setModels(['replacement'])
-  expect(ctx.agentDefaultModel.currentSelection()).toEqual({ provider: 'yinsai-gateway', model: 'first' })
+  expect(ctx.agentDefaultModel.currentSelection()).toEqual({ provider: 'yinsai-gateway', model: 'replacement' })
+  setModels(['replacement', 'removed'])
+  expect(ctx.agentDefaultModel.currentSelection()).toEqual({ provider: 'yinsai-gateway', model: 'removed', reasoningEffort: 'high' })
   await entry.update({ config: { marker: 'keep', modelSelection: { provider: 'yinsai-gateway', model: 'replacement' } } })
   expect(ctx.agentDefaultModel.currentSelection()).toEqual({ provider: 'yinsai-gateway', model: 'replacement' })
 })
