@@ -92,6 +92,8 @@ describe('Insight Desktop profile composition', () => {
       skillProxyMaxActiveRequests: 8, skillProxyMaxBufferedRequestBytes: 16_777_216, skillProxyRequestTimeoutMs: 1_250_000,
     }
     expect(Integration.Config(saved).imageOffloadCountQuantum).toBe(10)
+    expect(Integration.Config(saved).modelCatalogRefreshMs).toBe(300_000)
+    expect(() => Integration.Config({ ...saved, modelCatalogRefreshMs: 0 })).toThrow()
     expect(Integration.Config({ ...saved, imageOffloadCountQuantum: 4 }).imageOffloadCountQuantum).toBe(4)
     expect(() => Integration.Config({ ...saved, imageOffloadCountQuantum: 0 })).toThrow()
   })
@@ -143,6 +145,7 @@ describe('Insight Desktop profile composition', () => {
         gatewayDefaultModel: true,
         modelSelection: {},
         requestTimeoutMs: 10_000,
+        modelCatalogRefreshMs: 300_000,
         imageOffloadCountQuantum: 10,
         skillProxyMaxActiveRequests: 8,
         skillProxyMaxBufferedRequestBytes: 16_777_216,

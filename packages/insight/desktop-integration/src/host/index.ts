@@ -8,6 +8,7 @@ import { installInsightDefaultModel, type SavedModelSelection } from '../default
 import type { AuthEnvironment } from '../shared/auth-contracts.ts'
 import { toolArgumentFailure } from '../shared/tool-argument-failure.ts'
 import { installNotificationTransport } from './notifications.ts'
+import { INSIGHT_MODEL_ACCESS, INSIGHT_MODELS_CHANNEL } from '../shared/model-access.ts'
 import { installTaskNotifications } from './task-notifications.ts'
 import { startInsightBusinessServices } from './business-services.ts'
 import { createInsightModelGatewayAdapter, INSIGHT_MODEL_PROVIDER, type InsightGatewayAdapter } from './model-gateway.ts'
@@ -18,6 +19,15 @@ export const name = 'insight-desktop-integration'
 /** This provider needs the Host LLM registry for its fixed Gateway route. */
 export const inject: readonly string[] = ['llm', 'web', 'shellEnv']
 
+/** Optional Web Host transport for the native model picker's account hint. */
+interface ModelConnection {
+  rpc: {
+    handle(channel: string, handler: (
+      method: string, payload: unknown, signal: AbortSignal, peer: { principal: { kind: string } },
+    ) => Promise<{ ok: true; value: string } | { ok: false; error: { code: string; message: string; details: object } }>): () => Promise<void>
+  }
+}
+
 /** Required deadline for private Main-to-Host credential requests. */
 export interface Config {
   /** Enable the Gateway-owned default model selection. */
@@ -26,6 +36,8 @@ export interface Config {
   readonly modelSelection: Volatile<SavedModelSelection>
   /** Maximum wait for Desktop Main to return an access token. */
   readonly requestTimeoutMs: number
+  /** Time between account catalog refreshes in a running Host. */
+  readonly modelCatalogRefreshMs: number
   /** Number of oldest images offloaded on overflow. Saved profiles without this field use 10. */
   readonly imageOffloadCountQuantum: number
   /** Fixed paired account and model service environment selected by the product build. */
@@ -45,6 +57,7 @@ export const Config = Schema.object({
     provider: Schema.string(), model: Schema.string(), reasoningEffort: Schema.string(),
   }).volatile(),
   requestTimeoutMs: Schema.number().min(1).max(2_147_483_647).required(),
+  modelCatalogRefreshMs: Schema.number().min(1_000).max(2_147_483_647).step(1).default(300_000),
   imageOffloadCountQuantum: Schema.number().min(1).max(50).step(1).default(10),
   serviceEnvironment: Schema.union(['test', 'production'] as const).required(),
   skillProxyMaxActiveRequests: Schema.number().min(1).max(64).step(1).required(),
@@ -96,6 +109,17 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       })
       if (config.gatewayDefaultModel) await installInsightDefaultModel(gatewayCtx, ctx, adapter, config.modelSelection)
       if (ctx.fiber.uid === null) throw new Error('Insight integration stopped during model discovery')
+      adapter.startCatalogRefresh(config.modelCatalogRefreshMs)
+      gatewayCtx.inject(['connection', 'webServer'], (scope) => {
+        const connection = scope.get('connection') as ModelConnection
+        connection.rpc.handle(INSIGHT_MODELS_CHANNEL, async (method, model, signal, peer) => {
+          if (peer.principal.kind !== 'owner' || method !== INSIGHT_MODEL_ACCESS
+            || typeof model !== 'string' || !model.trim() || model.length > 512) {
+            return { ok: false, error: { code: 'insight-models/forbidden', message: 'Invalid model access request.', details: {} } }
+          }
+          return { ok: true, value: await adapter.selectionAccess(model, signal) }
+        })
+      })
       gatewayCtx.inject(['systemPrompt'], function toolArgumentRecovery(retryCtx) {
         const retrying = new WeakMap<Session, string>()
         const diagnostics = new WeakMap<Session, ReturnType<typeof toolArgumentFailure>>()

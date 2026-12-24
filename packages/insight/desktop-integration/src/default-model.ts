@@ -30,16 +30,19 @@ class InsightDefaultModel extends Service {
   private lastSaved: { snapshot: SavedModelSelection; selection: ModelSelection } | undefined
 
   constructor(ctx: Context, private readonly owner: Context, private readonly selection: Volatile<SavedModelSelection>,
-    private readonly initial: ModelSelection, private readonly savedAtStartup: SavedModelSelection) {
+    private readonly adapter: InsightGatewayAdapter, private readonly legacy: ModelSelection | undefined) {
     super(ctx, 'agentDefaultModel')
   }
 
-  /** Read the current persisted selection, retaining the validated initial default before the first save. */
+  /** Apply the current account catalog without overwriting a temporarily unavailable preference. */
   currentSelection(): ModelSelection {
     const saved = this.selection.get()
-    if (saved === this.lastSaved?.snapshot) return { ...this.lastSaved.selection }
-    if (saved === this.savedAtStartup) return { ...this.initial }
-    return parseSelection(saved) ?? { ...this.initial }
+    const selection = saved === this.lastSaved?.snapshot ? this.lastSaved.selection : parseSelection(saved) ?? this.legacy
+    const preferred = selection?.provider === INSIGHT_MODEL_PROVIDER ? selection.model : undefined
+    const model = this.adapter.defaultModelId(preferred)
+    return { provider: INSIGHT_MODEL_PROVIDER, model,
+      ...model === preferred && selection?.reasoningEffort !== undefined && this.adapter.supportsReasoningEffort(model, selection.reasoningEffort)
+        ? { reasoningEffort: selection.reasoningEffort } : {} }
   }
 
   /** Persist selections in submission order without replacing other Insight configuration fields. */
@@ -75,11 +78,6 @@ export async function installInsightDefaultModel(ctx: Context, owner: Context, a
   selection: Volatile<SavedModelSelection>): Promise<void> {
   await adapter.listModels(INSIGHT_MODEL_PROVIDER)
   const legacy: unknown = owner.fiber.entry?.parent.data.find(entry => entry.id === 'agent-default-model')?.config
-  const saved = parseSelection(selection.get()) ?? parseSelection(legacy)
-  const preferred = saved?.provider === INSIGHT_MODEL_PROVIDER ? saved.model : undefined
-  const model = adapter.defaultModelId(preferred)
-  const initial = { provider: INSIGHT_MODEL_PROVIDER, model,
-    ...model === preferred && saved?.reasoningEffort !== undefined && adapter.supportsReasoningEffort(model, saved.reasoningEffort)
-      ? { reasoningEffort: saved.reasoningEffort } : {} }
-  new InsightDefaultModel(ctx, owner, selection, initial, selection.get())
+  adapter.defaultModelId()
+  new InsightDefaultModel(ctx, owner, selection, adapter, parseSelection(legacy))
 }
