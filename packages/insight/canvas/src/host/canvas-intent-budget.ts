@@ -44,21 +44,23 @@ export function createCanvasIntentBudget(): CanvasIntentBudget {
   return value
 }
 export async function confirmCanvasVolume(ctx: Context, exec: ToolRunContext, generation: GenerationCounts,
-  total: GenerationCounts): Promise<void> {
-  if (total.images <= 30 && total.videos <= 6) {
+  total: GenerationCounts, billing?: { canvasId: string; maxPoints: number; remaining?: number }): Promise<void> {
+  if (!billing && total.images <= 30 && total.videos <= 6) {
     return
   }
   const questions = ctx.get('userQuestions')
   if (!questions || !exec.agent) {
-    throw new CanvasAgentError('CONFIRMATION_UNAVAILABLE', '需要用户确认生成数量，当前尚未提交')
+    throw new CanvasAgentError('CONFIRMATION_UNAVAILABLE', '需要用户确认生成，当前尚未提交')
   }
+  const quota = billing?.remaining === undefined ? '' : `你的剩余额度为 ${billing.remaining} 赛点。`
+  const charge = billing ? `协同画布 ${billing.canvasId} 将从画布拥有者的账户扣除最多 ${billing.maxPoints} 赛点。${quota}` : ''
   let answer
   try {
-    answer = await questions.ask({ agent: exec.agent, signal: exec.signal, questions: [{ id: 'canvas-generation-volume', header: '确认生成数量',
-      question: `本次将产出${generation.images}张图片、${generation.videos}条视频${generation.audios ? `、${generation.audios}条音频` : ''}；当前需求累计将达到${total.images}张图片、${total.videos}条视频${total.audios ? `、${total.audios}条音频` : ''}。是否继续？`, options: [{ label: '确认生成' }, { label: '暂不生成' }] }] })
+    answer = await questions.ask({ agent: exec.agent, signal: exec.signal, questions: [{ id: 'canvas-generation-volume', header: billing ? '确认协同生成费用' : '确认生成数量',
+      question: `${charge}本次将产出${generation.images}张图片、${generation.videos}条视频${generation.texts ? `、${generation.texts}段文本` : ''}${generation.audios ? `、${generation.audios}条音频` : ''}；当前需求累计将达到${total.images}张图片、${total.videos}条视频${total.texts ? `、${total.texts}段文本` : ''}${total.audios ? `、${total.audios}条音频` : ''}。是否继续？`, options: [{ label: '确认生成' }, { label: '暂不生成' }] }] })
   }
   catch {
-    throw new CanvasAgentError('CONFIRMATION_UNAVAILABLE', '未取得用户的数量确认，尚未提交')
+    throw new CanvasAgentError('CONFIRMATION_UNAVAILABLE', '未取得用户的生成确认，尚未提交')
   }
   const selected = answer.answers.find(item => item.id === 'canvas-generation-volume')?.selected
   if (selected?.length !== 1 || selected[0] !== '确认生成') {

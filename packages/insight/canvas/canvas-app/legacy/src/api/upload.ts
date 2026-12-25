@@ -4,6 +4,7 @@ export interface GetStsTokenParams {
   fileName: string
   libraryId: '1001'
   type: 1
+  canvasId?: string
 }
 
 export interface StsCredentialData {
@@ -27,8 +28,9 @@ export interface GetStsTokenResponse {
   data: StsCredentialData
 }
 
-export const getStsToken = (params: GetStsTokenParams) => {
-  return request('game-ai-editor-center/upload/sts/token', params) as Promise<GetStsTokenResponse>
+export const getStsToken = (params: GetStsTokenParams, actorUserId?: string) => {
+  return request('game-ai-editor-center/upload/sts/token', params,
+    actorUserId === undefined ? {} : { headers: { 'x-canvas-actor': actorUserId } }) as Promise<GetStsTokenResponse>
 }
 
 export interface UploadAssetParams {

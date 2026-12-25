@@ -8,6 +8,12 @@ export interface EditorParams {
   imageList?: string[]; // Side panel images
   onClose?: () => void;
   onSuccess?: (value: string) => void;
+  collaboration?: {
+    isCurrent(): boolean
+    recordActivity(): void
+    save(file: File): Promise<string>
+    subscribe(listener: () => void): () => void
+  }
 }
 
 export type ToolType = 'select' | 'hand' | 'text' | 'draw';
@@ -25,6 +31,7 @@ interface EditorState {
 
   // Track if canvas has unsaved changes
   isDirty: boolean;
+  collaborationSaving: boolean
   documentVersion: number;
   markDocumentChanged: () => void;
   markDocumentSaved: (savedVersion: number) => void;
@@ -46,6 +53,7 @@ interface EditorState {
 export const useEditorStore = create<EditorState>(set => ({
   params: {},
   isDirty: false,
+  collaborationSaving: false,
   documentVersion: 0,
   layers: [],
   activeIds: [],

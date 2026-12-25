@@ -10,6 +10,7 @@ export interface CanvasContextInput { canvasId: string
   signal?: AbortSignal }
 
 export interface CanvasExecuteInput { canvasId: string
+  sessionId?: string
   expectedContextId?: string
   operation: CanvasOperation
   requestId?: string

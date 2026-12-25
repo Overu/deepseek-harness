@@ -2,6 +2,7 @@ import { Slider } from '@/components/ui/slider';
 import { cn } from '@/lib/utils';
 import { createAgentEditorDebounce } from '../../../../../../src/agent-editor-debounce';
 import { markAgentEditorBusy } from '../../../../../../src/agent-edit-guard';
+import { getCanvasViewBinding } from '../../../../../../src/canvas-service-binding'
 import { useCallback, useEffect, useMemo, useRef, useState, useId } from 'react';
 import { paramValueLookupKey } from '../../utils/modelPermission';
 import type { CombinedOption } from './CombinedParamSelection';
@@ -45,6 +46,7 @@ interface DurationSliderControlProps {
 }
 
 const DurationSliderControl = ({ nodeId, label, value, options, optionMeta, labelMuted, onChange }: DurationSliderControlProps) => {
+  const collaborative = !!getCanvasViewBinding()?.collaboration
   const inputEditorId = `${nodeId}:duration:input:${useId()}`;
   const values = useMemo(() => parseDurationValues(options), [options]);
   const [isFocused, setIsFocused] = useState(false);
@@ -86,12 +88,12 @@ const DurationSliderControl = ({ nodeId, label, value, options, optionMeta, labe
 
   // 外部 value 不在正式选项中时吸附到最近合法值
   useEffect(() => {
-    if (!hasValues) return;
+    if (!hasValues || collaborative) return
     const num = Number(value);
     if (value == null || !Number.isFinite(num) || num !== committed) {
       onChange(committed);
     }
-  }, [hasValues, value, committed, onChange]);
+  }, [hasValues, value, committed, onChange, collaborative])
 
   // 外部 committed 变化且无待提交防抖时，同步本地展示
   useEffect(() => {
@@ -108,7 +110,7 @@ const DurationSliderControl = ({ nodeId, label, value, options, optionMeta, labe
   // 卸载时 flush，避免关闭 Popover 丢失最后一次滑条选择
   useEffect(() => {
     return () => {
-      if (localValueRef.current !== committedRef.current) {
+      if (!collaborative && localValueRef.current !== committedRef.current) {
         debouncedCommit.flush(localValueRef.current);
       } else {
         debouncedCommit.cancel();
@@ -116,7 +118,7 @@ const DurationSliderControl = ({ nodeId, label, value, options, optionMeta, labe
       pendingCommitRef.current = false;
       markAgentEditorBusy(inputEditorId, false);
     };
-  }, [debouncedCommit, inputEditorId]);
+  }, [debouncedCommit, inputEditorId, collaborative])
 
   const disabled = useMemo(() => {
     if (!hasValues) return true;
@@ -175,7 +177,10 @@ const DurationSliderControl = ({ nodeId, label, value, options, optionMeta, labe
       if (!isFocused) {
         setDraft(String(snapped));
       }
-      if (snapped !== committedRef.current) {
+      if (collaborative) {
+        pendingCommitRef.current = false
+        onChangeRef.current(snapped)
+      } else if (snapped !== committedRef.current) {
         pendingCommitRef.current = true;
         debouncedCommit(snapped);
       } else {
@@ -183,7 +188,7 @@ const DurationSliderControl = ({ nodeId, label, value, options, optionMeta, labe
         pendingCommitRef.current = false;
       }
     },
-    [values, isFocused, debouncedCommit]
+    [values, isFocused, debouncedCommit, collaborative],
   );
 
   if (!hasValues) {

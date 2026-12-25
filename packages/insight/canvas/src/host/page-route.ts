@@ -13,7 +13,7 @@ import { desktopServiceProfile } from './service-environment.ts'
 const PREFIX = '/desktop-canvas'
 const DIST = fileURLToPath(new URL('../canvas-app/dist/', import.meta.url))
 // Uploads connect to OSS; local media readers also need blob/data access.
-const CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' blob: data: https://*.aliyuncs.com; img-src 'self' data: https:; font-src 'self' data:; worker-src 'self'; media-src 'self' blob: data: https:; frame-ancestors 'self'; base-uri 'none'"
+const CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' blob: data: https://*.aliyuncs.com https://web-gpt-assets-cdn.idealead.com/static-assets-tool/glb/; img-src 'self' blob: data: https:; font-src 'self' data:; worker-src 'self' blob:; media-src 'self' blob: data: https:; frame-ancestors 'self'; base-uri 'none'"
 const MIME: Record<string, string> = {
   avif: 'image/avif', css: 'text/css; charset=utf-8', gif: 'image/gif',
   ico: 'image/x-icon', jpeg: 'image/jpeg', jpg: 'image/jpeg',

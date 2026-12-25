@@ -14,7 +14,7 @@ export const getSavedCanvasId = (data?: SaveFlowResult | string | number | null)
   return id === undefined || id === null ? undefined : String(id);
 };
 
-export type CanvasRequestOptions = Pick<RequestConfig, 'silentError' | 'receiptMode' | 'signal' | 'onAuthExpired' | 'onCanvasLoadError'>;
+export type CanvasRequestOptions = Pick<RequestConfig, 'silentError' | 'receiptMode' | 'signal' | 'onAuthExpired' | 'onCanvasLoadError' | 'headers'>
 
 const requireLoginRedirect = {
   authRedirect: 'always' as const,

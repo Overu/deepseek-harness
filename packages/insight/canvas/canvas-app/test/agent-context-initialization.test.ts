@@ -29,6 +29,18 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); });
 
 describe('native context initialization and readiness', () => {
+  it('checks an editable personal version and blocks import while a local editor is busy', async () => {
+    const context = active()
+    try {
+      await context.initialize('edit')
+      await expect(context.verifyAssetImport('18')).resolves.toBeUndefined()
+      await expect(context.verifyAssetImport('17')).rejects.toMatchObject({ code: 'VERSION_CONFLICT' })
+      context.guard.markEditorBusy('prompt', true)
+      await expect(context.verifyAssetImport('18')).rejects.toMatchObject({ code: 'EDITOR_BUSY' })
+      context.guard.markEditorBusy('prompt', false)
+      await expect(context.verifyAssetImport('18')).resolves.toBeUndefined()
+    } finally { context.dispose() }
+  })
   it('rejects an invalid ID or already-cancelled waiter before starting a request', async () => {
     expect(() => createCanvasContext('2873x')).toThrow();
     const context = active(); const signal = AbortSignal.abort();

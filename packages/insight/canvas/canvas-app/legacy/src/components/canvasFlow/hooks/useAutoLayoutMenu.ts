@@ -6,8 +6,7 @@ import type { LayoutMode } from '../utils/autoLayout';
 /**
  * 一键排列菜单：开合、点击外部关闭、触发 flowStore.layoutSelectedNodes。
  */
-export const useAutoLayoutMenu = (nodes: Node[] | undefined) => {
-  const { layoutSelectedNodes } = useFlowStore(state => state.actions);
+export const useAutoLayoutMenu = (nodes: Node[] | undefined, onLayout?: (mode: LayoutMode) => void) => {
   const [layoutMenuOpen, setLayoutMenuOpen] = useState(false);
   const layoutMenuRef = useRef<HTMLDivElement | null>(null);
 
@@ -22,10 +21,11 @@ export const useAutoLayoutMenu = (nodes: Node[] | undefined) => {
   const applyLayout = useCallback(
     (mode: LayoutMode) => {
       if (!nodes || nodes.length < 2) return;
-      layoutSelectedNodes(nodes, mode);
+      if (onLayout) onLayout(mode)
+      else useFlowStore.getState().actions.layoutSelectedNodes(nodes, mode)
       setLayoutMenuOpen(false);
     },
-    [nodes, layoutSelectedNodes]
+    [nodes, onLayout],
   );
 
   useEffect(() => {

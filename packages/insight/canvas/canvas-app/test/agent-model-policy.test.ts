@@ -168,3 +168,13 @@ describe('native input-mode compatibility', () => {
     node.data.type = 'upload'; expect(getAgentInputCompatibility(state, node)).toBeNull()
   })
 })
+
+it.each(['text', 'image', 'video', 'audio'])('preserves the %s field policy for both historical Agent write forms', (type) => {
+  const node = makeNode(type)
+  const state = makeState([node])
+  node.data.modelParamsReadOnly = true
+  const changes = { params: { gen_count: 2 } }
+  expect(() => resolveAgentNodePatch(state, node, changes)).toThrow('模型参数只读')
+  expect(() => resolveAgentNodeConfiguration(state, node, changes)).toThrow('模型参数只读')
+  expect(resolveAgentNodePatch(state, node, { prompt: '允许更新' }).data.params).toMatchObject({ prompt: '允许更新', gen_count: 1 })
+})

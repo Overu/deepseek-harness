@@ -45,6 +45,7 @@ export class HistoryPlugin implements IPlugin {
   private isLoading = false; // 标记正在加载历史状态（undo/redo中）
   private isProcessing = false; // 标记正在保存状态
   private isPaused = false; // 标记是否暂停记录（用于抠图/裁剪等模式）
+  private disposed = false
 
   // 状态通知回调
   private updateCallbacks: Set<(state: HistoryState) => void> = new Set();
@@ -54,6 +55,7 @@ export class HistoryPlugin implements IPlugin {
   }
 
   init(context?: PluginContext): void {
+    this.disposed = false
     this.context = context;
     this.bindEvents();
     this.bindEventBusEvents();
@@ -128,6 +130,7 @@ export class HistoryPlugin implements IPlugin {
    * 保存当前状态到历史栈
    */
   private saveState(): void {
+    if (this.disposed) return
     // 🔒 关键防护：防止在加载、处理过程中或暂停时触发保存
     if (this.isLoading || this.isProcessing || this.isPaused) {
       console.log('⏸️  跳过保存：', {
@@ -234,6 +237,7 @@ export class HistoryPlugin implements IPlugin {
       if (!orderRestored) {
         await this.editor.canvasManager.loadFromJSON(parsedState);
       }
+      if (this.disposed) return
 
       // loadFromJSON完成后，再次强制设置workspace属性
       // 因为loadFromJSON可能会重新创建对象，导致JSON中的设置失效
@@ -431,6 +435,7 @@ export class HistoryPlugin implements IPlugin {
   }
 
   destroy(): void {
+    this.disposed = true
     try {
       const canvas = this.editor?.canvasManager?.getCanvas();
       if (canvas) {

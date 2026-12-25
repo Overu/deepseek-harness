@@ -29,9 +29,18 @@ function HoverCard({ anchor, content }: { anchor: React.ReactNode; content: Reac
   return React.createElement('span', { 'data-preview-anchor': true, onMouseEnter: () => setOpen(true), onMouseLeave: () => setOpen(false) },
     anchor, open && React.createElement('div', { 'data-preview': true }, content));
 }
-const primitives = { '@deepseek-ai/dsh-client-ui-primitives': { HoverCard } };
+const primitives = { '@deepseek-ai/dsh-client-ui-primitives/client': { HoverCard } }
 const dock = load('CanvasReferenceDock.tsx', primitives);
 const { createCanvasReferenceMessageView, registerCanvasReferenceMessageViews } = load('CanvasReferenceMessage.tsx', { ...primitives, './CanvasReferenceDock.tsx': dock });
+function createView(Native: React.ComponentType<any>, openNode: (...ids: string[]) => void) {
+  const View = createCanvasReferenceMessageView(openNode)
+  return function TestMessage(props: any) {
+    const renderFactorySlot = (name: string, input: any) => name === 'conversation.chat.user.message'
+      ? React.createElement(Native, { ...props, ...input })
+      : props.renderFactorySlot(name, input)
+    return React.createElement(View, { ...props, renderFactorySlot })
+  }
+}
 const refs = referenceData.toReferenceItems([{ canvasId: '1001', node: { id: 'n1', type: 'image', position: { x: 0, y: 0 },
   data: { title: 'Image Generator', value: 'https://media.test/image.png', params: { model: 'flux' } } } }]);
 let root: Root, container: HTMLDivElement;
@@ -52,7 +61,7 @@ it.each(['user', 'steering'])('renders %s thumbnails above native content while 
       React.createElement('button', { onClick: () => { copied = props.node.data.content; } }, 'copy'));
   }
   const focused: string[][] = [];
-  const View = createCanvasReferenceMessageView(NativeMessage, (...ids: string[]) => focused.push(ids));
+  const View = createView(NativeMessage, (...ids: string[]) => focused.push(ids))
   const content = [{ type: 'text', text: '修改节点' }, attachment, { type: 'text', text: referenceData.serializeNodeRefs(refs) }];
   const node = { kind, data: { kind, content, time: 123, referenceLabels: ['file'], skillNames: ['skill'] } };
   React.act(() => root.render(React.createElement(View, { node, openFile })));
@@ -100,7 +109,7 @@ it.each(['user', 'steering'])('orders %s files and images before nodes and body 
       React.createElement('button', { 'data-file-reference': true, onClick: () => props.openFile('AGENTS.md') }, 'file'),
       React.createElement('button', { 'data-skill-reference': true, onClick: () => props.openSkill('skill') }, 'skill'));
   }
-  const focused = vi.fn(), View = createCanvasReferenceMessageView(Native, focused);
+  const focused = vi.fn(), View = createView(Native, focused)
   React.act(() => root.render(React.createElement(View, { node, openFile, openSkill, renderFactorySlot })));
   const wrapper = container.querySelector('[data-canvas-reference-message]')!;
   expect(wrapper.children).toHaveLength(3);
@@ -139,7 +148,7 @@ it('delegates single-image content and preserves native actions when a reference
   let received: any;
   const Native = (props: any) => { received = props; return React.createElement('div', { 'data-native': true }, 'actions'); };
   const renderFactorySlot = vi.fn(() => React.createElement('button', { 'data-message-image': true }, 'image'));
-  const View = createCanvasReferenceMessageView(Native, () => {});
+  const View = createView(Native, () => {})
   const content = [image, { type: 'text', text: referenceData.serializeNodeRefs(refs) }];
   React.act(() => root.render(React.createElement(View, { node: { data: { content } }, renderFactorySlot })));
   expect(renderFactorySlot).toHaveBeenCalledWith('conversation.chat.user.content', {
@@ -160,7 +169,7 @@ it('shows one thumbnail per node, with all safe outputs on hover and type icons 
     ]),
   ];
   const Native = () => React.createElement('div', { 'data-native': true }, 'body');
-  const View = createCanvasReferenceMessageView(Native, () => {});
+  const View = createView(Native, () => {})
   const node = { data: { content: [{ type: 'text', text: referenceData.serializeNodeRefs(references as any) }] } };
   React.act(() => root.render(React.createElement(View, { node })));
   expect(container.querySelectorAll('[data-preview-anchor] button')).toHaveLength(3);
@@ -182,7 +191,7 @@ it('shows one thumbnail per node, with all safe outputs on hover and type icons 
 it('passes ordinary and unknown-version messages through the native renderer without a wrapper', () => {
   let received: any;
   const Native = (props: any) => { received = props; return React.createElement('div', { 'data-native': true }, 'native'); };
-  const View = createCanvasReferenceMessageView(Native, () => {});
+  const View = createView(Native, () => {})
   const node = { data: { content: [{ type: 'text', text: referenceData.serializeNodeRefs(refs).replace('version="1"', 'version="2"') }] } };
   React.act(() => root.render(React.createElement(View, { node })));
   expect(received.node).toBe(node);

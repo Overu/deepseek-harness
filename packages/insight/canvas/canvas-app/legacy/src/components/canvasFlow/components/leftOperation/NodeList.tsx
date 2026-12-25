@@ -1,6 +1,7 @@
 import { Image, SquarePlay, Volume2 } from 'lucide-react';
 import styles from '../index.module.less';
 import setting from '../../settings/setting';
+import { getCanvasViewBinding } from '../../../../../../src/canvas-service-binding'
 import { useMemo } from 'react';
 import { type Handle } from '@xyflow/react';
 
@@ -38,6 +39,7 @@ interface NodeListProps {
 }
 
 const NodeList = ({ fromHandle, onAdd }: NodeListProps) => {
+  const collaboration = getCanvasViewBinding()?.collaboration
   const nodeList = useMemo(() => {
     if (fromHandle) {
       const actualList: any[] = [];
@@ -68,7 +70,7 @@ const NodeList = ({ fromHandle, onAdd }: NodeListProps) => {
             {item.icon}
             <div className='flex flex-col gap-1'>
               <div className='text-sm text-white'>{item.title}</div>
-              <div className='text-xs text-white/65'>{item.tip}</div>
+              <div className='text-xs text-white/65'>{collaboration ? item.tip.replace('生成或', '') : item.tip}</div>
             </div>
           </button>
         );

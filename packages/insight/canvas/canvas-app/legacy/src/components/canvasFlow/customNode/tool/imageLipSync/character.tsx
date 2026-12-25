@@ -64,11 +64,20 @@ interface UseCharacterSearchOptions {
   nodeId: string;
   imageUrl: string;
   mode: string;
+  enabled?: boolean
   characterInfo: CharacterInfo | undefined;
   onUpdateCharacterInfo: (info: CharacterInfo, selectedIndexes?: number[]) => void;
 }
 
-export const useCharacterSearch = ({ canvasId, nodeId, imageUrl, mode, characterInfo, onUpdateCharacterInfo }: UseCharacterSearchOptions) => {
+export const useCharacterSearch = ({
+  canvasId,
+  nodeId,
+  imageUrl,
+  mode,
+  characterInfo,
+  onUpdateCharacterInfo,
+  enabled = true,
+}: UseCharacterSearchOptions) => {
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const runningRef = useRef(false);
   const cancelledRef = useRef(false);
@@ -227,7 +236,7 @@ export const useCharacterSearch = ({ canvasId, nodeId, imageUrl, mode, character
   }, [canvasId, nodeId, imageUrl, clearPoll, queryByContext, applySuccess, createSearchTask, pollByContext]);
 
   useEffect(() => {
-    if (mode !== 'multiple' || !imageUrl) {
+    if (!enabled || mode !== 'multiple' || !imageUrl) {
       cancelledRef.current = true;
       clearPoll();
       runningRef.current = false;
@@ -247,7 +256,7 @@ export const useCharacterSearch = ({ canvasId, nodeId, imageUrl, mode, character
       clearPoll();
       runningRef.current = false;
     };
-  }, [mode, imageUrl, canvasId, nodeId, startSearch, clearPoll]);
+  }, [mode, imageUrl, canvasId, nodeId, startSearch, clearPoll, enabled])
 
   useEffect(
     () => () => {

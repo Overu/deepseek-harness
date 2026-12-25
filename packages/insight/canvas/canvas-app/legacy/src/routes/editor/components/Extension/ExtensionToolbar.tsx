@@ -57,13 +57,20 @@ interface ExtensionToolbarProps {
   onRecenter?: () => void;
   onSend: (resolution: string, aspectMode: string) => void;
   isLoading?: boolean;
+  saveOnly?: boolean
+  renderRun?: (resolution: string, aspectMode: string) => React.ReactNode
+  initialResolution?: string
+  initialAspectMode?: string
+  onSettingsChange?: (resolution: string, aspectMode: string) => void
 }
 
-export const ExtensionToolbar: React.FC<ExtensionToolbarProps> = ({ maskSize, onResizeMask, onApplyRatio, onRecenter, onSend, isLoading }) => {
-  const [sizeMode, setSizeMode] = useState<string>('custom');
-  const [resolution, setResolution] = useState<string>('1K');
+export const ExtensionToolbar: React.FC<ExtensionToolbarProps> = ({ maskSize, onResizeMask, onApplyRatio, onRecenter, onSend, isLoading, saveOnly = false, renderRun, initialResolution = '1K', initialAspectMode = 'custom', onSettingsChange }) => {
+  const [sizeMode, setSizeMode] = useState<string>(initialAspectMode)
+  const [resolution, setResolution] = useState<string>(initialResolution)
   const [points, setPoints] = useState<number | string>(0);
   const [isPointsLoading, setIsPointsLoading] = useState(false);
+
+  useEffect(() => { onSettingsChange?.(resolution, sizeMode) }, [resolution, sizeMode])
 
   const fetchPoints = async (res: string) => {
     setIsPointsLoading(true);
@@ -84,8 +91,8 @@ export const ExtensionToolbar: React.FC<ExtensionToolbarProps> = ({ maskSize, on
   };
 
   useEffect(() => {
-    fetchPoints(resolution);
-  }, [resolution]);
+    if (!saveOnly) fetchPoints(resolution)
+  }, [resolution, saveOnly])
 
   const handleSizeModeChange = (newMode: string) => {
     setSizeMode(newMode);
@@ -149,7 +156,7 @@ export const ExtensionToolbar: React.FC<ExtensionToolbarProps> = ({ maskSize, on
 
           <div className='w-[1px] h-4 bg-white/60 mx-2' />
 
-          <Button
+          {renderRun ? renderRun(resolution, sizeMode) : <Button
             className='h-9 px-4 gap-2 font-medium btn ins-btn-primary rounded-md'
             disabled={isLoading || isPointsLoading}
             onClick={() => {
@@ -161,7 +168,7 @@ export const ExtensionToolbar: React.FC<ExtensionToolbarProps> = ({ maskSize, on
                 生成中...
                 <Loader2 className='w-3.5 h-3.5 animate-spin' />
               </>
-            ) : (
+            ) : saveOnly ? '保存设置' : (
               <>
                 {isPointsLoading ? (
                   <Loader2 className='w-3.5 h-3.5 animate-spin' />
@@ -174,7 +181,7 @@ export const ExtensionToolbar: React.FC<ExtensionToolbarProps> = ({ maskSize, on
                 <div className='text-white text-xs iconfont icon-send ml-1'></div>
               </>
             )}
-          </Button>
+          </Button>}
         </TooltipProvider>
       </div>
     </motion.div>
