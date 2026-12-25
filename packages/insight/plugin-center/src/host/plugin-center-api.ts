@@ -4,12 +4,24 @@ import { addAbortSignal } from 'node:stream'
 import { createGunzip } from 'node:zlib'
 import semver from 'semver'
 import { z } from 'zod'
-import { skillProxyServiceBaseUrl } from '../shared/service-environment.ts'
-import type { InsightAccountProfile } from '../shared/account-protocol.ts'
-import type { InsightAccount } from './account-service.ts'
 
 /** Reserved Harness business ID and DSH package name. */
 export const CENTER_NAME = 'dsh-insight-plugin-center'
+
+/** Account identity already validated by the Desktop Main credential channel. */
+export interface CenterAccountProfile {
+  readonly userId: string
+  readonly environment: 'test' | 'production'
+}
+
+/** Desktop owns credentials and the fixed Harness endpoints for both environments. */
+export interface CenterAccess {
+  readonly account: {
+    getProfile(signal: AbortSignal): Promise<CenterAccountProfile>
+    getAccessToken(signal: AbortSignal): Promise<string>
+  }
+  readonly serviceBaseUrls: Readonly<Record<CenterAccountProfile['environment'], string>>
+}
 
 /** Only these facts may outlive the authenticated request. */
 export interface CenterCandidate {
@@ -109,7 +121,7 @@ function validSignature(url: URL): boolean {
     && !!keyId && scope.join('/') === date.slice(0, 8) + '/cn-shenzhen/oss/aliyun_v4_request'
 }
 
-function downloadUrl(data: unknown, profile: InsightAccountProfile, candidate: CenterCandidate): URL {
+function downloadUrl(data: unknown, profile: CenterAccountProfile, candidate: CenterCandidate): URL {
   const issued = ticket.safeParse(data)
   const invalid = new CenterApiError('插件中心下载地址或签名无效，请联系管理员检查发布配置。')
   if (!issued.success) throw invalid
@@ -160,12 +172,13 @@ function requestError(error: unknown, parent: AbortSignal, signal: AbortSignal):
 
 /**
  * Keep the gateway, account identity and kernel fixed across discovery and download.
- * @param account - Main-owned account service scoped to this Host.
+ * @param access - Account service and fixed Harness endpoints supplied by this Host.
  * @param dshVersion - Version read from the running profile's installation manifest.
  * @returns A client that never exposes gateway credentials or OSS URLs.
  */
-export function createCenterApi(account: Pick<InsightAccount, 'getProfile' | 'getAccessToken'>, dshVersion: string): CenterApi {
-  let initial: InsightAccountProfile | undefined
+export function createCenterApi(access: CenterAccess, dshVersion: string): CenterApi {
+  const { account, serviceBaseUrls } = access
+  let initial: CenterAccountProfile | undefined
 
   async function request(parent: AbortSignal, selected?: CenterCandidate) {
     const signal = AbortSignal.any([parent, AbortSignal.timeout(20_000)])
@@ -180,7 +193,7 @@ export function createCenterApi(account: Pick<InsightAccount, 'getProfile' | 'ge
       const token = await account.getAccessToken(signal)
       if (!token) throw new CenterApiError('请重新登录因赛 AI。')
       const endpoint = selected ? `versions/${selected.versionId}/download` : CENTER_NAME
-      const url = new URL(`${skillProxyServiceBaseUrl(profile.environment)}/api/desktop/plugins/${endpoint}`)
+      const url = new URL(`${serviceBaseUrls[profile.environment]}/api/desktop/plugins/${endpoint}`)
       url.searchParams.set('dshVersion', dshVersion)
       signal.throwIfAborted()
       const response = await fetch(url, {

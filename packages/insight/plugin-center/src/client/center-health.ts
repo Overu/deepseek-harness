@@ -1,7 +1,14 @@
 /** A missing tab during reconciliation is inconclusive. Only report a failed import or a failed tab render. */
 import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import { centerUpdatePath } from '../shared/center-update.ts'
 
+/**
+ * Request the local account Host without following redirects.
+ * @param action - Read current status, report a load failure, or retry recovery.
+ * @param signal - Aborted when the requesting component or plugin is disposed.
+ * @returns The Host response, including operation conflicts.
+ */
 export async function centerRequest(action: 'load-error' | 'status' | 'retry', signal: AbortSignal): Promise<Response> {
   const options: RequestInit = {
     credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
@@ -23,6 +30,10 @@ interface ClientModules {
   }
 }
 
+/**
+ * Report center tab crashes and each new settled module failure until the account client stops.
+ * @param ctx - Desktop integration context with the slot registry injected.
+ */
 export function watchCenterHealth(ctx: Context): void {
   const lifetime = new AbortController()
   const report = (): void => {

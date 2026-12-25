@@ -2,7 +2,7 @@
 import type { InjectFace, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { InsightAccountSnapshot } from './account-source.ts'
 import css from './AccountSettings.module.css'
-import { CenterRecovery } from './CenterRecovery.tsx'
+import { CenterRecovery } from '@insight-ai/plugin-center/client'
 
 /** Main-owned product facts supplied to the settings section. */
 export interface InsightAccountSettingsInjected {

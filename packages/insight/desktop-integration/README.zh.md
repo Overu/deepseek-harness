@@ -107,9 +107,9 @@ Insight Client 注册 `conversation.hero.headline`，提供八种语言的欢迎
 <a id="business-services"></a>
 ## 业务服务
 
-账号 Host 就绪后，[插件中心更新服务](src/host/center-update.ts) 在 `dsh-insight-plugin-center` 未安装或加载失败时安装当前内核的 Harness 推荐包。已停用的中心保持停用。同一账号、内核、版本和摘要连续失败两次后暂停自动修复，直到后台推荐新包或用户在「设置 → 因赛AI」手动重试。已验证的安装包和重启记录保存在账号 Home 的 `plugin-data/insight-center-update` 目录。
+[账号 Host](src/host/index.ts) 调用 [@insight-ai/plugin-center](../plugin-center/README.zh.md) 的 `mountCenterUpdate`，传入 `insightAccount` 和 `test`、`production` 两个环境的 [Harness 地址](src/shared/service-environment.ts)。该库负责安装、更新和修复独立分发的 `dsh-insight-plugin-center`。[Loader 测试](tests/real-loader.built.e2e.ts) 验证本 bundle 是否挂载了更新服务。
 
-中心页面按需检查更新。关闭页面或替换插件后，[本机账号接口](src/host/center-routes.ts) 接受的任务继续执行。[Host 下载客户端](src/host/plugin-center-api.ts) 再次核对分发权限和版本身份后才安装本地 TGZ。网络中断时保留当前安装。整个 Host 无法启动时，更新服务也无法运行。
+[Client](src/client/index.ts) 调用 `watchCenterHealth`，[账号设置](src/client/AccountSettings.tsx) 渲染 `CenterRecovery`。两者都由 `@insight-ai/plugin-center/client` 提供，中心页面加载失败时，用户仍可从设置重试。[安装烟测入口](tests/center-install-smoke.mjs) 转发到[库内的测试脚本](../plugin-center/tests/center-install-smoke.mjs)。
 
 [`InsightHttpClient`](src/shared/http-client.ts) 为每个服务绑定固定的 HTTPS 基础地址。客户端为每次请求读取当前账号的令牌。Insight 请求不携带 `X-insight-Biz-Line`。登录时可以没有令牌。服务可通过 `prepareHeaders` 改写默认的 `token` 请求头。模型 SDK 使用同一令牌来源，自行处理鉴权。OSS 直传和 CDN 下载不携带这些请求头。
 

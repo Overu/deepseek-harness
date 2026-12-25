@@ -3,9 +3,8 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
-import { CenterRecovery } from '../src/client/CenterRecovery.tsx'
-import { watchCenterHealth } from '../src/client/center-health.ts'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { CenterRecovery, watchCenterHealth } from '../src/client/index.ts'
 import { centerUpdatePath } from '../src/shared/center-update.ts'
 
 afterEach(() => {
@@ -40,8 +39,43 @@ it('keeps recovery available when the local service is temporarily offline', asy
   expect(ui.getByRole('status').textContent).toContain('暂时无法连接')
 })
 
+it('resumes the active Host operation when another caller already started recovery', async () => {
+  const request = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ protocolVersion: 1, phase: 'paused', canRetry: true }))
+    .mockResolvedValueOnce(new Response(null, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ protocolVersion: 1, phase: 'installed', currentVersion: '1.3.2', message: '安装完成' }))
+  vi.stubGlobal('fetch', request)
+  const ui = render(<dl><CenterRecovery /></dl>)
+  fireEvent.click(await ui.findByRole('button', { name: '手动重试' }))
+  expect(await ui.findByText('v1.3.2 · 安装完成')).toBeTruthy()
+  expect(request.mock.calls.map(([url]) => url)).toEqual([
+    centerUpdatePath + '/status', centerUpdatePath + '/retry', centerUpdatePath + '/status',
+  ])
+  expect(ui.queryByRole('button')).toBeNull()
+})
+
+it('aborts pending recovery when settings close and ignores a late conflict after reopening', async () => {
+  const pending = Promise.withResolvers<Response>()
+  const request = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ protocolVersion: 1, phase: 'paused', canRetry: true }))
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValueOnce(Response.json({ protocolVersion: 1, phase: 'current', message: '已是最新版本' }))
+  vi.stubGlobal('fetch', request)
+  const ui = render(<dl><CenterRecovery /></dl>)
+  fireEvent.click(await ui.findByRole('button', { name: '手动重试' }))
+  const retrySignal = request.mock.calls[1]?.[1]?.signal
+  expect(retrySignal?.aborted).toBe(false)
+  ui.unmount()
+  expect(retrySignal?.aborted).toBe(true)
+  const reopened = render(<dl><CenterRecovery /></dl>)
+  await reopened.findByText('已是最新版本')
+  await act(async () => { pending.resolve(new Response(null, { status: 409 })) })
+  expect(request).toHaveBeenCalledTimes(3)
+  expect(reopened.getByRole('status').textContent).toBe('已是最新版本')
+})
+
 it('reports only settled center import failures or errors from the center tab and detaches on disposal', async () => {
-  const request = vi.fn().mockResolvedValue(Response.json({}))
+  const request = vi.fn<typeof fetch>().mockResolvedValue(Response.json({}))
   vi.stubGlobal('fetch', request)
   const ctx = new Context()
   const state = createSnapshotStore<{ syncing: boolean; failures: { id: string }[] }>({ syncing: true, failures: [] })
@@ -57,22 +91,36 @@ it('reports only settled center import failures or errors from the center tab an
   try {
     const fiber = ctx.plugin({ inject: ['slots'], apply: watchCenterHealth })
     await fiber.await()
+    expect(listeners.size).toBe(1)
     const failures = [{ id: 'dsh-insight-plugin-center' }]
     state.set({ syncing: true, failures })
     state.set({ syncing: false, failures: [{ id: 'some-other-plugin' }] })
     for (const report of listeners) report('plugins.tab', { options: { id: 'business' } })
     expect(request).not.toHaveBeenCalled()
     state.set({ syncing: false, failures })
+    state.set({ syncing: true, failures: [] })
     state.set({ syncing: false, failures })
     expect(request).toHaveBeenCalledOnce()
     for (const report of listeners) report('plugins.tab', { options: { id: 'insight-enterprise' } })
     expect(request).toHaveBeenCalledTimes(2)
     expect(request).toHaveBeenLastCalledWith(centerUpdatePath + '/load-error', expect.objectContaining({ method: 'POST', body: '{}' }))
     await fiber.dispose()
+    expect(request.mock.calls[1]?.[1]?.signal?.aborted).toBe(true)
     expect(listeners.size).toBe(0)
     state.set({ syncing: false, failures: [] })
     state.set({ syncing: false, failures })
     expect(request).toHaveBeenCalledTimes(2)
+    const replacement = ctx.plugin({ inject: ['slots'], apply: watchCenterHealth })
+    await replacement.await()
+    expect(listeners.size).toBe(1)
+    expect(request).toHaveBeenCalledTimes(3)
+    state.set({ syncing: false, failures })
+    expect(request).toHaveBeenCalledTimes(3)
+    state.set({ syncing: false, failures: [] })
+    state.set({ syncing: false, failures })
+    expect(request).toHaveBeenCalledTimes(4)
+    await replacement.dispose()
+    expect(listeners.size).toBe(0)
   } finally {
     await ctx.fiber.dispose()
   }

@@ -5,7 +5,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import semver from 'semver'
 import { z } from 'zod'
 import { centerUpdatePath } from '../shared/center-update.ts'
-import { createCenterApi } from './plugin-center-api.ts'
+import { createCenterApi, type CenterAccess } from './plugin-center-api.ts'
 import { CenterStore } from './center-state.ts'
 import { CenterUpdate } from './center-update.ts'
 import type { CenterManager } from './center-bundle.ts'
@@ -98,12 +98,17 @@ export function centerHandler(update: CenterUpdate) {
   }
 }
 
-/** Mount only on account Hosts with a profile, DSH package manager and authenticated web server. */
-export async function mountCenterUpdate(ctx: Context): Promise<void> {
-  const profile: { home: string; installAnchor: string } = ctx.get('profileContext')
+/**
+ * Register the account updater until its Cordis scope is disposed.
+ * @param ctx - Scope with the profile, plugin manager, authenticated web server and readiness service.
+ * @param access - Desktop account and fixed Harness endpoints for this scope.
+ * @returns A promise that settles after registration, before any startup installation.
+ */
+export async function mountCenterUpdate(ctx: Context, access: CenterAccess): Promise<void> {
+  const profile = ctx.get('profileContext') as { home: string; installAnchor: string }
   const manager = ctx.get('pluginManager') as CenterManager
-  const server: Server = ctx.get('webServer')
-  const ready: { onReady(listener: () => void): () => void } = ctx.get('appReady')
+  const server = ctx.get('webServer') as Server
+  const ready = ctx.get('appReady') as { onReady(listener: () => void): () => void }
   const manifest = z.object({ name: z.literal('@deepseek-ai/dsh'), version: z.string().refine(value => !!semver.valid(value)) })
     .safeParse(JSON.parse(await readFile(profile.installAnchor, 'utf8')))
   if (!manifest.success) {
@@ -111,7 +116,7 @@ export async function mountCenterUpdate(ctx: Context): Promise<void> {
     return
   }
   const kernel = manifest.data.version
-  const update = new CenterUpdate(manager, createCenterApi(ctx.insightAccount, kernel),
+  const update = new CenterUpdate(manager, createCenterApi(access, kernel),
     new CenterStore(profile.home, kernel), () => ctx.get('hmr') !== undefined)
   ctx.provide('insightCenterUpdate', { beginBusinessChange: () => update.beginBusinessChange() })
   ctx.effect(() => () => update.dispose(), 'insight: drain center operations')

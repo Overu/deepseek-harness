@@ -3,14 +3,15 @@ import { FiberState, type Context, type Volatile } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent'
 import type { Session } from '@deepseek-ai/dsh-session'
 import Schema from '@deepseek-ai/schemastery'
+import { mountCenterUpdate } from '@insight-ai/plugin-center'
 import { InsightAccount } from '../host.ts'
 import { installInsightDefaultModel, type SavedModelSelection } from '../default-model.ts'
 import type { AuthEnvironment } from '../shared/auth-contracts.ts'
+import { skillProxyServiceBaseUrl } from '../shared/service-environment.ts'
 import { toolArgumentFailure } from '../shared/tool-argument-failure.ts'
 import { installNotificationTransport } from './notifications.ts'
 import { installTaskNotifications } from './task-notifications.ts'
 import { startInsightBusinessServices } from './business-services.ts'
-import { mountCenterUpdate } from './center-routes.ts'
 import { createInsightModelGatewayAdapter, INSIGHT_MODEL_PROVIDER, type InsightGatewayAdapter } from './model-gateway.ts'
 
 /** Stable Cordis plugin identity used by the Insight desktop profile. */
@@ -142,7 +143,11 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     })
     yield businessFiber.dispose
 
-    const center = ctx.inject(['appReady', 'insightAccount', 'profileContext', 'pluginManager', 'webServer'], mountCenterUpdate)
+    const center = ctx.inject(['appReady', 'insightAccount', 'profileContext', 'pluginManager', 'webServer'], scope =>
+      mountCenterUpdate(scope, {
+        account: scope.insightAccount,
+        serviceBaseUrls: { test: skillProxyServiceBaseUrl('test'), production: skillProxyServiceBaseUrl('production') },
+      }))
     yield center.dispose
   }, 'insight-desktop: account and business consumers')
   try {

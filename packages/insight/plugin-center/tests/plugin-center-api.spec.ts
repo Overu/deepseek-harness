@@ -2,8 +2,7 @@
 import { createHash } from 'node:crypto'
 import { gzipSync } from 'node:zlib'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { CENTER_NAME, CenterApiError, createCenterApi } from '../src/host/plugin-center-api.ts'
-import type { InsightAccountProfile } from '../src/shared/account-protocol.ts'
+import { CENTER_NAME, CenterApiError, createCenterApi, type CenterAccountProfile } from '../src/host/plugin-center-api.ts'
 
 const kernel = '0.3.0-rc.2'
 const token = 'test-only-account-secret'
@@ -23,13 +22,17 @@ const storagePath = (directory = 'test', sha = candidate.sha256) =>
 const ticket = { ...row, releaseId, downloadMode: 'public', url: storagePath() }
 const success = (data: unknown) => Response.json({ code: 200, data })
 
-function fixture(environment: InsightAccountProfile['environment'] = 'test') {
-  const profile: InsightAccountProfile = { userId: '13', environment, platform: 'win32', productVersion: '1.0.19' }
+function fixture(environment: CenterAccountProfile['environment'] = 'test') {
+  const profile: CenterAccountProfile = { userId: '13', environment }
+  const serviceBaseUrls = {
+    test: 'https://gapi-test.insight-aigc.com/insight-harness-service',
+    production: 'https://gapi-dsh.idealead.com/insight-harness-service',
+  }
   const account = { getProfile: vi.fn(async () => profile), getAccessToken: vi.fn(async () => token) }
   const transport = vi.fn<typeof fetch>()
   vi.stubGlobal('fetch', transport)
   const controller = new AbortController()
-  return { api: createCenterApi(account, kernel), transport, account, profile, controller, signal: controller.signal }
+  return { api: createCenterApi({ account, serviceBaseUrls }, kernel), transport, account, profile, controller, signal: controller.signal }
 }
 
 afterEach(() => { vi.unstubAllGlobals() })
@@ -102,15 +105,17 @@ describe('account-bound plugin center releases', () => {
     expect(transport).toHaveBeenCalledTimes(1)
   })
 
-  it('rejects an account switch before requesting a download ticket', async () => {
-    const { api, transport, account, profile, signal } = fixture()
-    transport.mockResolvedValueOnce(success(row))
-    const release = await api.recommended(signal)
-    account.getProfile.mockResolvedValueOnce({ ...profile, userId: '14' })
-    await expect(api.download(release, signal)).rejects.toThrow(/账号已变更/u)
-    expect(transport).toHaveBeenCalledTimes(1)
-    expect(account.getAccessToken).toHaveBeenCalledTimes(1)
-  })
+  it.each([{ userId: '14' }, { environment: 'production' }] as const)(
+    'rejects a changed account or environment before requesting a download ticket (#%#)', async (changed) => {
+      const { api, transport, account, profile, signal } = fixture()
+      transport.mockResolvedValueOnce(success(row))
+      const release = await api.recommended(signal)
+      account.getProfile.mockResolvedValueOnce({ ...profile, ...changed })
+      await expect(api.download(release, signal)).rejects.toThrow(/账号已变更/u)
+      expect(transport).toHaveBeenCalledTimes(1)
+      expect(account.getAccessToken).toHaveBeenCalledTimes(1)
+    },
+  )
 
   it('honors cancellation before authentication and during the request', async () => {
     const { api, transport, account, signal, controller } = fixture()
