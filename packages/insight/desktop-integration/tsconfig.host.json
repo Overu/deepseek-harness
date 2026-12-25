@@ -16,6 +16,7 @@
     "src/shared"
   ],
   "references": [
+    { "path": "../plugin-center/tsconfig.host.json" },
     {
       "path": "../../../vendor/cordis"
     },

@@ -1,4 +1,5 @@
 /** Insight user-center requests used only by the desktop main process. */
+import { InsightHttpClient } from '../shared/http-client.ts'
 import type {
   AccountSummary,
   CaptchaView,
@@ -132,12 +133,16 @@ function transportFailure(error: unknown): boolean {
 
 /** Narrow client for the existing Insight account endpoints used by desktop. */
 export class AuthApiClient {
+  private readonly http: InsightHttpClient
+
   constructor(
-    private readonly fetch: FetchLike,
+    transport: FetchLike,
     private readonly environment: AuthEnvironmentConfig,
-    private readonly getAccessToken: () => string | undefined,
+    getAccessToken: () => string | undefined,
     private readonly diagnostic: (message: string) => void = () => {},
-  ) {}
+  ) {
+    this.http = new InsightHttpClient({ baseUrl: environment.baseUrl, transport, getAccessToken, allowAnonymous: true })
+  }
 
   /** Request an SMS login code for a phone number.
    *
@@ -254,12 +259,10 @@ export class AuthApiClient {
       extinfo: JSON.stringify({ client_type: 'Desktop' }),
     })
     if (options.body) headers.set('content-type', 'application/json')
-    const token = this.getAccessToken()
-    if (token) headers.set('token', token)
 
     let response: Response
     try {
-      response = await this.fetch(`${this.environment.baseUrl}${path}`, {
+      response = await this.http.request(path, {
         method: options.method,
         headers,
         credentials: 'include',

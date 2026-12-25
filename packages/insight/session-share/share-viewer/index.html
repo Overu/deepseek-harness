@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src blob: data:; font-src data:; connect-src 'self' blob:; base-uri 'none'; form-action 'none'">
+  <title>会话分享</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <main id="viewer" data-source="">
+    <section id="welcome">
+      <h1>会话分享</h1>
+      <p id="status" role="status"></p>
+      <input id="archive" type="file" accept=".zip,application/zip" hidden>
+      <button id="open" type="button" hidden>打开 Session</button>
+    </section>
+    <div id="session" hidden></div>
+  </main>
+  <script type="module" src="./viewer.js"></script>
+</body>
+</html>

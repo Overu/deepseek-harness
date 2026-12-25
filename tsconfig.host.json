@@ -62,11 +62,13 @@
     "scripts/client-bundle-purity.spec.ts"
   ],
   "references": [
+    { "path": "packages/insight/plugin-center/tsconfig.host.json" },
     { "path": "packages/insight/desktop-integration/tsconfig.host.json" },
     { "path": "packages/insight/memory-evolve/tsconfig.host.json" },
     { "path": "packages/insight/prompt-enhance/tsconfig.host.json" },
     { "path": "packages/insight/canvas/tsconfig.host.json" },
     { "path": "packages/insight/media-upload/tsconfig.host.json" },
+    { "path": "packages/insight/session-share/tsconfig.host.json" },
     { "path": "packages/insight/skill-center/tsconfig.host.json" },
     { "path": "packages/insight/builtin-skill-extensions/tsconfig.json" },
     { "path": "./packages/boot/remote-config" },

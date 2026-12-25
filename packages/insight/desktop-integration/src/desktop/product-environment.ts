@@ -3,6 +3,7 @@ export const INSIGHT_REQUIRED_BUNDLES: readonly string[] = [
   '@insight-ai/desktop-integration',
   '@insight-ai/desktop-canvas-plugin',
   '@insight-ai/desktop-media-upload-plugin',
+  '@insight-ai/session-share',
   'dsh-memory-evolve',
   'dsh-prompt-enhance',
   '@insight-ai/skill-center',

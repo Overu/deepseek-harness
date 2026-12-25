@@ -7,6 +7,7 @@ const requiredBundleNames = [
   '@insight-ai/desktop-integration',
   '@insight-ai/desktop-canvas-plugin',
   '@insight-ai/desktop-media-upload-plugin',
+  '@insight-ai/session-share',
   'dsh-memory-evolve',
   'dsh-prompt-enhance',
   '@insight-ai/skill-center',
@@ -80,6 +81,7 @@ async function observeComposition(ctx) {
     clientEntries,
     builtinSkillExtensions: prompt.contexts.find(context => context.name === 'insight-builtin-skill-extensions')?.text,
     remoteConfigMounted: ctx.get('remoteConfig') !== undefined,
+    centerUpdateMounted: ctx.get('insightCenterUpdate') !== undefined,
     attachmentNormalization: ctx.attachments.normalizationPolicy,
   }
 }

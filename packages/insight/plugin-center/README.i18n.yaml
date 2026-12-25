@@ -1,0 +1,52 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/insight/plugin-center/README.md
+/:
+  en: 76054c4f4af90d77
+  zh: 71cc07a833767a6f
+/insight-ai-plugin-center:
+  en: e48f7f91b4c90f98
+  zh: 08928e6546dce5a5
+/insight-ai-plugin-center/summary:
+  en: 5442ca60f2b75c65
+  zh: e4a1e12d640570e1
+/insight-ai-plugin-center/table-of-contents:
+  en: 6ca3c2348384588c
+  zh: 5320224dfe01b794
+/insight-ai-plugin-center/use-this-package:
+  en: 38ef206e09077103
+  zh: a6506a8fbe8edbd6
+/insight-ai-plugin-center/use-this-package/connect-the-account-host-and-client:
+  en: 27043b871d95eca1
+  zh: 53096e52c76072a8
+/insight-ai-plugin-center/use-this-package/verify-the-integration:
+  en: ff52cc31b556101a
+  zh: 40f73ee7bf6d9274
+/insight-ai-plugin-center/understand-the-implementation:
+  en: 4ca26939b2300c06
+  zh: e3f9ec7a32bbc3c5
+/insight-ai-plugin-center/further-exploration:
+  en: 7dddbd529a3d40b8
+  zh: 3d65af03a1655050
+/insight-ai-plugin-center/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/insight-ai-plugin-center/model-experience/plugin-center-operations:
+  en: ce1f0dba47e56893
+  zh: d9717a97f734b6ed
+/insight-ai-plugin-center/model-experience/plugin-center-operations/what-the-model-sees:
+  en: 31e372a3c7ac7287
+  zh: 6e75f6df5024ec0a
+/insight-ai-plugin-center/model-experience/plugin-center-operations/token-effect:
+  en: 03bd4c34b6a5844f
+  zh: 143b2a6bee206f76
+/insight-ai-plugin-center/model-experience/plugin-center-operations/kv-cache-effect:
+  en: 601c7c1ba1b8113e
+  zh: 4dd781fd75d96ce6
+/insight-ai-plugin-center/known-limitations-and-deferred-work:
+  en: 52638fcef49a173c
+  zh: 888ab1c36bba3b2a
+/insight-ai-plugin-center/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: 3bb0c20c93f16f98

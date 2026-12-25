@@ -58,11 +58,13 @@
     "packages/client/*/tests/**/*.host.ts"
   ],
   "references": [
+    { "path": "packages/insight/plugin-center/tsconfig.client.json" },
     { "path": "packages/insight/desktop-integration/tsconfig.client.json" },
     { "path": "packages/insight/memory-evolve/tsconfig.client.json" },
     { "path": "packages/insight/prompt-enhance/tsconfig.client.json" },
     { "path": "packages/insight/canvas/tsconfig.client.json" },
     { "path": "packages/insight/media-upload/tsconfig.client.json" },
+    { "path": "packages/insight/session-share/tsconfig.client.json" },
     { "path": "packages/insight/skill-center/tsconfig.client.json" },
     { "path": "./packages/computer-use/app-cast/tsconfig.client.json" },
     { "path": "./packages/client/ui-action-cards" },

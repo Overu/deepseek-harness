@@ -32144,19 +32144,20 @@ index 90e7e0f..a1fe83b 100644
 +  ctx.effect(() => () =>{  handler.close() }, 'desktop-canvas: bridge streams')
  }
 diff --git a/src/host/canvas-api.ts b/src/host/canvas-api.ts
-index ad30bd2..2ad7da8 100644
+index ad30bd2..45b4ce1 100644
 --- a/src/host/canvas-api.ts
 +++ b/src/host/canvas-api.ts
-@@ -1,20 +1,24 @@
+@@ -1,20 +1,25 @@
 -import type { ErrorCode } from '../shared/canvas-agent-protocol'
 -import { MAX_TITLE_LENGTH } from '../shared/canvas-agent-protocol'
 -import { parseCanvasId, type CanvasId } from '../shared/protocol'
 -import { desktopToken } from './desktop-token'
 -import { desktopServiceProfile } from './service-environment'
++import { InsightRequestNotSentError } from '@insight-ai/desktop-integration/host'
 +import type { ErrorCode } from '../shared/canvas-agent-protocol.ts'
 +import { MAX_TITLE_LENGTH } from '../shared/canvas-agent-protocol.ts'
 +import { parseCanvasId, type CanvasId } from '../shared/protocol.ts'
-+import { desktopServiceProfile } from './service-environment.ts'
++import { canvasHttpClient, desktopServiceProfile } from './service-environment.ts'
  
 -export function desktopGatewayProfile(): { api: string; web: string } {
 +export function desktopGatewayProfile(): { api: string
@@ -32181,7 +32182,7 @@ index ad30bd2..2ad7da8 100644
  }
  export function canvasName(value: unknown = '新画布'): string {
    if (typeof value !== 'string' || !value.trim() || value.trim().length > MAX_TITLE_LENGTH) {
-@@ -23,12 +27,13 @@ export function canvasName(value: unknown = '新画布'): string {
+@@ -23,49 +28,53 @@ export function canvasName(value: unknown = '新画布'): string {
    return value.trim()
  }
  const unknown = () => new CanvasApiError('SUBMISSION_UNKNOWN', '画布创建结果未确认；请核对画布列表，不要自动重新创建', 'submission_unknown')
@@ -32196,26 +32197,26 @@ index ad30bd2..2ad7da8 100644
 +  operation: 'get' | 'create' | 'list', body: unknown, signal: AbortSignal | undefined,
 +  { tokenProvider, transport = fetch }: Pick<CanvasApiDependencies, 'tokenProvider'> & Partial<CanvasApiDependencies>,
  ): Promise<unknown> {
-   const profile = desktopGatewayProfile()
-   let token: string
-@@ -36,20 +41,23 @@ export async function requestCanvasJson(
-     signal?.throwIfAborted(); token = await tokenProvider(signal); signal?.throwIfAborted()
-   } catch (cause) {
-     if (operation !== 'create') throw cause
+-  const profile = desktopGatewayProfile()
+-  let token: string
+-  try {
+-    signal?.throwIfAborted(); token = await tokenProvider(signal); signal?.throwIfAborted()
+-  } catch (cause) {
+-    if (operation !== 'create') throw cause
 -    throw new CanvasApiError(signal?.aborted ? 'CANCELLED_BEFORE_DISPATCH' : 'AUTH_REQUIRED', signal?.aborted ? '创建已取消，尚未发送' : '无法取得桌面登录态，请检查登录', 'not_sent')
-+    throw new CanvasApiError(signal?.aborted ? 'CANCELLED_BEFORE_DISPATCH' : 'AUTH_REQUIRED',
-+      signal?.aborted ? '创建已取消，尚未发送' : '无法取得桌面登录态，请检查登录', 'not_sent')
-   }
+-  }
++  const http = canvasHttpClient(desktopGatewayProfile(), tokenProvider, transport)
    let response: Response
    let text: string
    try {
-     response = await transport(`${profile.api}/game-ai-editor-center/api/canvas/${operation === 'get' ? 'get' : operation === 'list' ? 'list' : 'saveOrUpdate'}`, {
+-    response = await transport(`${profile.api}/game-ai-editor-center/api/canvas/${operation === 'get' ? 'get' : operation === 'list' ? 'list' : 'saveOrUpdate'}`, {
 -      method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/json', origin: profile.web, referer: `${profile.web}/`, token },
-+      method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/json', origin: profile.web,
-+        referer: `${profile.web}/`, token },
-       body: JSON.stringify(body), redirect: 'error',
+-      body: JSON.stringify(body), redirect: 'error',
 -      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000)
-+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000),
++    const endpoint = operation === 'create' ? 'saveOrUpdate' : operation
++    response = await http.request(`/game-ai-editor-center/api/canvas/${endpoint}`, {
++      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
++      ...(signal === undefined ? {} : { signal }), timeoutMs: 15_000,
      })
      if (!response.ok) {
        if (operation !== 'create') throw new CanvasHttpError(response.status)
@@ -32226,7 +32227,14 @@ index ad30bd2..2ad7da8 100644
        }
        throw unknown()
      }
-@@ -59,13 +67,17 @@ export async function requestCanvasJson(
+     text = await response.text()
+     if (text.length > 10_000_000) throw new Error('画布响应过大')
+   } catch (cause) {
++    if (cause instanceof InsightRequestNotSentError) {
++      if (operation !== 'create') throw cause.cause instanceof Error ? cause.cause : cause
++      throw new CanvasApiError(signal?.aborted ? 'CANCELLED_BEFORE_DISPATCH' : 'AUTH_REQUIRED',
++        signal?.aborted ? '创建已取消，尚未发送' : '无法取得桌面登录态，请检查登录', 'not_sent')
++    }
      if (operation !== 'create' || cause instanceof CanvasApiError) throw cause
      throw unknown()
    }
@@ -32592,10 +32600,12 @@ index 36fa7de..1f43039 100644
    }))
  }
 diff --git a/src/host/canvas-assets.ts b/src/host/canvas-assets.ts
-index 540d045..1b1b076 100644
+index 540d045..7783a26 100644
 --- a/src/host/canvas-assets.ts
 +++ b/src/host/canvas-assets.ts
-@@ -1,33 +1,54 @@
+@@ -1,33 +1,56 @@
++import { InsightRequestNotSentError } from '@insight-ai/desktop-integration/host'
++import { canvasHttpClient } from './service-environment.ts'
  import { createRequire } from 'node:module'
  import { createReadStream, type ReadStream } from 'node:fs'
 -import type { PreparedCanvasFile } from './media-inspector'
@@ -32667,7 +32677,7 @@ index 540d045..1b1b076 100644
  const success = (code: unknown) => ['SUCCESS', 200, 0, '0'].includes(code as string | number)
  const authFailure = (code: unknown) => ['USER_SESSION_EXPIRED', 'USER_NOT_LOGIN', -1].includes(code as string | number)
  const nonempty = (value: unknown): value is string => typeof value === 'string' && Boolean(value.trim())
-@@ -35,10 +56,12 @@ const cancelled = () => new CanvasAssetApiError('CANCELLED_BEFORE_DISPATCH', '
+@@ -35,10 +58,12 @@ const cancelled = () => new CanvasAssetApiError('CANCELLED_BEFORE_DISPATCH', '
  const unknown = () => new CanvasAssetApiError('ASSET_UPLOAD_UNKNOWN', '素材上传结果未确认，请核对后再决定，不要自动重复上传', 'submission_unknown')
  const rejected = () => new CanvasAssetApiError('ASSET_UPLOAD_REJECTED', '素材上传被拒绝，请核对文件与上传权限', 'not_sent')
  const putRejected = () => new CanvasAssetApiError('ASSET_UPLOAD_REJECTED', '素材上传被服务拒绝，请核对上传权限', 'rejected')
@@ -32682,7 +32692,7 @@ index 540d045..1b1b076 100644
  }
  function longId(value: unknown): string | undefined {
    const text = typeof value === 'number' && Number.isSafeInteger(value) ? String(value) : typeof value === 'string' ? value : ''
-@@ -47,7 +70,8 @@ function longId(value: unknown): string | undefined {
+@@ -47,7 +72,8 @@ function longId(value: unknown): string | undefined {
  // Node 22.12+ preserves each numeric JSON token in the reviver's source context.
  function json(text: string): unknown {
    return JSON.parse(text, (key: string, value: unknown, context?: { source: string }) => {
@@ -32692,7 +32702,7 @@ index 540d045..1b1b076 100644
      return value
    })
  }
-@@ -63,18 +87,31 @@ async function waitPut(promise: Promise<unknown>, signal?: AbortSignal): Promise
+@@ -63,18 +89,31 @@ async function waitPut(promise: Promise<unknown>, signal?: AbortSignal): Promise
      const abort = () => { signal.removeEventListener('abort', abort); reject(unknown()) }
      signal.addEventListener('abort', abort, { once: true })
      if (signal.aborted) abort()
@@ -32730,16 +32740,17 @@ index 540d045..1b1b076 100644
      const profile = gateway()
      if (signal?.aborted) throw cancelled()
      if (!nonempty(identity.token)) throw new CanvasAssetApiError('AUTH_REQUIRED', '无法确认当前桌面用户，请重新登录', 'not_sent')
-@@ -85,10 +122,13 @@ export function createCanvasAssetApi({ tokenProvider = desktopToken, transport =
+@@ -84,11 +123,13 @@ export function createCanvasAssetApi({ tokenProvider = desktopToken, transport =
+     const refused = () => stage === 'prepare' ? rejected()
        : new CanvasAssetApiError('ASSET_REGISTRATION_REJECTED', '素材入库被拒绝，请核对素材权限', 'rejected')
      try {
-       const response = await transport(`${profile.api}${path}`, { method: body === undefined ? 'GET' : 'POST',
+-      const response = await transport(`${profile.api}${path}`, { method: body === undefined ? 'GET' : 'POST',
 -        headers: { accept: 'application/json', 'content-type': 'application/json', origin: profile.web, referer: `${profile.web}/`, token: identity.token },
 -        ...(body === undefined ? {} : { body }), redirect: 'error', signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000) })
-+        headers: { accept: 'application/json', 'content-type': 'application/json', origin: profile.web,
-+          referer: `${profile.web}/`, token: identity.token },
-+        ...(body === undefined ? {} : { body }), redirect: 'error', signal: signal ? AbortSignal.any([signal,
-+          AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000) })
++      const http = canvasHttpClient(profile, () => identity.token, transport)
++      const response = await http.request(path, { method: body === undefined ? 'GET' : 'POST',
++        headers: { 'content-type': 'application/json' },
++        ...(body === undefined ? {} : { body }), ...(signal === undefined ? {} : { signal }), timeoutMs: 15_000 })
        if (!response.ok) {
 -        if ([401, 403].includes(response.status)) throw new CanvasAssetApiError('AUTH_REQUIRED', '桌面登录已失效，请重新登录', stage === 'prepare' ? 'not_sent' : 'rejected')
 +        if ([401, 403].includes(response.status)) throw new CanvasAssetApiError('AUTH_REQUIRED', '桌面登录已失效，请重新登录',
@@ -32747,7 +32758,7 @@ index 540d045..1b1b076 100644
          if (response.status >= 400 && response.status < 500 && response.status !== 408) throw refused()
          throw unavailable()
        }
-@@ -96,12 +136,16 @@ export function createCanvasAssetApi({ tokenProvider = desktopToken, transport =
+@@ -96,12 +137,23 @@ export function createCanvasAssetApi({ tokenProvider = desktopToken, transport =
        if (text.length > 1_000_000) throw unavailable()
        const envelope = object(json(text))
        if (!envelope || envelope.code === undefined) throw unavailable()
@@ -32757,8 +32768,15 @@ index 540d045..1b1b076 100644
        if (!success(envelope.code)) throw refused()
        return envelope
 -    } catch (cause) { if (cause instanceof CanvasAssetApiError) throw cause; if (stage === 'prepare' && signal?.aborted) throw cancelled(); throw unavailable() }
-+    } catch (cause) { if (cause instanceof CanvasAssetApiError) throw cause; if (stage === 'prepare' &&
-+ signal?.aborted) throw cancelled(); throw unavailable() }
++    } catch (cause) {
++      if (cause instanceof CanvasAssetApiError) throw cause
++      if (cause instanceof InsightRequestNotSentError) {
++        if (signal?.aborted) throw cancelled()
++        throw new CanvasAssetApiError('CONTEXT_NOT_READY', '素材服务请求未发送，请重试', 'not_sent')
++      }
++      if (stage === 'prepare' && signal?.aborted) throw cancelled()
++      throw unavailable()
++    }
    }
    return {
 +    /** Await uploads whose user-facing cancellation already reported an unknown outcome. */
@@ -32766,7 +32784,7 @@ index 540d045..1b1b076 100644
      async getIdentity(signal?: AbortSignal): Promise<AssetIdentity> {
        gateway()
        let token: string
-@@ -120,16 +164,23 @@ export function createCanvasAssetApi({ tokenProvider = desktopToken, transport =
+@@ -120,16 +172,23 @@ export function createCanvasAssetApi({ tokenProvider = desktopToken, transport =
        if (!data || longId(data.userId) !== identity.userId) throw rejected()
        return { ...envelope, code: 'SUCCESS' }
      },
@@ -32796,7 +32814,7 @@ index 540d045..1b1b076 100644
          throw new CanvasAssetApiError('INVALID_ARGUMENT', '素材文件信息无效', 'not_sent')
        }
        const fileName = `${type}.${extension}`
-@@ -139,8 +190,10 @@ export function createCanvasAssetApi({ tokenProvider = desktopToken, transport =
+@@ -139,8 +198,10 @@ export function createCanvasAssetApi({ tokenProvider = desktopToken, transport =
        const envelope = await request('/game-ai-editor-center/upload/sts/token', identity,
          jsonWithLongId({ fileName, libraryId: UPLOAD_LIBRARY_ID, type: UPLOAD_TYPE }, 'userId', identity.userId), signal)
        const data = object(envelope.data)
@@ -32809,7 +32827,7 @@ index 540d045..1b1b076 100644
          /[\\\u0000-\u001f?#%]/u.test(data.dir) || data.dir.split('/').some(part => part === '.' || part === '..') ||
          !nonempty(data.expiration) || !Number.isFinite(Date.parse(data.expiration)) || Date.parse(data.expiration) <= Date.now() ||
          !nonempty(data.accessKeyId) || !nonempty(data.accessKeySecret) || !nonempty(data.securityToken)) throw rejected()
-@@ -150,7 +203,8 @@ export function createCanvasAssetApi({ tokenProvider = desktopToken, transport =
+@@ -150,7 +211,8 @@ export function createCanvasAssetApi({ tokenProvider = desktopToken, transport =
        if (signal?.aborted) throw cancelled()
        const uploadData = 'ref' in stored ? stored.data : createReadStream(stored.path)
        try {
@@ -32819,7 +32837,7 @@ index 540d045..1b1b076 100644
          if (signal?.aborted) throw unknown()
          const status = object(result?.res)?.status
          if (isPutRefusal(status)) throw putRejected()
-@@ -162,25 +216,35 @@ export function createCanvasAssetApi({ tokenProvider = desktopToken, transport =
+@@ -162,25 +224,35 @@ export function createCanvasAssetApi({ tokenProvider = desktopToken, transport =
          throw unknown()
        } finally { if (!(uploadData instanceof Uint8Array)) uploadData.destroy() }
        return { url: buildPublicObjectUrl(credentials.bucket, credentials.region, objectKey),
@@ -35658,10 +35676,11 @@ index c91af01..6c26267 100644
 +      tokenProvider }) }) }), 'desktop-canvas: download')
  }
 diff --git a/src/host/gateway-route.ts b/src/host/gateway-route.ts
-index dcea0b4..774e370 100644
+index dcea0b4..da5e838 100644
 --- a/src/host/gateway-route.ts
 +++ b/src/host/gateway-route.ts
-@@ -1,10 +1,11 @@
+@@ -1,10 +1,12 @@
++import { InsightRequestNotSentError } from '@insight-ai/desktop-integration/host'
 +import { registerCanvasRoute, type CanvasActivities } from './activities.ts'
  import type { IncomingMessage, ServerResponse } from 'node:http'
  import type { Context } from '@deepseek-ai/cordis'
@@ -35671,13 +35690,13 @@ index dcea0b4..774e370 100644
 -import { CanvasAssetApiError, createCanvasAssetApi } from './canvas-assets'
 -import { UPLOAD_LIBRARY_ID, UPLOAD_TYPE } from '../../canvas-app/legacy/src/services/upload/constants'
 +import { LoginRequiredError } from './account-errors.ts'
-+import { desktopServiceProfile } from './service-environment.ts'
++import { canvasHttpClient, desktopServiceProfile } from './service-environment.ts'
 +import { CanvasAssetApiError, createCanvasAssetApi } from './canvas-assets.ts'
 +import { UPLOAD_LIBRARY_ID, UPLOAD_TYPE } from '../shared/upload/constants.ts'
  
  const PREFIX = '/desktop-canvas/api/legacy'
  const MAX_REQUEST_BYTES = 20_000_000
-@@ -16,7 +17,7 @@ const CANVAS_SERVICE_PREFIXES = [
+@@ -16,7 +18,7 @@ const CANVAS_SERVICE_PREFIXES = [
    '/game-ai-editor-center/upscale/',
    '/material-server/asset/',
    '/order-server/api/cost/',
@@ -35686,7 +35705,7 @@ index dcea0b4..774e370 100644
  ] as const
  
  interface BrowserConnection {
-@@ -30,7 +31,7 @@ function send(res: ServerResponse, status: number, error: string): void {
+@@ -30,7 +32,7 @@ function send(res: ServerResponse, status: number, error: string): void {
    res.writeHead(status, {
      'content-type': 'application/json; charset=utf-8',
      'cache-control': 'no-store',
@@ -35695,7 +35714,7 @@ index dcea0b4..774e370 100644
    })
    res.end(JSON.stringify({ error }))
  }
-@@ -39,7 +40,9 @@ async function requestBody(req: IncomingMessage): Promise<Buffer> {
+@@ -39,7 +41,9 @@ async function requestBody(req: IncomingMessage): Promise<Buffer> {
    const chunks: Buffer[] = []
    let total = 0
    for await (const chunk of req) {
@@ -35706,7 +35725,7 @@ index dcea0b4..774e370 100644
      total += bytes.length
      if (total > MAX_REQUEST_BYTES) throw new RequestTooLargeError()
      chunks.push(bytes)
-@@ -73,8 +76,8 @@ async function responseBody(response: Response): Promise<Buffer> {
+@@ -73,8 +77,8 @@ async function responseBody(response: Response): Promise<Buffer> {
  /** Proxy canvas business requests to the fixed Gateway using the desktop login. */
  export function gatewayHandler(
    connection: BrowserConnection,
@@ -35717,26 +35736,40 @@ index dcea0b4..774e370 100644
  ) {
    return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
      const rejection = connection.requestRejection(req)
-@@ -135,7 +138,7 @@ export function gatewayHandler(
-       signal.throwIfAborted()
+@@ -130,12 +134,9 @@ export function gatewayHandler(
+         }
+         uploadFileName = params.fileName
+       }
+-      const profile = desktopServiceProfile()
+-      const token = await tokenProvider(signal)
+-      signal.throwIfAborted()
        if (uploadFileName !== undefined) {
          // Resolve the identity with the same token used for STS; never trust an iframe userId.
 -        const assets = createCanvasAssetApi({ tokenProvider: async () => token, transport })
-+        const assets = createCanvasAssetApi({ tokenProvider: () => Promise.resolve(token), transport })
++        const assets = createCanvasAssetApi({ tokenProvider, transport })
          const identity = await assets.getIdentity(signal)
          const credentials = await assets.getUploadCredentials(uploadFileName, identity, signal)
          if (clientAbort.signal.aborted) return
-@@ -150,15 +153,15 @@ export function gatewayHandler(
-           ...(method === 'GET' ? {} : { 'content-type': 'application/json' }),
-           origin: profile.web,
-           referer: `${profile.web}/`,
+@@ -143,22 +144,14 @@ export function gatewayHandler(
+         res.end(JSON.stringify(credentials))
+         return
+       }
+-      const upstream = await transport(`${profile.api}${servicePath}${url.search}`, {
+-        method,
+-        headers: {
+-          accept: 'application/json',
+-          ...(method === 'GET' ? {} : { 'content-type': 'application/json' }),
+-          origin: profile.web,
+-          referer: `${profile.web}/`,
 -          token
-+          token,
-         },
-         ...(body === undefined ? {} : { body: body.toString('utf8') }),
-         redirect: 'error',
+-        },
+-        ...(body === undefined ? {} : { body: body.toString('utf8') }),
+-        redirect: 'error',
 -        signal
-+        signal,
++      const http = canvasHttpClient(desktopServiceProfile(), tokenProvider, transport)
++      const upstream = await http.request(`${servicePath}${url.search}`, {
++        method, signal,
++        ...(body === undefined ? {} : { body: body.toString('utf8'), headers: { 'content-type': 'application/json' } }),
        })
        if (clientAbort.signal.aborted) return
        const upstreamType = upstream.headers.get('content-type') ?? ''
@@ -35745,7 +35778,7 @@ index dcea0b4..774e370 100644
          send(res, upstream.ok ? 502 : upstream.status, '画布服务返回了非 JSON 响应')
          return
        }
-@@ -167,11 +170,12 @@ export function gatewayHandler(
+@@ -167,15 +160,17 @@ export function gatewayHandler(
          throw new ResponseTooLargeError()
        }
        const bytes = await responseBody(upstream)
@@ -35758,8 +35791,14 @@ index dcea0b4..774e370 100644
 +        'x-content-type-options': 'nosniff',
        })
        res.end(bytes)
-     } catch (error) {
-@@ -190,8 +194,9 @@ export function gatewayHandler(
+-    } catch (error) {
++    } catch (failure) {
+       if (clientAbort.signal.aborted || res.destroyed) return
++      const error = failure instanceof InsightRequestNotSentError ? failure.cause : failure
+       if (error instanceof LoginRequiredError) { send(res, 401, '请在桌面客户端重新登录'); return }
+       if (error instanceof RequestTooLargeError) { send(res, 413, '画布请求过大'); return }
+       if (error instanceof ResponseTooLargeError) { send(res, 502, '画布响应过大'); return }
+@@ -190,8 +185,9 @@ export function gatewayHandler(
    }
  }
  
@@ -35953,7 +35992,7 @@ index 9d66285..80dc206 100644
 +  try { await consumers } catch (error) { await dispose(); throw error }
  }
 diff --git a/src/host/matting-route.ts b/src/host/matting-route.ts
-index 1bd9270..ec70d79 100644
+index 1bd9270..80cc713 100644
 --- a/src/host/matting-route.ts
 +++ b/src/host/matting-route.ts
 @@ -1,119 +1,148 @@
@@ -35967,6 +36006,7 @@ index 1bd9270..ec70d79 100644
 -import { desktopToken } from './desktop-token';
 -import { isPublicAddress } from './remote-image-reader';
 -const PATH = '/desktop-canvas/api/legacy/game-ai-editor-center/api/desktop/matting';
++import { InsightRequestNotSentError } from '@insight-ai/desktop-integration/host'
 +import { registerCanvasRoute, type CanvasActivities } from './activities.ts'
 +import type { IncomingMessage, ServerResponse } from 'node:http'
 +import { isIP } from 'node:net'
@@ -35974,7 +36014,7 @@ index 1bd9270..ec70d79 100644
 +import type {} from '@deepseek-ai/dsh-host-webserver'
 +import { parseCanvasId } from '../shared/protocol.ts'
 +import { requestCanvasJson } from './canvas-api.ts'
-+import { desktopServiceProfile } from './service-environment.ts'
++import { canvasHttpClient, desktopServiceProfile } from './service-environment.ts'
 +import { isPublicAddress } from './remote-image-reader.ts'
 +const PATH = '/desktop-canvas/api/legacy/game-ai-editor-center/api/desktop/matting'
  interface Connection {
@@ -36170,12 +36210,11 @@ index 1bd9270..ec70d79 100644
 +      }
 +      const source = authorizedMattingSource(await deps.read('get', { id: input.canvasId }, signal),
 +        input.sourceNodeId, input.outputIndex, input.expectedSourceUrl)
-+      const profile = desktopServiceProfile(), token = await deps.token(signal)
-+      signal.throwIfAborted()
++      const profile = desktopServiceProfile()
++      const http = canvasHttpClient({ api: profile.matting, web: profile.web }, deps.token, deps.transport)
 +      submitted = true
-+      const response = await deps.transport(profile.matting + '/image/matting', { method: 'POST', headers: {
-+        'content-type': 'application/json', accept: 'application/json', token, origin: profile.web,
-+        referer: profile.web + '/' }, body: JSON.stringify({ inputImageUrl: source, clickCount: 1 }), signal, redirect: 'error' })
++      const response = await http.request('/image/matting', { method: 'POST', headers: { 'content-type': 'application/json' },
++        body: JSON.stringify({ inputImageUrl: source, clickCount: 1 }), signal })
 +      const text = await response.text()
 +      if (text.length > 1000000) {
 +        throw new Error('unknown')
@@ -36192,7 +36231,7 @@ index 1bd9270..ec70d79 100644
 +      answer(200, { code: 'SUCCESS', data: { mattingImageUrl: output.mattingImageUrl } })
 +    }
 +    catch (error: unknown) {
-+      if (submitted) {
++      if (submitted && !(error instanceof InsightRequestNotSentError)) {
 +        answer(502, { code: 'SUBMISSION_UNKNOWN', msg: '抠图处理结果未确认，请勿重复提交' })
 +        return
 +      }
@@ -36704,13 +36743,13 @@ index 8bd2a5e..0cc4b19 100644
      const snapshot = await snapshotAsset(response, name, mediaType, signal)
      const declared = response.headers['content-length']
 diff --git a/src/host/service-environment.ts b/src/host/service-environment.ts
-index 556cdc3..b010e3e 100644
+index 556cdc3..f3c62f7 100644
 --- a/src/host/service-environment.ts
 +++ b/src/host/service-environment.ts
-@@ -1,17 +1,26 @@
+@@ -1,17 +1,48 @@
 -/** Desktop-owned destinations. Pages and tool arguments cannot choose another environment. */
 +/** Canvas-specific destinations paired with the Desktop-selected gateway. */
-+import { desktopServiceEnvironment } from '@insight-ai/desktop-integration/host'
++import { desktopServiceEnvironment, InsightHttpClient, type InsightHttpClientOptions } from '@insight-ai/desktop-integration/host'
 +
  const PROFILES = {
    test: {
@@ -36739,6 +36778,28 @@ index 556cdc3..b010e3e 100644
 +  const environment = process.env.DSH_INSIGHT_SERVICE_ENVIRONMENT
 +  if (environment !== 'test' && environment !== 'production') throw new Error('invalid desktop service environment')
 +  return { ...PROFILES[environment], api: desktopServiceEnvironment(environment).gatewayOrigin }
++}
++
++/**
++ * Bind Canvas JSON requests to the selected service and its paired web origin.
++ * @param profile - Fixed API base and web origin for this operation.
++ * @param getAccessToken - Current account source or the identity pinned for a multi-step upload.
++ * @param transport - Host HTTP transport.
++ * @returns A client that supplies the Canvas origin and referrer on each request.
++ */
++export function canvasHttpClient(
++  profile: { api: string; web: string },
++  getAccessToken: InsightHttpClientOptions['getAccessToken'],
++  transport: typeof fetch,
++): InsightHttpClient {
++  return new InsightHttpClient({
++    baseUrl: profile.api, getAccessToken, transport,
++    prepareHeaders(headers) {
++      headers.set('accept', 'application/json')
++      headers.set('origin', profile.web)
++      headers.set('referer', `${profile.web}/`)
++    },
++  })
  }
 diff --git a/src/host/snapshot-route.ts b/src/host/snapshot-route.ts
 index 75fe102..5e8f7bc 100644
@@ -39479,10 +39540,10 @@ index 6feb905..6edd338 100644
 +  assert.equal(bridge.checkClient(registered.bridgeKey, 'https://other.example'), false)
 +})
 diff --git a/test/canvas-api.test.mjs b/test/canvas-api.test.mjs
-index f40f799..a022312 100644
+index f40f799..63a0f89 100644
 --- a/test/canvas-api.test.mjs
 +++ b/test/canvas-api.test.mjs
-@@ -12,22 +12,25 @@ function fixture(response = () => envelope({ id: '103136', versionNumber: 0 }))
+@@ -12,22 +12,26 @@ function fixture(response = () => envelope({ id: '103136', versionNumber: 0 }))
    return { calls, dependencies }
  }
  test('create uses the existing empty canvas payload, fixed environment and current desktop identity', async () => {
@@ -39503,6 +39564,7 @@ index f40f799..a022312 100644
 -      assert.equal(url, `https://gapi${domain}.insight-aigc.com/game-ai-editor-center/api/canvas/saveOrUpdate`)
 -      assert.equal(init.headers.origin, `https://dynsight${domain}.insight-aigc.com`)
 +      assert.equal(url, `${api}/game-ai-editor-center/api/canvas/saveOrUpdate`)
++      assert.equal(init.headers['x-insight-biz-line'], undefined)
 +      assert.equal(init.headers.origin, web)
        assert.equal(init.headers.token, 'private-token'); assert.equal(init.redirect, 'error')
        assert.deepEqual(JSON.parse(init.body), { name: '产品项目', temp: false, canvasType: 0, version: 'comfyui', data: '{"nodes":[],"edges":[]}' })
@@ -39533,10 +39595,10 @@ index 3e3fc39..a87bdfd 100644
      dispatch: async (_target, request, operation) => { calls.push(['dispatch', request, operation]); return operation.action === 'canvas.read' ? { status: 'read', consistency: 'confirmed', nodes: [{ id: 'source', type: 'image', outputs: ['https://cdn.example.com/result.png'], truncatedFields: [] }] } : { status: 'saved', canvasId: id, version: '19', affectedNodeIds: ['asset-node'], unchanged: false } }, ...overrides.bridge }
    const api = { getIdentity: async () => { calls.push(['identity']); return { userId: '123', token: 'private-token' } },
 diff --git a/test/canvas-assets.test.mjs b/test/canvas-assets.test.mjs
-index 8081ed2..757d0ee 100644
+index 8081ed2..416f649 100644
 --- a/test/canvas-assets.test.mjs
 +++ b/test/canvas-assets.test.mjs
-@@ -41,20 +41,23 @@ test('audio/video uploads stream exact file bytes and register native types and
+@@ -41,20 +41,24 @@ test('audio/video uploads stream exact file bytes and register native types and
  })
  
  test('identity uses current desktop token and fixed test/production GET with no redirects', async () => {
@@ -39559,6 +39621,7 @@ index 8081ed2..757d0ee 100644
        assert.equal(f.calls[0].init.method, 'GET'); assert.equal(f.calls[0].init.body, undefined)
        assert.equal(f.calls[0].init.headers.token, identity.token)
 -      assert.equal(f.calls[0].init.headers.origin, `https://dynsight${suffix}.insight-aigc.com`)
++      assert.equal(f.calls[0].init.headers['x-insight-biz-line'], undefined)
 +      assert.equal(f.calls[0].init.headers.origin, web)
        assert.equal(f.calls[0].init.redirect, 'error')
      }
@@ -39567,7 +39630,7 @@ index 8081ed2..757d0ee 100644
  })
  test('identity success forms and Long JSON tokens are preserved exactly', async () => {
    for (const code of ['SUCCESS', 200, 0, '0']) {
-@@ -64,13 +67,13 @@ test('identity success forms and Long JSON tokens are preserved exactly', async
+@@ -64,13 +68,13 @@ test('identity success forms and Long JSON tokens are preserved exactly', async
    const f = fixture({ reply: () => new Response('{"code":0,"id":103}') }); assert.deepEqual(await f.api.getIdentity(), identity)
  })
  test('invalid environment and cancelled token lookup never send a request', async () => {
@@ -39584,7 +39647,34 @@ index 8081ed2..757d0ee 100644
    const f = fixture(); const controller = new AbortController(); controller.abort()
    await assert.rejects(f.api.getIdentity(controller.signal), { code: 'CANCELLED_BEFORE_DISPATCH', requestPhase: 'not_sent' })
    assert.equal(f.calls.length, 0); assert.equal(f.tokenCount(), 0)
-@@ -202,3 +205,22 @@ test('OSS PUT resolved with an explicit HTTP 403 reports rejection without retry
+@@ -89,6 +93,7 @@ test('upload uses native STS payload, trusted MIME extension and public URL rath
+   const result = await f.api.uploadMedia(image, identity)
+   assert.equal(f.calls.length, 1); assert.equal(f.puts.length, 1)
+   assert.equal(f.calls[0].url, 'https://gapi-test.insight-aigc.com/game-ai-editor-center/upload/sts/token')
++  assert.equal(f.calls[0].init.headers['x-insight-biz-line'], undefined)
+   assert.deepEqual(JSON.parse(f.calls[0].init.body), { fileName: 'image.png', libraryId: '1001', type: 1, userId: 103 })
+   assert.equal(f.puts[0].credentials.endPoint, undefined)
+   assert.match(f.puts[0].objectKey, /^canvas\/images\/[a-f0-9-]+\.png$/u)
+@@ -174,6 +179,18 @@ test('invalid registration destinations, IDs and pre-cancellation start no reque
+   assert.equal(result.status, 'rejected'); assert.equal(result.error.code, 'CANCELLED_BEFORE_DISPATCH')
+   assert.equal(f.calls.length, 0); assert.equal(f.puts.length, 0)
+ })
++test('cancelling while preparing registration reports no submission', async () => {
++  const f = fixture()
++  const controller = new AbortController()
++  const url = 'https://insight-canvas.oss-cn-hangzhou.aliyuncs.com/canvas/image.png'
++  const pending = f.api.registerMedia(url, '103', 'node', identity, controller.signal)
++  controller.abort()
++  const result = await pending
++  assert.equal(result.status, 'rejected')
++  assert.equal(result.error.code, 'CANCELLED_BEFORE_DISPATCH')
++  assert.equal(result.error.retry, 'after_input')
++  assert.equal(f.calls.length, 0)
++})
+ test('identity reads the body envelope used by desktop login services', async () => {
+   const f = fixture({ reply: () => new Response('{"code":0,"body":{"id":"103"}}') })
+   assert.deepEqual(await f.api.getIdentity(), identity)
+@@ -202,3 +219,22 @@ test('OSS PUT resolved with an explicit HTTP 403 reports rejection without retry
    await assert.rejects(f.api.uploadMedia(stored(), identity), error => error.code === 'ASSET_UPLOAD_REJECTED' && error.requestPhase === 'rejected' && safeError(error))
    assert.equal(f.calls.length, 1); assert.equal(f.puts.length, 1)
  })
@@ -39891,6 +39981,25 @@ index 63ed494..a2f296e 100644
    }
  })
  
+diff --git a/test/canvas-matting-route.test.mjs b/test/canvas-matting-route.test.mjs
+index 70c2a67..0645f46 100644
+--- a/test/canvas-matting-route.test.mjs
++++ b/test/canvas-matting-route.test.mjs
+@@ -6,12 +6,12 @@ const path='/desktop-canvas/api/legacy/game-ai-editor-center/api/desktop/matting
+ const source='https://assets.example/product.png',input={canvasId:'103334',sourceNodeId:'source',outputIndex:0,expectedSourceUrl:source}
+ const envelope={code:'SUCCESS',data:{data:JSON.stringify({nodes:[{id:'source',type:'image',data:{value:source,product:[]}}]})}}
+ async function fixture(t,options={}){
+-  const calls=[];const handler=mattingHandler({requestRejection:()=>options.unauthorized?403:undefined},{read:async(...args)=>{calls.push(['read',...args]);return envelope},token:async()=> 'fixture-token',transport:async(url,opts)=>{calls.push(['matting',url,JSON.parse(opts.body)]);if(options.throw)throw Error('timeout');return{ok:true,status:200,text:async()=>JSON.stringify({code:'SUCCESS',data:{mattingImageUrl:'https://assets.example/matted.png'}})}}})
++  const calls=[];const handler=mattingHandler({requestRejection:()=>options.unauthorized?403:undefined},{read:async(...args)=>{calls.push(['read',...args]);return envelope},token:async()=> 'fixture-token',transport:async(url,opts)=>{calls.push(['matting',url,JSON.parse(opts.body),opts.headers['x-insight-biz-line']]);if(options.throw)throw Error('timeout');return{ok:true,status:200,text:async()=>JSON.stringify({code:'SUCCESS',data:{mattingImageUrl:'https://assets.example/matted.png'}})}}})
+   const server=createServer(handler);await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));t.after(()=>{server.closeAllConnections();return new Promise(resolve=>server.close(resolve))});
+   return{calls,request:body=>fetch(`http://127.0.0.1:${server.address().port}${path}`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)})}
+ }
+ test('matting uses a fixed environment destination and only the authorized saved source',async t=>{
+-  const f=await fixture(t);const response=await f.request(input);assert.equal(response.status,200);assert.deepEqual((await response.json()).data,{mattingImageUrl:'https://assets.example/matted.png'});assert.deepEqual(f.calls.find(c=>c[0]==='matting').slice(1),['https://test-api-upload.idealead.com/image/matting',{inputImageUrl:source,clickCount:1}])
++  const f=await fixture(t);const response=await f.request(input);assert.equal(response.status,200);assert.deepEqual((await response.json()).data,{mattingImageUrl:'https://assets.example/matted.png'});assert.deepEqual(f.calls.find(c=>c[0]==='matting').slice(1),['https://test-api-upload.idealead.com/image/matting',{inputImageUrl:source,clickCount:1},undefined])
+ })
+ test('matting refuses unauthorized clients and changed or injected inputs without upstream processing',async t=>{
+   const unauth=await fixture(t,{unauthorized:true});assert.equal((await unauth.request(input)).status,403);assert.equal(unauth.calls.length,0)
 diff --git a/test/canvas-process-tools.test.mjs b/test/canvas-process-tools.test.mjs
 index 71b005e..a5c6693 100644
 --- a/test/canvas-process-tools.test.mjs
@@ -40726,7 +40835,7 @@ index 0000000..4c8fdc3
 +  ctx.effect(() => () => bridge.dispose())
 +}
 diff --git a/test/gateway-route.test.mjs b/test/gateway-route.test.mjs
-index 1cc0677..71bd569 100644
+index 1cc0677..d59fc3a 100644
 --- a/test/gateway-route.test.mjs
 +++ b/test/gateway-route.test.mjs
 @@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events'
@@ -40738,7 +40847,15 @@ index 1cc0677..71bd569 100644
  
  const prefix = '/desktop-canvas/api/legacy'
  
-@@ -143,8 +143,8 @@ test('gateway forwards canvas business APIs without per-endpoint registration',
+@@ -92,6 +92,7 @@ test('gateway forwards exact JSON and query with the current desktop Token', asy
+   assert.equal(calls[0].url, 'https://gapi-test.insight-aigc.com/game-ai-editor-center/api/canvas/get?source=desktop')
+   assert.equal(calls[0].init.method, 'POST')
+   assert.equal(calls[0].init.headers.token, 'current-token')
++  assert.equal(calls[0].init.headers['x-insight-biz-line'], undefined)
+   assert.equal(calls[0].init.headers.origin, 'https://dynsight-test.insight-aigc.com')
+   assert.equal(calls[0].init.redirect, 'error')
+   assert.equal(calls[0].init.body.toString('utf8'), body)
+@@ -143,8 +144,8 @@ test('gateway forwards canvas business APIs without per-endpoint registration',
  })
  
  test('gateway uses the fixed production host and preserves a JSON conflict response', async () => {
@@ -40749,7 +40866,7 @@ index 1cc0677..71bd569 100644
    const calls = []
    try {
      const raw = '{"code":"VERSION_CONFLICT","msg":"版本冲突"}'
-@@ -160,11 +160,11 @@ test('gateway uses the fixed production host and preserves a JSON conflict respo
+@@ -160,11 +161,11 @@ test('gateway uses the fixed production host and preserves a JSON conflict respo
      await handler(request('POST', `${prefix}/game-ai-editor-center/api/canvas/saveOrUpdate`, '{}'), res)
      assert.equal(res.status, 409)
      assert.equal(text(res), raw)

@@ -20,6 +20,18 @@ import { DesktopUpdatePreparationError } from '../src/update-error.ts'
 import { writeCrashReport } from '../src/crash-report.ts'
 import { runOperationReportJob } from '../src/operation-report-job.ts'
 
+const expectedInsightBundles = [
+  '@insight-ai/desktop-integration',
+  '@insight-ai/desktop-canvas-plugin',
+  '@insight-ai/desktop-media-upload-plugin',
+  '@insight-ai/session-share',
+  'dsh-memory-evolve',
+  'dsh-prompt-enhance',
+  '@insight-ai/skill-center',
+  '@insight-ai/product-analytics',
+  '@insight-ai/builtin-skill-extensions',
+]
+
 type InvokeEvent = { sender?: unknown; senderFrame: { url: string } }
 type InvokeHandler = (event: InvokeEvent, ...args: unknown[]) => unknown
 type InsightContextFixture = InsightDesktopContext & {
@@ -1929,9 +1941,10 @@ describe('desktop main startup', () => {
     await harness.preparing.promise
     expect(harness.desktopPathCalls).toEqual(['insight-account-home'])
     expect(harness.projectManagerArguments[0]).toMatchObject([
-      { profile: 'desktop-test-profile' }, expect.anything(), ['@insight-ai/desktop-integration', '@insight-ai/desktop-canvas-plugin', '@insight-ai/desktop-media-upload-plugin', 'dsh-memory-evolve', 'dsh-prompt-enhance', '@insight-ai/skill-center', '@insight-ai/product-analytics', '@insight-ai/builtin-skill-extensions'],
-      expect.objectContaining({ prepare: expect.any(Function) }),
+      { profile: 'desktop-test-profile' }, expect.anything(), expectedInsightBundles,
+      expect.anything(),
     ])
+    expect(harness.projectManagerArguments[0]?.[3]).toHaveProperty('prepare', expect.any(Function))
     harness.prepared.resolve()
     await harness.hostStarted.promise
     expect(harness.hosts[0]!.options.environment).toMatchObject({ DSH_HOME: 'insight-account-home', DSH_INSIGHT_SERVICE_ENVIRONMENT: 'test' })
@@ -2095,7 +2108,7 @@ describe('desktop main startup', () => {
     harness.prepared.resolve()
     await harness.hostStarted.promise
     expect(harness.hosts[0]!.options.environment?.DSH_PRODUCT_REQUIRED_BUNDLES)
-      .toBe(JSON.stringify(['@insight-ai/desktop-integration', '@insight-ai/desktop-canvas-plugin', '@insight-ai/desktop-media-upload-plugin', 'dsh-memory-evolve', 'dsh-prompt-enhance', '@insight-ai/skill-center', '@insight-ai/product-analytics', '@insight-ai/builtin-skill-extensions']))
+      .toBe(JSON.stringify(expectedInsightBundles))
     expect(Object.keys(harness.hosts[0]!.options.environment ?? {}).filter(key => key.toUpperCase() === 'DSH_PRODUCT_REQUIRED_BUNDLES')).toEqual(['DSH_PRODUCT_REQUIRED_BUNDLES'])
     expect(harness.hosts[0]!.options.environment?.DSH_INSIGHT_SKILL_PROXY_NODE)
       .toBe(join('desktop-test-resources', 'runtime', 'primary-runtime', 'dependencies', 'node', 'bin', 'node.exe'))

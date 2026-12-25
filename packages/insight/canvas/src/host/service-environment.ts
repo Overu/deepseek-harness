@@ -1,5 +1,5 @@
 /** Canvas-specific destinations paired with the Desktop-selected gateway. */
-import { desktopServiceEnvironment } from '@insight-ai/desktop-integration/host'
+import { desktopServiceEnvironment, InsightHttpClient, type InsightHttpClientOptions } from '@insight-ai/desktop-integration/host'
 
 const PROFILES = {
   test: {
@@ -23,4 +23,26 @@ export function desktopServiceProfile() {
   const environment = process.env.DSH_INSIGHT_SERVICE_ENVIRONMENT
   if (environment !== 'test' && environment !== 'production') throw new Error('invalid desktop service environment')
   return { ...PROFILES[environment], api: desktopServiceEnvironment(environment).gatewayOrigin }
+}
+
+/**
+ * Bind Canvas JSON requests to the selected service and its paired web origin.
+ * @param profile - Fixed API base and web origin for this operation.
+ * @param getAccessToken - Current account source or the identity pinned for a multi-step upload.
+ * @param transport - Host HTTP transport.
+ * @returns A client that supplies the Canvas origin and referrer on each request.
+ */
+export function canvasHttpClient(
+  profile: { api: string; web: string },
+  getAccessToken: InsightHttpClientOptions['getAccessToken'],
+  transport: typeof fetch,
+): InsightHttpClient {
+  return new InsightHttpClient({
+    baseUrl: profile.api, getAccessToken, transport,
+    prepareHeaders(headers) {
+      headers.set('accept', 'application/json')
+      headers.set('origin', profile.web)
+      headers.set('referer', `${profile.web}/`)
+    },
+  })
 }

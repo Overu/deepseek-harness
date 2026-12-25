@@ -61,7 +61,8 @@ const invalidInput: AuthCommandResult = { ok: false, reason: 'invalid-input', me
  * @param runtimeVersion - Bundled DSH version, independent of the Insight product version.
  * @param focus - Install the login-window focus callback while startup owns that window.
  * @param environmentOverride - Require fresh login in this environment. Omit to restore credentials in the build's default environment.
- * @param scheduleRelaunch - Schedule the RC login switch for after process exit. Omit to leave the login menu unchanged.
+ * @param scheduleRelaunch - Schedule the RC restart after authentication cleanup but before closing the login window.
+ *   Omit to leave the login menu unchanged.
  * @returns One fixed account context; closing the login window rejects without starting a Host.
  */
 export async function prepareInsightDesktop(
@@ -230,10 +231,12 @@ export async function prepareInsightDesktop(
           if (closed || accepted || switching) return
           switching = true
           ++revision
+          window.hide()
           lifetime.abort()
           await manager.signOut()
           await clearSession()
-          dispose()
+          if (isClosed()) return
+          // Destroying the last window can synchronously quit Electron before the workspace installs its quit handlers.
           scheduleRelaunch(options)
           rejectContext(new InsightLoginClosedError('Insight login restarted'))
         }, rejectContext))

@@ -1,6 +1,6 @@
 /** Fixed Insight Gateway model registration and Main-token request isolation. */
 import { Context } from '@deepseek-ai/cordis'
-import { AttachmentId, ImageVariantId, type AttachmentStore, type ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
+import { installGatewayImage } from './fixtures/gateway-image.ts'
 import LlmRuntime, { createAssistantMessage, createToolResultMessage, createUserMessage, expandAssistantStream, LlmError, ProviderRequestId, ReasoningEffortId, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { StreamChunk } from '@deepseek-ai/dsh-llm'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
@@ -197,6 +197,238 @@ function captureChatRequests() {
 }
 
 describe('Insight Gateway model adapter', () => {
+  it('keeps Astra second only for the allowed account and isolates permission changes across Hosts', async () => {
+    const alice = await fixture(false, false)
+    const bob = await fixture(false, false)
+    vi.spyOn(alice.context.insightAccount, 'getAccessToken').mockResolvedValue('alice')
+    vi.spyOn(bob.context.insightAccount, 'getAccessToken').mockResolvedValue('bob')
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    onTestFinished(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
+    const astra = { ...catalog.data[1], id: 'gpt-6.3-astra', name: 'GPT-6.3 Astra', api: 'openai-responses', compat: {} }
+    let allowed = 'alice'
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
+      const request = new Request(input, init)
+      const authorized = request.headers.get('authorization') === `Bearer ${allowed}`
+      return Response.json({ ...catalog, data: authorized ? [catalog.data[0], astra, catalog.data[1]] : catalog.data })
+    }))
+    const ids = async (host: typeof alice) => (await host.adapter.listModels(INSIGHT_MODEL_PROVIDER)).map(m => m.id)
+    const granted = [INSIGHT_MODEL_ID, astra.id, QWEN_MODEL_ID]
+    const restricted = [INSIGHT_MODEL_ID, QWEN_MODEL_ID]
+    expect(await Promise.all([ids(alice), ids(bob)])).toEqual([granted, restricted])
+    for (const host of [alice, bob]) host.adapter.startCatalogRefresh(300_000)
+    allowed = 'bob'
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(await Promise.all([ids(alice), ids(bob)])).toEqual([restricted, granted])
+  })
+
+  it.each([
+    { config: {}, seconds: 300 },
+    { config: { modelCatalogRefreshSeconds: 17 }, seconds: 17 },
+  ])('polls the catalog after $seconds seconds through the Host plugin', async ({ config, seconds }) => {
+    const context = new Context()
+    contexts.push(context)
+    await context.plugin(LlmRuntime)
+    await prepareIntegrationContext(context)
+    const restore = installProcessTransport(new AccountTransport())
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    onTestFinished(() => { vi.useRealTimers(); vi.unstubAllGlobals(); restore() })
+    const requests = vi.fn<typeof fetch>(async () => Response.json(catalog))
+    vi.stubGlobal('fetch', requests)
+    const plugin = context.plugin(Integration, {
+      ...config, serviceEnvironment: 'test', requestTimeoutMs: 10_000, imageOffloadCountQuantum: 10,
+      skillProxyMaxActiveRequests: 8, skillProxyMaxBufferedRequestBytes: 16_777_216, skillProxyRequestTimeoutMs: 1_250_000,
+    })
+    await plugin
+    vi.spyOn(context.insightAccount, 'getAccessToken').mockResolvedValue('fixture-token')
+    await context.llm.listModels(INSIGHT_MODEL_PROVIDER)
+    await vi.advanceTimersByTimeAsync(seconds * 1_000 - 1)
+    expect(requests).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(requests).toHaveBeenCalledTimes(2)
+    expect(requests).toHaveBeenLastCalledWith(catalogUrl, expect.anything())
+    await plugin.dispose()
+  })
+
+  it('shares one five-minute poll across picker reads and stops when the account closes', async () => {
+    const { adapter, context } = await fixture()
+    vi.spyOn(context.insightAccount, 'getAccessToken').mockResolvedValue('account')
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    onTestFinished(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
+    const updated = vi.fn()
+    context.on('llm/models-updated', updated)
+    const period = 300_000
+    const poll = Promise.withResolvers<Response>()
+    const requests = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(catalog))
+      .mockReturnValueOnce(poll.promise).mockResolvedValueOnce(Response.json(catalog))
+    vi.stubGlobal('fetch', requests)
+    adapter.startCatalogRefresh(period)
+    adapter.startCatalogRefresh(period)
+    const list = () => adapter.listModels(INSIGHT_MODEL_PROVIDER)
+    await vi.advanceTimersByTimeAsync(period - 1)
+    await Promise.all([list(), list()])
+    expect(requests).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(requests).toHaveBeenCalledTimes(1)
+    expect(updated).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(period * 2)
+    expect(requests).toHaveBeenCalledTimes(2)
+    expect(await list()).toHaveLength(2)
+    poll.resolve(Response.json({ ...catalog, data: [catalog.data[0]] }))
+    await vi.waitFor(() => { expect(updated).toHaveBeenCalledTimes(1) })
+    expect(await list()).toMatchObject([{ id: INSIGHT_MODEL_ID }])
+    expect(adapter.defaultModelId(QWEN_MODEL_ID)).toBe(INSIGHT_MODEL_ID)
+    await vi.advanceTimersByTimeAsync(period)
+    expect(await list()).toHaveLength(2)
+    expect(adapter.defaultModelId(QWEN_MODEL_ID)).toBe(QWEN_MODEL_ID)
+    expect(updated).toHaveBeenCalledTimes(2)
+    await adapter.dispose()
+    await vi.advanceTimersByTimeAsync(period * 2)
+    expect(requests).toHaveBeenCalledTimes(3)
+  })
+
+  it.each([true, false])('keeps a denial hidden after a stale poll and failed refresh (listed: %s)', async (listed) => {
+    const { adapter, context } = await fixture(false, true, listed ? catalog.data : [catalog.data[0]])
+    const updated = vi.fn()
+    context.on('llm/models-updated', updated)
+    vi.spyOn(context.insightAccount, 'getAccessToken').mockResolvedValue('account')
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    onTestFinished(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
+    const stale = Promise.withResolvers<Response>()
+    const refresh = vi.fn<typeof fetch>().mockReturnValueOnce(stale.promise)
+      .mockResolvedValueOnce(new Response(null, { status: 503 })).mockResolvedValueOnce(Response.json(catalog))
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
+      const request = new Request(input, init)
+      if (request.url === catalogUrl) return refresh(input, init)
+      return Response.json({}, { status: 403, headers: { 'X-Insight-Model-Access': 'denied' } })
+    }))
+    adapter.startCatalogRefresh(300_000)
+    await vi.advanceTimersByTimeAsync(300_000)
+    const attempt = { provider: INSIGHT_MODEL_PROVIDER, model: QWEN_MODEL_ID, messages: [] }
+    const call = listed ? adapter : await adapter.prepareCall(attempt.provider, attempt.model)
+    await expect(finishOf(call.stream(attempt))).resolves.toMatchObject({
+      kind: 'error', failure: { code: 'MODEL_ACCESS_DENIED' },
+    })
+    expect(refresh).toHaveBeenCalledTimes(2)
+    stale.resolve(Response.json(catalog))
+    await vi.advanceTimersByTimeAsync(1)
+    const signal = new AbortController().signal
+    expect(await adapter.selectionAccess(QWEN_MODEL_ID, signal)).toBe('denied')
+    expect(await adapter.listModels(INSIGHT_MODEL_PROVIDER)).toMatchObject([{ id: INSIGHT_MODEL_ID }])
+    expect(updated).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(await adapter.selectionAccess(QWEN_MODEL_ID, signal)).toBe('allowed')
+    expect(refresh).toHaveBeenCalledTimes(3)
+    await adapter.dispose()
+  })
+
+  it('resolves known routes and hidden aliases without any extra account or permission request', async () => {
+    const { adapter, context } = await fixture()
+    const getToken = vi.spyOn(context.insightAccount, 'getAccessToken')
+    const signal = new AbortController().signal
+    expect(await adapter.selectionAccess('deepseek-v4-flash', signal)).toBe('allowed')
+    expect(await adapter.selectionAccess(INSIGHT_MODEL_ID, signal)).toBe('allowed')
+    await context.llm.prepareCall({ provider: INSIGHT_MODEL_PROVIDER, model: INSIGHT_MODEL_ID }, signal)
+    expect(getToken).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { status: 403, header: 'denied', hint: 'denied' },
+    { status: 403, header: '', hint: 'unknown' },
+    { status: 401, header: 'denied', hint: 'unknown' },
+    { status: 503, header: 'denied', hint: 'unknown' },
+    { status: 200, header: '', hint: 'unknown' },
+  ])('checks a missing route and maps $status/$header to $hint without trusting provider text', async ({ status, header, hint }) => {
+    const { adapter, context } = await fixture(false, true, [catalog.data[0]])
+    vi.spyOn(context.insightAccount, 'getAccessToken').mockResolvedValue('account')
+    const requests: Request[] = []
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
+      const request = new Request(input, init)
+      requests.push(request)
+      if (request.url === catalogUrl) return Response.json({ ...catalog, data: [catalog.data[0]] })
+      return Response.json({ detail: { code: 'MODEL_ACCESS_DENIED', message: 'private failure' } },
+        { status, headers: { 'X-Insight-Model-Access': header } })
+    }))
+    onTestFinished(() => { vi.unstubAllGlobals() })
+    const signal = new AbortController().signal
+    expect(await adapter.selectionAccess(QWEN_MODEL_ID, signal)).toBe(hint)
+    expect(requests[0]).toMatchObject({ method: 'POST', url: catalogUrl + '/check-access' })
+    expect(requests[0]!.headers.get('authorization')).toBe('Bearer account')
+    expect(await requests[0]!.json()).toEqual({ model: QWEN_MODEL_ID })
+    expect(requests.filter(r => r.url === catalogUrl)).toHaveLength(hint === 'denied' ? 1 : 0)
+  })
+
+  it('rejects an explicit subagent selection before admission only on a confirmed denial', async () => {
+    const { context } = await fixture(false, true, [catalog.data[0]])
+    vi.spyOn(context.insightAccount, 'getAccessToken').mockResolvedValue('account')
+    const requests = vi.fn<typeof fetch>(async (input, init) => {
+      const request = new Request(input, init)
+      if (request.url === catalogUrl) return Response.json({ ...catalog, data: [catalog.data[0]] })
+      return new Response(null, { status: 403, headers: { 'X-Insight-Model-Access': 'denied' } })
+    })
+    vi.stubGlobal('fetch', requests)
+    onTestFinished(() => { vi.unstubAllGlobals() })
+    const config = { provider: INSIGHT_MODEL_PROVIDER, model: QWEN_MODEL_ID }
+    await expect(context.llm.resolveCallConfig(config)).rejects.toMatchObject({
+      code: 'MODEL_ACCESS_DENIED', message: '当前模型已无使用权限，请重新选择模型',
+    })
+    await expect(context.llm.resolveCallConfig(config)).rejects.toMatchObject({ code: 'MODEL_ACCESS_DENIED' })
+    expect(requests.mock.calls.map(([input, init]) => new Request(input, init).url)).toEqual([
+      catalogUrl + '/check-access', catalogUrl,
+    ])
+  })
+
+  it('reports revocation if a queued selection disappears before preparation and reloads it after reauthorization', async () => {
+    const { adapter, context } = await fixture()
+    vi.spyOn(context.insightAccount, 'getAccessToken').mockResolvedValue('account')
+    let allowed = false
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
+      const request = new Request(input, init)
+      if (request.url === catalogUrl) return Response.json({ ...catalog, data: allowed ? catalog.data : [catalog.data[0]] })
+      if (request.url !== catalogUrl + '/check-access') throw new Error('unexpected request')
+      if (allowed) return Response.json({ allowed: true, model: QWEN_MODEL_ID })
+      return Response.json({ detail: { code: 'MODEL_ACCESS_DENIED' } },
+        { status: 403, headers: { 'x-insight-model-access': 'denied' } })
+    }))
+    onTestFinished(() => { vi.unstubAllGlobals() })
+    await adapter.listModels(INSIGHT_MODEL_PROVIDER)
+    const config = { provider: INSIGHT_MODEL_PROVIDER, model: QWEN_MODEL_ID, reasoningEffort: ReasoningEffortId('high') }
+    const prepared = await context.llm.prepareCall(config)
+    await expect(finishOf(prepared.stream({ ...config, messages: [] }))).resolves.toMatchObject({
+      kind: 'error', failure: { code: 'MODEL_ACCESS_DENIED', message: '当前模型已无使用权限，请重新选择模型' },
+    })
+    allowed = true
+    await expect(adapter.prepareCall(INSIGHT_MODEL_PROVIDER, QWEN_MODEL_ID)).resolves.toMatchObject({ model: { id: QWEN_MODEL_ID } })
+  })
+
+  it.each(['openai-responses', 'openai-completions', 'anthropic-messages'])(
+    'distinguishes a gateway access denial from a provider 403 on %s after admission', async (api) => {
+      const model = { ...catalog.data[1], api, compat: {} }
+      const { adapter, context } = await fixture(false, true, [catalog.data[0], model])
+      vi.spyOn(context.insightAccount, 'getAccessToken').mockResolvedValue('account')
+      const updates = vi.fn()
+      context.on('llm/models-updated', updates)
+      let marked = true
+      const fetch = vi.fn(async () => Response.json(
+        { detail: { code: 'MODEL_ACCESS_DENIED', message: 'private failure' } },
+        { status: 403, headers: marked ? { 'X-Insight-Model-Access': 'denied' } : {} },
+      ))
+      const directory = vi.fn(async () => Response.json({ ...catalog, data: [catalog.data[0]] }))
+      vi.stubGlobal('fetch', (input: RequestInfo | URL) =>
+        (input instanceof Request ? input.url : String(input)) === catalogUrl ? directory() : fetch())
+      onTestFinished(() => { vi.unstubAllGlobals() })
+      const original = await adapter.prepareCall(INSIGHT_MODEL_PROVIDER, model.id)
+      const send = () => finishOf(original.stream({ provider: INSIGHT_MODEL_PROVIDER, model: model.id, messages: [] }))
+      await expect(send()).resolves.toMatchObject({
+        kind: 'error', failure: { code: 'MODEL_ACCESS_DENIED', status: 403, message: '当前模型已无使用权限，请重新选择模型' },
+      })
+      marked = false
+      await expect(send()).resolves.toMatchObject({ kind: 'error', failure: { code: 'AUTH', status: 403 } })
+      expect(updates).toHaveBeenCalledExactlyOnceWith(INSIGHT_MODEL_PROVIDER)
+      expect(fetch).toHaveBeenCalledTimes(2)
+      expect(directory).toHaveBeenCalledTimes(1)
+    },
+  )
+
   it.each(['canvas', 'other', 'none'] as const)('adds only the Canvas strict flag to the %s request', async (kind) => {
     const tools = [{
       name: 'canvas_node_edit', description: 'Edit Canvas nodes.',
@@ -346,6 +578,9 @@ describe('Insight Gateway model adapter', () => {
     vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
       const request = new Request(input, init)
       expect(request.url).toBe(catalogUrl)
+      expect(request.headers.has('X-insight-Biz-Line')).toBe(false)
+      expect(request.headers.has('token')).toBe(false)
+      expect(request.headers.has('x-api-key')).toBe(false)
       expect(request.headers.get('authorization')).toBe('Bearer account-token')
       return Response.json(catalog)
     }))
@@ -472,7 +707,10 @@ describe('Insight Gateway model adapter', () => {
           .resolves.toEqual({ kind: 'stop' })
       }
       expect(token).toHaveBeenCalledTimes(2)
-      const credentials = observed.map(headers => headers.get('authorization') ?? headers.get('x-api-key'))
+      expect(observed.map(headers => headers.has('X-insight-Biz-Line'))).toEqual([false, false])
+      const authHeader = api === 'anthropic-messages' ? 'x-api-key' : 'authorization'
+      expect(observed.every(headers => !headers.has('token'))).toBe(true)
+      const credentials = observed.map(headers => headers.get(authHeader))
       expect(credentials).toEqual(api === 'anthropic-messages' ? ['first-token', 'second-token'] : ['Bearer first-token', 'Bearer second-token'])
     },
   )
@@ -529,6 +767,7 @@ describe('Insight Gateway model adapter', () => {
     let response = { object: 'list', data: [newModel] }
     const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
       const request = new Request(input, init)
+      if (request.url === catalogUrl + '/check-access') return new Response(null, { status: 400 })
       expect(request.url).toBe(catalogUrl)
       expect(request.headers.get('authorization')).toBe('Bearer account-token')
       return Response.json(response)
@@ -552,7 +791,8 @@ describe('Insight Gateway model adapter', () => {
     const firstResponse = Promise.withResolvers<Response>()
     const firstStarted = Promise.withResolvers<undefined>()
     let calls = 0
-    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => {
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
+      if (new Request(input, init).url === catalogUrl + '/check-access') return new Response(null, { status: 400 })
       calls += 1
       if (calls === 1) {
         firstStarted.resolve(undefined)
@@ -665,6 +905,8 @@ describe('Insight Gateway model adapter', () => {
     const request = requests[0]!
     expect(request.url).toBe('https://gapi-test.insight-aigc.com/insight-harness-llm-gateway/v1/chat/completions')
     expect(request.headers.get('authorization')).toBe('Bearer fixture-token')
+    expect(request.headers.has('X-insight-Biz-Line')).toBe(false)
+    expect(request.headers.has('token')).toBe(false)
     expect(request.headers.get('traceid')).toMatch(/^[0-9a-f-]{36}$/i)
     expect(request.body).toMatchObject({ model: 'qwen38-flash-next', max_tokens: expectedTokens, stream: true })
     expect(request.body).not.toHaveProperty('thinking')
@@ -702,19 +944,8 @@ describe('Insight Gateway model adapter', () => {
     const requests = captureChatRequests()
     const { context } = await fixture(false, true, [...catalog.data, { ...catalog.data[1], id: 'other-limited-model', max_images: 20 }])
     vi.spyOn(context.insightAccount, 'getAccessToken').mockResolvedValue('fixture-token')
-    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAX+XDSwAAAABJRU5ErkJggg==', 'base64')
-    const attachment: ImageAttachmentRef = {
-      attachmentId: AttachmentId(`sha256:${'a'.repeat(64)}`), mediaType: 'image/png', bytes: png.length, width: 1, height: 1,
-    }
     // One durable object may appear several times in the provider's request.
-    const store: Pick<AttachmentStore, 'imageHostPath' | 'readImageRequest'> = {
-      imageHostPath: () => undefined,
-      readImageRequest: async ref => ({
-        variantId: ImageVariantId(`sha256:${'b'.repeat(64)}`), attachment: ref, data: png,
-        mediaType: ref.mediaType, bytes: png.length, width: 1, height: 1, depth: 'uchar', space: 'srgb', hasAlpha: true,
-      }),
-    }
-    context.provide('attachments', store as AttachmentStore)
+    const { png, attachment } = installGatewayImage(context)
     const image = { type: 'image' as const, attachment }
     const current = createUserMessage({ source: { kind: 'user' }, content: [image] })
     const callId = ToolCallId('read-image')

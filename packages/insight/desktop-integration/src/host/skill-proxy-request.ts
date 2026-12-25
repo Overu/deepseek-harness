@@ -1,4 +1,5 @@
 /** Authenticated transport for the local skill proxy. */
+import { InsightHttpClient, InsightRequestNotSentError } from '../shared/http-client.ts'
 import { InsightAccountAccessError } from './account-service.ts'
 
 /** Stable errors the local proxy may expose to a skill process. */
@@ -50,13 +51,6 @@ async function proxyErrorCode(response: Response): Promise<string | undefined> {
   }
 }
 
-/** Append one validated service path without discarding a deployment base path. */
-function serviceUrl(base: URL, path: string): string {
-  const result = new URL(base.origin)
-  result.pathname = `${base.pathname.replace(/\/+$/u, '')}${path}`
-  return result.href
-}
-
 /** Build the fixed service-plane request function without retaining account tokens.
  * @param baseUrl - HTTPS enterprise service base including its gateway path.
  * @param account - Current Host account token capability.
@@ -68,45 +62,32 @@ export function createInsightSkillProxyRequest(
   account: InsightSkillProxyAccount,
   transport: typeof fetch = fetch,
 ): InsightSkillProxyRequest {
-  const base = new URL(baseUrl)
-  if (base.protocol !== 'https:' || base.username || base.password || base.search || base.hash) {
-    throw new Error('Insight skill proxy URL must be an HTTPS service base')
-  }
+  const http = new InsightHttpClient({
+    baseUrl, transport,
+    getAccessToken: signal => account.getAccessToken(signal),
+    prepareHeaders(headers, token) { headers.set('authorization', `Bearer ${token}`) },
+  })
   return async (path, init) => {
     if (!/^\/api\/skill-proxy\/[a-z][a-z0-9-]{0,63}$/u.test(path) || init.method !== 'POST') {
       throw new InsightSkillProxyError(400, 'INVALID_PROXY_REQUEST')
     }
-    let token: string
-    try {
-      token = await account.getAccessToken(init.signal ?? undefined)
-    } catch (error) {
-      if (init.signal?.aborted) {
-        throw new InsightSkillProxyError(503, 'SKILL_PROXY_NOT_SUBMITTED', { cause: error })
-      }
-      if (error instanceof InsightAccountAccessError && ['expired', 'disposed'].includes(error.reason)) {
-        throw new InsightSkillProxyError(401, 'LOGIN_REQUIRED')
-      }
-      throw new InsightSkillProxyError(503, 'SKILL_PROXY_AUTH_UNAVAILABLE', { cause: error })
-    }
-    if (!token) throw new InsightSkillProxyError(401, 'LOGIN_REQUIRED')
-    if (init.signal?.aborted) {
-      throw new InsightSkillProxyError(503, 'SKILL_PROXY_NOT_SUBMITTED', { cause: init.signal.reason })
-    }
     let response: Response
     try {
-      response = await transport(serviceUrl(base, path), {
+      response = await http.request(path, {
         method: 'POST',
         ...(init.body === undefined ? {} : { body: init.body }),
         ...(init.signal === undefined ? {} : { signal: init.signal }),
-        redirect: 'error',
-        headers: {
-          'content-type': 'application/json',
-          accept: 'application/x-ndjson',
-          token,
-          authorization: `Bearer ${token}`,
-        },
+        headers: { 'content-type': 'application/json', accept: 'application/x-ndjson' },
       })
     } catch (error) {
+      if (error instanceof InsightRequestNotSentError) {
+        const { cause } = error
+        if (init.signal?.aborted) throw new InsightSkillProxyError(503, 'SKILL_PROXY_NOT_SUBMITTED', { cause })
+        if (cause === undefined || cause instanceof InsightAccountAccessError && ['expired', 'disposed'].includes(cause.reason)) {
+          throw new InsightSkillProxyError(401, 'LOGIN_REQUIRED')
+        }
+        throw new InsightSkillProxyError(503, 'SKILL_PROXY_AUTH_UNAVAILABLE', { cause })
+      }
       // fetch() may have transmitted the paid operation before reporting a
       // disconnect. This transport is deliberately never retried.
       throw new InsightSkillProxyError(502, 'SKILL_PROXY_OUTCOME_UNKNOWN', { cause: error })

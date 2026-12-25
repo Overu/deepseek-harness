@@ -1,0 +1,33 @@
+* { box-sizing: border-box }
+body {
+  margin: 0;
+  font: 14px/1.5 var(--dsw-font-family);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  --dsh-chat-content-width: clamp(680px, 64vw, 880px);
+  --dsh-composer-side-clearance: 0px;
+  --dsh-composer-height: 0px;
+}
+button { color: inherit; font: inherit; cursor: pointer }
+#viewer, #session { height: 100dvh }
+#session[hidden], #welcome[hidden], #open[hidden] { display: none !important }
+#welcome, #session, .viewer-body {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+#welcome { justify-content: center; align-items: center; text-align: center; padding: 24px }
+#welcome h1 { font-size: 24px; font-weight: 500; margin: 0 }
+#status { color: var(--dsw-alias-label-secondary); margin: 8px 0 24px }
+#open { border: 0; border-radius: 12px; padding: 12px 24px; background: var(--dsw-alias-label-primary); color: var(--dsw-alias-bg-layer-1) }
+.viewer-header { display: flex; align-items: center; gap: 16px; padding: 12px 20px; border-bottom: 1px solid var(--dsw-alias-border-l2) }
+.viewer-title { min-width: 0; max-width: 65%; background: transparent; color: inherit; border: 0; font-size: 16px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.viewer-header nav { flex-shrink: 0; display: flex; gap: 4px }
+.viewer-header button { background: transparent; white-space: nowrap; border: 0; border-radius: 8px; padding: 6px 12px; color: var(--dsw-alias-label-secondary) }
+.viewer-header button:hover, .viewer-header button[aria-pressed=true] { background: var(--dsw-alias-card-fill-hover); color: var(--dsw-alias-label-primary) }
+.viewer-body { flex: 1 }
+@media (max-width: 600px) {
+  .viewer-header { padding: 8px; gap: 4px }
+  .viewer-header button { padding: 6px 8px }
+}

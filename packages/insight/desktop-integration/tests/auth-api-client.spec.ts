@@ -58,9 +58,39 @@ describe('Insight auth API client', () => {
     const firstRequest = requestInit(fetch, 0)
     const headers = new Headers(firstRequest.headers)
     expect(headers.get('accept-language')).toBe('zh_CN')
+    for (const [, init] of fetch.mock.calls) {
+      expect(new Headers(init?.headers).has('X-insight-Biz-Line')).toBe(false)
+    }
     expect(headers.get('extinfo')).toBe(JSON.stringify({ client_type: 'Desktop' }))
     expect(headers.get('token')).toBe('stored-token')
     expect(firstRequest.credentials).toBe('include')
+  })
+
+  it('omits credentials and the business line before sign-in', async () => {
+    const fetch = vi.fn<FetchLike>().mockResolvedValue(jsonResponse({ code: 'SUCCESS', data: {} }))
+    const client = new AuthApiClient(fetch, environment, () => undefined)
+    await client.sendSmsCode('13800138000')
+    const headers = new Headers(requestInit(fetch, 0).headers)
+    expect(headers.has('X-insight-Biz-Line')).toBe(false)
+    expect(headers.has('token')).toBe(false)
+    expect(headers.has('authorization')).toBe(false)
+  })
+
+  it('keeps the token on refresh, identity lookup and logout', async () => {
+    const fetch = vi.fn<FetchLike>()
+      .mockResolvedValueOnce(jsonResponse({ code: 'SUCCESS', data: { accessToken: 'refreshed' } }))
+      .mockResolvedValueOnce(jsonResponse({ code: 'SUCCESS', data: { id: 42 } }))
+      .mockResolvedValueOnce(jsonResponse({ code: 'SUCCESS', data: {} }))
+    const client = new AuthApiClient(fetch, environment, () => 'current')
+    await client.refresh()
+    await client.currentUser()
+    await client.logout()
+    expect(fetch).toHaveBeenCalledTimes(3)
+    for (const [, init] of fetch.mock.calls) {
+      const headers = new Headers(init?.headers)
+      expect(headers.has('X-insight-Biz-Line')).toBe(false)
+      expect(headers.get('token')).toBe('current')
+    }
   })
 
   it('projects the stable user identifier without returning a token', async () => {

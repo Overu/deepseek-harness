@@ -33,6 +33,8 @@ it.each([
       expect(init?.method).toBe('POST')
       expect(init?.redirect).toBe('error')
       const headers = new Headers(init?.headers)
+      expect(headers.has('X-insight-Biz-Line')).toBe(false)
+      expect(headers.has('token')).toBe(false)
       expect(headers.get('authorization')).toBe(`Bearer ${expectedToken}`)
       expect(headers.get('x-api-key')).toBe(expectedToken)
       expect(headers.has('x-dsh-auth-token')).toBe(false)

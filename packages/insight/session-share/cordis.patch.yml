@@ -1,0 +1,6 @@
+- insert:
+    - id: insight-session-share
+      name: ./lib/index.js
+      config:
+        serviceEnvironment: !!js process.env.DSH_INSIGHT_SERVICE_ENVIRONMENT
+        localOnly: !!js "process.env.DSH_INSIGHT_SERVICE_ENVIRONMENT === 'test' && process.env.DSH_INSIGHT_SHARE_LOCAL === '1'"

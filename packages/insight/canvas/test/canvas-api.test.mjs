@@ -24,6 +24,7 @@ test('create uses the existing empty canvas payload, fixed environment and curre
       assert.equal(f.calls.length, 1)
       const { url, init } = f.calls[0]
       assert.equal(url, `${api}/game-ai-editor-center/api/canvas/saveOrUpdate`)
+      assert.equal(init.headers['x-insight-biz-line'], undefined)
       assert.equal(init.headers.origin, web)
       assert.equal(init.headers.token, 'private-token'); assert.equal(init.redirect, 'error')
       assert.deepEqual(JSON.parse(init.body), { name: '产品项目', temp: false, canvasType: 0, version: 'comfyui', data: '{"nodes":[],"edges":[]}' })
