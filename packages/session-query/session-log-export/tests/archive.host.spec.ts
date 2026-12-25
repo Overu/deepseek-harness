@@ -18,6 +18,7 @@ import type { SessionLineageNode } from '@deepseek-ai/dsh-session-query'
 import { SessionPersistenceNotFoundError } from '@deepseek-ai/dsh-session-persistence'
 import type { SessionAccess, SessionHandle } from '@deepseek-ai/dsh-session-persistence'
 import { ConnectionAuthentication, HostConnectionService } from '@deepseek-ai/dsh-client-connection'
+import manifest from '../package.json' with { type: 'json' }
 import * as SessionLogExport from '../src/index.ts'
 
 declare module '@deepseek-ai/dsh-llm' {
@@ -223,6 +224,10 @@ async function directZipFiles(rootContent: string): Promise<Record<string, Uint8
 }
 
 describe('session export compression config', () => {
+  it('pins the ZIP writer for installations that resolve their own lockfile', () => {
+    expect(manifest.dependencies.fflate).toMatch(/^\d+\.\d+\.\d+$/u)
+  })
+
   it('defaults to level 6 and rejects values outside the integer 0-9 range', () => {
     expect(SessionLogExport.Config({})).toEqual({
       compressionLevel: 6,
@@ -306,6 +311,22 @@ describe('readSessionLogText', () => {
 })
 
 describe('session.export download endpoint', () => {
+  it('marks the streamed log with matching data descriptor flags in both ZIP headers', async () => {
+    const api = await buildApi({ 'session-root': log('session-root') })
+    const response = await toFetchHandler(api).fetch(
+      new Request('http://host/api/session.export?sessionId=session-root'),
+    )
+    const zip = new DataView(await response.arrayBuffer())
+    // The exporter writes ZIP32 without an archive comment.
+    const end = zip.byteLength - 22
+    expect(zip.getUint32(end, true)).toBe(0x06054b50)
+    const central = zip.getUint32(end + 16, true)
+    const local = zip.getUint32(central + 42, true)
+    const flags = zip.getUint16(local + 6, true)
+    expect(flags & 0x08).toBe(0x08)
+    expect(zip.getUint16(central + 8, true)).toBe(flags)
+  })
+
   it('streams a ZIP with the root log serialized as canonical JSONL', async () => {
     const stored = log('session-root')
     const api = await buildApi({ 'session-root': stored })
