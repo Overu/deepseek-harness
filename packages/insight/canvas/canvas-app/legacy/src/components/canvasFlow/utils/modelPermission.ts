@@ -279,6 +279,7 @@ export function applySubscriptionModelFallback(nodes: Node[], perm: NormalizedMo
   let replaced = false;
 
   for (const node of next) {
+    if (node.data.modelParamsReadOnly === true) continue
     const ctx = getBasicNodeContext(node);
     if (!ctx) continue;
     const { nodeType, params, modelKey } = ctx;
@@ -340,7 +341,7 @@ export function applyCanvasPermissionMigration(nodes: Node[], perm: NormalizedMo
   if (perm) {
     // working 已是 step1 的深拷贝，此处原地迁移即可，避免二次 JSON 全图克隆
     for (const n of working) {
-      if (migrateInvisibleParamChoices(n, perm)) migratedInvisibleParams = true;
+      if (n.data.modelParamsReadOnly !== true && migrateInvisibleParamChoices(n, perm)) migratedInvisibleParams = true
     }
   }
 

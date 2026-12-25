@@ -21,6 +21,20 @@ const nodeChangesParameterSpec = { type: 'object', additionalProperties: false, 
   prompt: { type: 'string', description: '普通生成节点的提示词，最多32768字符，不触发生成。' }, params: parameterValues,
 } } as const
 
+const nodeParameterSpec = { type: 'object', additionalProperties: false, properties: {
+  type: { type: 'string', required: true, enum: ['text', 'image', 'video', 'audio'] },
+  placement: nodePlacementParameterSpec, changes: nodeChangesParameterSpec,
+} } as const
+const configurationParameterSpec = { type: 'object', additionalProperties: false, properties: {
+  modelType: { type: 'string' }, model: { type: 'string' }, params: parameterValues,
+  voiceId: { type: 'string', description: '仅TTS，真实音色ID；用canvas_models view:voices查询。' },
+  seniorParams: { type: 'object', additionalProperties: true, description: '音频高级标量字段，依seniorParamHints选项、范围、step和文本maxLength填写。' },
+} } as const
+const connectionParameterSpec = { type: 'object', additionalProperties: false, properties: {
+  sourceNodeId: { type: 'string', required: true }, targetNodeId: { type: 'string', required: true },
+  sourceHandle: { type: 'string' }, targetHandle: { type: 'string' },
+} } as const
+
 export const canvasToolContracts = {
   canvas_create: {
     name: 'canvas_create',
@@ -31,12 +45,12 @@ export const canvasToolContracts = {
   canvas_get: {
     name: 'canvas_get',
     timeoutMs: 90000,
-    description: '只读画布，不打开画布。summary最多20个摘要且不提供写入版本；nodes返回正文/素材/参数及版本；graph返回真实端口、输入类型和边，outputs是素材URL。nodes/graph的confirmed版本可用于写入；graph分页固定expectedVersion。refresh:false为普通读取，true为权威重载，可能刷新可见画布。',
+    description: '只读画布，不打开画布。summary最多20个摘要且不提供写入版本；nodes返回正文/素材/参数及版本；graph返回真实端口、输入类型和边，outputs是素材URL。nodes/graph的confirmed版本可用于写入；graph分页固定expectedVersion。refresh:false为普通读取，true为权威重载，协同画布保留未提交草稿。',
     parameters: {
       canvasId: { type: 'string', required: true, description: '正Long十进制字符串画布ID。' },
       view: { type: 'string', enum: ['summary', 'nodes', 'graph'], description: '默认summary；写前使用nodes或graph的confirmed版本。' },
       nodeIds: { type: 'array', items: { type: 'string' }, description: '仅nodes可用，1–20个唯一节点ID；省略前20个。' },
-      refresh: { type: 'boolean', description: '仅nodes/graph可用；默认false，普通confirmed读取足够。true仅用于显式权威同步或冲突/未知回执恢复，会触发可见画布重载。' },
+      refresh: { type: 'boolean', description: '仅nodes/graph可用；默认false，普通confirmed读取足够。true仅用于显式权威同步或冲突/未知回执恢复。个人模式会触发可见画布重载，协同模式保留用户草稿。' },
       nodeOffset: { type: 'number', description: '仅graph，非负整数；续页带expectedVersion。' },
       edgeOffset: { type: 'number', description: '仅graph，非负整数；续页带expectedVersion。' },
       limit: { type: 'number', description: '仅graph，各节点/边页长度1–20整数，默认20。' },
@@ -46,11 +60,14 @@ export const canvasToolContracts = {
   canvas_node_edit: {
     name: 'canvas_node_edit',
     timeoutMs: 90000,
-    description: '按ops顺序保存普通节点：add新增、edit修改、remove删除及移除关联边、configure配置模型。全输入先校验，每项独立保存并传递新版本；失败或提交结果未知立即停止，completed列出已保存项，nextIndex为停止位置，不回滚。不生成；expectedVersion为最新confirmed版本。',
+    description: '按ops顺序保存普通节点：add新增、edit修改、remove删除及移除关联边、configure配置模型。全输入先校验，每项独立保存并传递新版本；失败或提交结果未知立即停止，completed列出已保存项，nextIndex为停止位置，不回滚。不生成；expectedVersion为最新confirmed版本。协同画布仅允许edit修改普通文本节点的正文、标题或提示词，需先读取目标节点。',
     parameters: {
       canvasId: { type: 'string', required: true, description: '已有画布ID，正Long十进制字符串。' },
       expectedVersion: { type: 'string', required: true, description: '最新confirmed版本原样传入。' },
-      ops: { type: 'array', required: true, description: '非空有序操作数组，不设置条数上限；受消息大小与执行时间限制。', items: { oneOf: [
+      action: { type: 'string', enum: ['add', 'update', 'delete', 'configure'], description: '旧调用格式，不与ops混用。' },
+      node: nodeParameterSpec, nodeId: { type: 'string' }, nodeIds: { type: 'array', items: { type: 'string' } },
+      changes: nodeChangesParameterSpec, configuration: configurationParameterSpec,
+      ops: { type: 'array', description: '非空有序操作数组，不设置条数上限；受消息大小与执行时间限制。', items: { oneOf: [
         { type: 'object', additionalProperties: false, properties: { op: { type: 'string', const: 'add',
           required: true }, node: { type: 'object', required: true, additionalProperties: false, properties: { type: {
           type: 'string', required: true, enum: ['text', 'image', 'video', 'audio'] }, placement: nodePlacementParameterSpec,
@@ -75,7 +92,10 @@ export const canvasToolContracts = {
     parameters: {
       canvasId: { type: 'string', required: true, description: '已有画布ID，正Long十进制字符串。' },
       expectedVersion: { type: 'string', required: true, description: '最新confirmed版本原样传入。' },
-      ops: { type: 'array', required: true, description: '非空有序操作数组，不设置条数上限；受消息大小与执行时间限制。', items: { oneOf: [
+      action: { type: 'string', enum: ['add', 'delete', 'reconnect', 'reorder'], description: '旧调用格式，不与ops混用。' },
+      connection: connectionParameterSpec, edgeId: { type: 'string' }, edgeIds: { type: 'array', items: { type: 'string' } },
+      targetNodeId: { type: 'string' },
+      ops: { type: 'array', description: '非空有序操作数组，不设置条数上限；受消息大小与执行时间限制。', items: { oneOf: [
         { type: 'object', additionalProperties: false, properties: { op: { type: 'string', const: 'add',
           required: true }, connection: { type: 'object', required: true, additionalProperties: false, properties: {
           sourceNodeId: { type: 'string', required: true }, targetNodeId: { type: 'string', required: true }, sourceHandle: {
@@ -139,7 +159,8 @@ export const canvasToolContracts = {
     description: '运行nodeIds指定且依赖已就绪的普通text/image/video或audio（tts、text_to_audio、audio_to_audio）节点。预检后提交原生工作流，每批一个Job，results为逐节点回执；容量不足返回paused/nextIndex。expectedVersion为最新confirmed版本，未知版本为null。submitted仅表示提交；job_kill仅停止跟踪。累计超过30图/6视频须真实用户确认。',
     parameters: {
       canvasId: { type: 'string', required: true, description: '已有画布ID，正Long十进制字符串。' },
-      nodeIds: { type: 'array', required: true, items: { type: 'string' },
+      nodeId: { type: 'string', description: '旧调用的单个节点ID，不与nodeIds混用。' },
+      nodeIds: { type: 'array', items: { type: 'string' },
         description: '非空且不重复的普通文本、图片、视频或音频生成节点ID数组，不设置条数上限；受消息大小和执行时间限制。' },
       expectedVersion: { type: 'string', required: true, description: '最新confirmed保存版本原样传入。' },
     },

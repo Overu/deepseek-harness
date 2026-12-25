@@ -3,6 +3,8 @@ import { Button } from '@/components/ui/button';
 import styles from './index.module.less';
 import { Sparkles, LoaderCircle, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { toast } from 'sonner'
+import { collaborationMessage } from '../../../../../../src/collaboration/error-message'
 import { uploadFile } from '@/services/upload/uploadFile';
 import { getImgPose } from '@/api/tool';
 
@@ -73,10 +75,11 @@ const OUTPUT_IMAGE_HEIGHT = 800;
 interface PosturePros {
   onImageSuccess: (url: string) => void;
   onClose: () => void;
+  onExport?: (file: File) => Promise<string>
   backgroundImage?: string; // 可选的背景图片URL
 }
 
-const Posture: React.FC<PosturePros> = ({ onImageSuccess, onClose, backgroundImage }) => {
+const Posture: React.FC<PosturePros> = ({ onImageSuccess, onClose, backgroundImage, onExport }) => {
   const [execute, setExecute] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -499,19 +502,22 @@ const Posture: React.FC<PosturePros> = ({ onImageSuccess, onClose, backgroundIma
 
     drawStickman();
     setExecute(true);
-    const dataUrl = canvas.toDataURL('image/png');
+    try {
+      const dataUrl = canvas.toDataURL('image/png')
 
-    const blob = dataURLtoBlob(dataUrl);
-    // 构建 File 对象（参数：blob 对象、文件名、文件格式）
-    const fileName = `canvas_upload_${Date.now()}.png`; // 自定义文件名（带时间戳避免重复）
-    const file = new File([blob], fileName, { type: blob.type });
+      const blob = dataURLtoBlob(dataUrl)
+      // 构建 File 对象（参数：blob 对象、文件名、文件格式）
+      const fileName = `canvas_upload_${Date.now()}.png` // 自定义文件名（带时间戳避免重复）
+      const file = new File([blob], fileName, { type: blob.type })
 
-    let url = '';
-    url = (await uploadFile(file)).url;
-    // toast.error('无法识别文件类型');
-    drawStickman();
-    setExecute(false);
-    onImageSuccess(url);
+      const url = onExport ? await onExport(file) : (await uploadFile(file)).url
+      onImageSuccess(url)
+    } catch (error) {
+      toast.error(collaborationMessage(error))
+    } finally {
+      drawStickman()
+      setExecute(false)
+    }
   };
   // 处理重置
   const handleRe = () => {
@@ -524,7 +530,7 @@ const Posture: React.FC<PosturePros> = ({ onImageSuccess, onClose, backgroundIma
 
   // 初始化和更新时绘制
   useEffect(() => {
-    if (backgroundImage && !poseData) {
+    if (!onExport && backgroundImage && !poseData) {
       loadBackgroundImage(backgroundImage);
     } else {
       drawStickman();

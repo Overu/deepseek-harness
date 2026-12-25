@@ -52,10 +52,10 @@ const ToolModal: React.FC<PoseCreateProps> = ({ children, id, variant = 'default
   });
 
   const radiusClass = radius === 'large' ? 'rounded-2xl' : 'rounded-lg';
-  const wrapperClass = variant === 'bare' ? 'flex flex-col z-10' : `flex flex-col ${radiusClass} bg-[#262626] border-white/10 border z-10`;
+  const wrapperClass = variant === 'bare' ? 'flex flex-col z-10' : `flex flex-col ${radiusClass} bg-popover border-outline-default dark:border-divider border z-10`
 
   return (
-    <ReadOnlyPromptGuard>
+    <ReadOnlyPromptGuard nodeId={id}>
       <div className={wrapperClass}>{childrenWithProps}</div>
     </ReadOnlyPromptGuard>
   );

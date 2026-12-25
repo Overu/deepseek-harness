@@ -44,10 +44,13 @@ const HistoryUpload = ({ type, selectedUrl, selectedUrls = [], selectedKeys, sel
   const [assets, setAssets] = useState<AssetItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [failedPage, setFailedPage] = useState<{ page: number; reset: boolean } | null>(null)
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [previewVisible, setPreviewVisible] = useState(false);
   const [previewUrl, setPreviewUrl] = useState('');
+  const requestGeneration = useRef(0)
+  const pendingGeneration = useRef<number | null>(null)
   const size = 20;
   const hasMore = useMemo(() => {
     return total > size * page;
@@ -61,11 +64,17 @@ const HistoryUpload = ({ type, selectedUrl, selectedUrls = [], selectedKeys, sel
     },
     hasMore,
     isLoading: loadingMore,
+    enabled: !failedPage,
   });
 
   const getAssets = async (page: number, reset = false) => {
+    const generation = requestGeneration.current
+    if (pendingGeneration.current === generation) return
+    pendingGeneration.current = generation
+    setFailedPage(null)
     if (reset) {
       setLoading(true);
+      setLoadingMore(false)
     } else {
       setLoadingMore(true);
     }
@@ -78,6 +87,7 @@ const HistoryUpload = ({ type, selectedUrl, selectedUrls = [], selectedKeys, sel
         isDesc: 1,
       };
       const response = (await fetchAssetList(params)) as { data?: { dataList?: AssetItem[]; total?: number } };
+      if (requestGeneration.current !== generation) return
       const data = response?.data;
       const newAssets = data?.dataList ?? [];
 
@@ -90,16 +100,24 @@ const HistoryUpload = ({ type, selectedUrl, selectedUrls = [], selectedKeys, sel
       }
 
       setTotal(data?.total ?? 0);
-    } catch (error) {
-      console.error('Failed to fetch assets:', error);
+    } catch {
+      if (requestGeneration.current === generation) setFailedPage({ page, reset })
     } finally {
-      setLoading(false);
-      setLoadingMore(false);
+      if (requestGeneration.current === generation) {
+        pendingGeneration.current = null
+        setLoading(false)
+        setLoadingMore(false)
+      }
     }
   };
 
   useEffect(() => {
+    requestGeneration.current += 1
+    setAssets([])
+    setPage(1)
+    setTotal(0)
     getAssets(1, true);
+    return () => { requestGeneration.current += 1 }
   }, [type]);
 
   const handlePreview = (url: string) => {
@@ -146,7 +164,9 @@ const HistoryUpload = ({ type, selectedUrl, selectedUrls = [], selectedKeys, sel
           </div>
 
           {/* 视频/音频左上角时长（与资产库一致；选中时避开左上角勾选） */}
-          <AssetCardTags asset={asset} positionClassName={selected ? 'top-2 left-8' : 'top-2 left-2'} />
+          {(asset.type === 1 || asset.type === 2 || asset.type === 3 || asset.type === 4 || asset.type === 5 || asset.type === 99) && (
+            <AssetCardTags asset={{ ...asset, type: asset.type }} positionClassName={selected ? 'top-2 left-8' : 'top-2 left-2'} />
+          )}
 
           {/* 底部遮罩层 */}
           <div className='pointer-events-none absolute inset-0 rounded-lg bg-black/45 backdrop-blur-sm opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex items-center justify-center text-sm text-white'>
@@ -186,13 +206,17 @@ const HistoryUpload = ({ type, selectedUrl, selectedUrls = [], selectedKeys, sel
         </div>
       ) : (
         <>
-          <Empty data={assets}></Empty>
+          {failedPage && <div role='alert' className='flex items-center justify-center gap-2 py-2 text-sm text-white/75'>
+            <span>加载素材失败</span>
+            <button type='button' className='rounded px-2 py-1 text-white hover:bg-white/10' onClick={() => getAssets(failedPage.page, failedPage.reset)}>重试</button>
+          </div>}
+          {!failedPage && <Empty data={assets}></Empty>}
           <div
             ref={scrollContainerRef}
             className='grid min-h-0 w-full flex-1 content-start grid-cols-2 gap-2 overflow-y-auto pr-1 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6'
           >
             {renderAssets()}
-            <LoadMore show={hasMore} loadingMore={loadingMore} sentinelRef={sentinelRef} />
+            <LoadMore show={hasMore && !failedPage} loadingMore={loadingMore} sentinelRef={sentinelRef} />
             <NoMore show={total > 0 && !hasMore} text='没有更多资产了' />
           </div>
           <BackToTopButton scrollTargetRef={scrollContainerRef} />

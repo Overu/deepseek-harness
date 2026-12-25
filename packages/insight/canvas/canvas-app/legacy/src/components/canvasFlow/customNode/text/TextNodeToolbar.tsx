@@ -27,11 +27,12 @@ const ToolbarButton: React.FC<ToolbarButtonProps> = ({ tooltip, onClick, active,
     <TooltipTrigger asChild>
       <button
         type='button'
+        aria-label={tooltip}
         disabled={disabled}
         onClick={onClick}
         className={cn(
-          'h-7 min-w-7 px-1.5 flex items-center justify-center rounded-md text-white/80 hover:text-white hover:bg-white/10 transition-colors text-xs font-medium cursor-pointer select-none disabled:opacity-50 disabled:cursor-not-allowed',
-          active && 'bg-white/20 text-white',
+          'h-7 min-w-7 px-1.5 flex items-center justify-center rounded-md text-foreground hover:text-foreground hover:bg-fill transition-colors text-xs font-medium cursor-pointer select-none disabled:opacity-50 disabled:cursor-not-allowed',
+          active && 'bg-neutral-control-active text-foreground',
           className
         )}
       >
@@ -213,12 +214,12 @@ export const TextNodeToolbar: React.FC<TextNodeToolbarProps> = ({ editor, mode =
   return (
     <TooltipProvider delayDuration={150}>
       <div
-        className={cn('flex items-center nodrag select-none h-10 gap-0.5 p-1 rounded-lg bg-[#262626] border border-white/10 shadow-lg', className)}
+        className={cn('flex items-center nodrag select-none h-10 gap-0.5 p-1 rounded-lg bg-popover', mode === 'modal' ? 'border-0 shadow-none' : 'border border-outline-default dark:border-border shadow-lg', className)}
         onMouseDown={handleMouseDown}
       >
         {buttonGroups.map((group, groupIdx) => (
           <React.Fragment key={groupIdx}>
-            {groupIdx > 0 && <div className='w-[1px] h-4 bg-white/15 mx-1' />}
+            {groupIdx > 0 && <div className='w-[1px] h-4 bg-fill mx-1' />}
             {group.map((item, itemIdx) => (
               <ToolbarButton key={item.tooltip || itemIdx} {...item} />
             ))}

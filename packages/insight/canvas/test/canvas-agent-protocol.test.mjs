@@ -2,11 +2,20 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   parseCanvasOperation, parseCanvasReadiness,
-  parseCanvasOperationResult, parseCanvasAsset, parseNodePlacement,
+  parseCanvasOperationResult, parseCanvasAsset, parseNodePlacement, assertCanvasResultMatches,
 } from '../src/shared/canvas-agent-protocol.ts';
 
 const update = { action: 'node.update', expectedVersion: '18', nodeId: 'n1', changes: { prompt: '缓慢移动' } };
 const rejects = (fn, code = 'INVALID_ARGUMENT') => assert.throws(fn, error => error.code === code);
+
+test('asset preflight uses an exact target version and accepts only its matching result', () => {
+  const op = parseCanvasOperation({ action: 'asset.preflight', expectedVersion: '18' });
+  const ready = parseCanvasOperationResult({ status: 'asset_ready', canvasId: '123', version: '18' });
+  assert.doesNotThrow(() => assertCanvasResultMatches(op, ready));
+  rejects(() => assertCanvasResultMatches(op, { ...ready, version: '19' }));
+  rejects(() => parseCanvasOperation({ action: 'asset.preflight', expectedVersion: '' }));
+  rejects(() => parseCanvasOperationResult({ ...ready, version: null }));
+});
 
 test('all five operations parse; read/delete IDs are deduplicated in order', () => {
   const operations = [

@@ -10,6 +10,12 @@ P6 ended on 2026-11-03. The [closure record](history/p6-closeout.md) pins this d
 
 | Question | Frozen source |
 | --- | --- |
+| What shipped across Canvas phases 21–25 and which limits affect acceptance? | [Canvas sync and acceptance record (Chinese)](history/2026-12-24-canvas-sync-closeout.md) |
+| After phase 19, which gaps remain in the Canvas window, host tools and cross-version projects, and which need attention first? | [Canvas gaps and implementation priorities (Chinese)](history/2026-12-24-canvas-final-gap-review.md) |
+| After twelve phases, which Canvas features still depend on the collaboration mode, legacy calls, or data format? | [Canvas capability review and synchronization priorities (Chinese)](history/2026-12-24-canvas-parity-review.md) |
+| How can the Canvas window and host Agent share an editing session without breaking old calls and conversations? | [Canvas collaboration design and protocol checks (Chinese)](history/2026-12-23-canvas-collaboration-design.md) |
+| What survives a cross-version Canvas save, and how should the client support collaboration? | [Canvas compatibility and collaboration (Chinese)](history/2026-12-23-canvas-compatibility.md) |
+| Which baseline Canvas changes can the DSH client adopt while preserving its Agent tools? | [Canvas capability comparison and sync strategy (Chinese)](history/2026-12-23-canvas-sync.md) |
 | What issues did the DSH 0.2.2-rc.1 baseline upgrade uncover, and which remain open? | [Baseline upgrade issue record](history/2026-11-11-dsh-v0.2.2-rc.1-upgrade.md) |
 | When did P6 close, which source and installers are pinned, and where did remaining work go? | [P6 closure record](history/p6-closeout.md) |
 | Why migrate from Shell/Core, and which capabilities mattered? | [Capability inventory](history/shell/analysis/2026-10-08-business-capability-inventory.md), [execution design](history/shell/analysis/2026-10-28-dsh-insight-execution-report.md) |

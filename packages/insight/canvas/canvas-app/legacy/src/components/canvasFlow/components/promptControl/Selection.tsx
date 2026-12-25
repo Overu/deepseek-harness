@@ -102,12 +102,12 @@ const Selection = ({ options, label, value, onChange, optionMeta, showDropdownIc
           <TooltipTrigger asChild>
             <SelectTrigger
               ref={triggerRef}
-              className={cn(`${styles.customSelect} ${showDropdownIcon ? '' : styles.hideSelectIcon}`, triggerMuted && 'text-white/40')}
+              className={cn(`${styles.customSelect} ${showDropdownIcon ? '' : styles.hideSelectIcon}`, triggerMuted && 'text-[color:hsl(var(--text-tertiary))]')}
               onPointerEnter={() => setIsHovering(true)}
               onPointerLeave={() => setIsHovering(false)}
             >
               {value != null && value !== '' ? (
-                <span className={cn('min-w-0 flex-1 truncate text-left', triggerMuted && 'text-white/40')}>
+                <span className={cn('min-w-0 flex-1 truncate text-left', triggerMuted && 'text-[color:hsl(var(--text-tertiary))]')}>
                   {options.find(o => paramValuesEqual(o.value, value))?.label ?? String(value)}
                 </span>
               ) : (
@@ -124,7 +124,7 @@ const Selection = ({ options, label, value, onChange, optionMeta, showDropdownIc
               const showVipPadding = itemDisabled && !modeUnsupported;
               const pointNode =
                 option.point != null && option.point !== '' ? (
-                  <span className={cn('flex shrink-0 items-center gap-2 text-xs tabular-nums', itemDisabled ? 'text-white/35' : 'text-white/25')}>
+                  <span className='flex shrink-0 items-center gap-2 text-xs tabular-nums text-[color:hsl(var(--text-tertiary))]'>
                     <img src={pointImage} alt='' className='h-3 w-3 object-contain opacity-75' />
                     {option.point}
                   </span>
@@ -147,18 +147,18 @@ const Selection = ({ options, label, value, onChange, optionMeta, showDropdownIc
                         style={contentWidth ? { minWidth: contentWidth, width: 'max-content' } : undefined}
                       >
                         <div className='flex min-w-0 items-center gap-2'>
-                          <span className={cn('min-w-0 truncate text-sm', itemDisabled ? 'text-white/50' : 'text-white/95')}>{option.label}</span>
+                          <span className={cn('min-w-0 truncate text-sm', itemDisabled ? 'text-[color:hsl(var(--text-secondary))]' : 'text-foreground')}>{option.label}</span>
                           {showVipPadding && <img src={vipImage} alt='VIP' className='h-4 w-auto shrink-0' />}
                         </div>
                         {pointNode}
                         {option.description != null && option.description !== '' && (
-                          <p className={cn('col-span-2 whitespace-nowrap text-xs', itemDisabled ? 'text-white/35' : 'text-white/25')}>{option.description}</p>
+                          <p className='col-span-2 whitespace-nowrap text-xs text-[color:hsl(var(--text-tertiary))]'>{option.description}</p>
                         )}
                       </div>
                     ) : (
                       <div className={cn('grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 text-left', showVipPadding && 'pr-6')}>
                         <div className='flex min-w-0 items-center gap-2'>
-                          <span className={cn('min-w-0 truncate', itemDisabled && 'text-white/50')}>{option.label}</span>
+                          <span className={cn('min-w-0 truncate', itemDisabled && 'text-[color:hsl(var(--text-secondary))]')}>{option.label}</span>
                           {showVipPadding && <img src={vipImage} alt='VIP' className='h-4 w-auto shrink-0' />}
                         </div>
                         {pointNode}

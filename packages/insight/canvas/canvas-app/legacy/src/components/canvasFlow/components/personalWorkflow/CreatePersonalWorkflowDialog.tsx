@@ -16,6 +16,7 @@ import audioCover from '@/assets/images/audio_bg.png';
 import { getPersonalWorkflowCoverCandidate } from '../../utils/personalWorkflow';
 import { buildVideoPosterUrl } from '@/components/Asset/util';
 import { uploadFile } from '@/services/upload/uploadFile';
+import { serializeCanvasGraph } from '../../utils/virtualGraph'
 
 interface CreatePersonalWorkflowDialogProps {
   nodes: Node[];
@@ -98,7 +99,7 @@ export default function CreatePersonalWorkflowDialog({ nodes, edges, resolve, re
         temp: false,
         favorite: false,
         name: workflowName,
-        data: JSON.stringify({ nodes: workflowNodes, edges }),
+        data: JSON.stringify(serializeCanvasGraph(workflowNodes, edges)),
         thumbnailUrl,
         version: 'comfyui',
         canvasType: 1,

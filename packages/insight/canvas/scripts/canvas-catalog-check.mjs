@@ -14,8 +14,10 @@ export function assertCanvasCatalog(catalog) {
   assert.equal(catalog.length, byName.size, 'Duplicate canvas tools')
   const batch = (name, operations) => {
     const schema = byName.get(name)
-    assert.deepEqual(Object.keys(schema.properties).sort(), ['canvasId', 'expectedVersion', 'ops'])
-    assert.deepEqual([...schema.required].sort(), ['canvasId', 'expectedVersion', 'ops'])
+    assert.deepEqual(Object.keys(schema.properties).sort(), (name === 'canvas_node_edit'
+      ? ['action', 'canvasId', 'changes', 'configuration', 'expectedVersion', 'node', 'nodeId', 'nodeIds', 'ops']
+      : ['action', 'canvasId', 'connection', 'edgeId', 'edgeIds', 'expectedVersion', 'ops', 'targetNodeId']))
+    assert.deepEqual([...schema.required].sort(), ['canvasId', 'expectedVersion'])
     assert.equal(schema.properties.ops.type, 'array')
     const variants = schema.properties.ops.items.oneOf
     assert.deepEqual(variants.map(item => item.properties.op.const), operations)
@@ -47,8 +49,9 @@ export function assertCanvasCatalog(catalog) {
   assert.deepEqual(node.properties.placement, asset.placement)
   assert.deepEqual(asset.placement.oneOf.map(branch => branch.properties.mode.const), ['auto', 'absolute', 'after'])
   const run = byName.get('canvas_run')
-  assert.deepEqual(Object.keys(run.properties).sort(), ['canvasId', 'expectedVersion', 'nodeIds'])
-  assert.deepEqual([...run.required].sort(), ['canvasId', 'expectedVersion', 'nodeIds'])
+  assert.deepEqual(Object.keys(run.properties).sort(), ['canvasId', 'expectedVersion', 'nodeId', 'nodeIds'])
+  assert.deepEqual([...run.required].sort(), ['canvasId', 'expectedVersion'])
+  assert.equal(run.properties.nodeId.type, 'string')
   assert.equal(run.properties.nodeIds.type, 'array')
   assert.equal(run.properties.nodeIds.items.type, 'string')
 }

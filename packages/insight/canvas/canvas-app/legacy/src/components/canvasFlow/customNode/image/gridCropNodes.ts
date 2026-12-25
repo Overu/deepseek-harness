@@ -25,6 +25,8 @@ interface BuildGridCropNodesOptions {
   sourceWidth: number;
   modelsMap: Parameters<typeof util.createNode>[0];
   modelNodePermission: Parameters<typeof util.createNode>[2];
+  groupId?: string
+  nodeIds?: string[]
 }
 
 export const createGridCropGroupTitle = (index: number) => `宫格裁切-组${index}`;
@@ -61,7 +63,16 @@ export const calculateGridCropLayout = (items: GridCropLayoutItem[]) => {
   };
 };
 
-export const buildGridCropNodes = ({ crops, existingNodes, sourcePosition, sourceWidth, modelsMap, modelNodePermission }: BuildGridCropNodesOptions): Node[] => {
+export const buildGridCropNodes = ({
+  crops,
+  existingNodes,
+  sourcePosition,
+  sourceWidth,
+  modelsMap,
+  modelNodePermission,
+  groupId,
+  nodeIds,
+}: BuildGridCropNodesOptions): Node[] => {
   const dimensions = crops.map(crop => calculateMediaNodeDimensions({ width: crop.width, height: crop.height }));
   if (dimensions.some(item => !item)) {
     throw new Error('宫格裁切节点尺寸计算失败');
@@ -100,6 +111,7 @@ export const buildGridCropNodes = ({ crops, existingNodes, sourcePosition, sourc
       modelNodePermission
     ) as Node;
 
+    if (nodeIds) node.id = nodeIds[index]
     node.data = {
       ...util.buildMediaUploadNodeData(node.data, crop.url),
       title: createGridCropNodeTitle(groupTitle, crop.row, crop.column),
@@ -113,6 +125,7 @@ export const buildGridCropNodes = ({ crops, existingNodes, sourcePosition, sourc
     maxX: childOrigin.x + layout.width,
     maxY: childOrigin.y + layout.height,
   });
+  if (groupId) groupNode.id = groupId
   groupNode.data.title = groupTitle;
   const { updatedNodes } = util.updateGroupChild(childNodes, childNodes, groupNode);
 

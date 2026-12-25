@@ -9,6 +9,8 @@ import { LoginRequiredError } from './account-errors.ts'
 import { canvasHttpClient, desktopServiceProfile } from './service-environment.ts'
 import { CanvasAssetApiError, createCanvasAssetApi } from './canvas-assets.ts'
 import { UPLOAD_LIBRARY_ID, UPLOAD_TYPE } from '../shared/upload/constants.ts'
+import { parseCanvasId } from '../shared/protocol.ts'
+import type { CollaborationIdentity, CollaborationTickets } from './collaboration-tickets.ts'
 
 const PREFIX = '/desktop-canvas/api/legacy'
 const MAX_REQUEST_BYTES = 20_000_000
@@ -77,6 +79,8 @@ async function responseBody(response: Response): Promise<Buffer> {
 export function gatewayHandler(
   tokenProvider: (signal?: AbortSignal) => Promise<string>,
   transport: typeof fetch = fetch,
+  getProfile?: () => Promise<{ userId: string; environment: string }>,
+  tickets?: CollaborationTickets,
 ) {
   return async (req: IncomingMessage, res: ServerResponse, peer?: PeerScope): Promise<void> => {
     const rejection = browserRejection(peer, res)
@@ -88,13 +92,29 @@ export function gatewayHandler(
       send(res, 404, 'unknown canvas API'); return
     }
     const servicePath = url.pathname.slice(PREFIX.length)
+    if (servicePath === '/identity' && req.method === 'GET' && !url.search && getProfile) {
+      try {
+        const profile = await getProfile()
+        res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+        res.end(JSON.stringify({ userId: profile.userId, environment: profile.environment }))
+      } catch { send(res, 401, '请在桌面客户端重新登录') }
+      return
+    }
+    const documentParser = servicePath === '/document-parser-server/api/documents/parse'
     if (!/^\/[A-Za-z0-9._/-]+$/u.test(servicePath)
-      || !CANVAS_SERVICE_PREFIXES.some(prefix => servicePath.startsWith(prefix))) {
+      || (!documentParser && !CANVAS_SERVICE_PREFIXES.some(prefix => servicePath.startsWith(prefix)))) {
       send(res, 404, 'unknown canvas API'); return
     }
     const method = req.method
-    if (method !== 'GET' && method !== 'POST' && method !== 'PUT') {
-      send(res, 405, 'GET, POST or PUT required'); return
+    if (documentParser && (method !== 'POST' || url.search)) { send(res, 405, 'POST required'); return }
+    const memberPath = /^\/game-ai-editor-center\/api\/v2\/canvases\/[1-9][0-9]*\/collaborators\/(?:me|[1-9][0-9]*)$/u.test(servicePath)
+    const quotaPath = /^\/game-ai-editor-center\/api\/v2\/canvases\/[1-9][0-9]*\/collaborators\/[1-9][0-9]*\/quota$/u.test(servicePath)
+    const membershipMutation = (method === 'DELETE' && memberPath) || (method === 'PATCH' && quotaPath)
+    if (method !== 'GET' && method !== 'POST' && method !== 'PUT' && !membershipMutation) {
+      send(res, 405, 'unsupported method'); return
+    }
+    if (membershipMutation && (!getProfile || typeof req.headers['x-canvas-actor'] !== 'string')) {
+      send(res, 403, '画布账号已变化，请重新读取'); return
     }
     const isUploadCredentials = servicePath === '/game-ai-editor-center/upload/sts/token'
     if (isUploadCredentials && method !== 'POST') { send(res, 405, 'POST required'); return }
@@ -117,9 +137,65 @@ export function gatewayHandler(
     res.once('close', () => { if (!res.writableEnded) clientAbort.abort() })
     const signal = AbortSignal.any([clientAbort.signal, AbortSignal.timeout(30000)])
     try {
+      const collaboration = /^\/game-ai-editor-center\/api\/v2\/canvases\/[1-9][0-9]*(?:\/|$)/u.test(servicePath)
+      const actor = req.headers['x-canvas-actor']
+      const boundUpload = actor !== undefined && (isUploadCredentials || servicePath === '/game-ai-editor-center/upload/asset')
       const body = method === 'GET' ? undefined : await requestBody(req)
+      const boundEditor = servicePath === '/game-ai-editor-center/api/editor-project'
+        || servicePath === '/game-ai-editor-center/api/editor-project/get'
+        || (actor !== undefined && servicePath === '/material-server/asset/aggregateQuery')
+      const boundCanvasWrite = actor !== undefined && [
+        '/game-ai-editor-center/api/canvas/partialUpdate',
+        '/game-ai-editor-center/api/canvas/saveOrUpdate',
+        '/game-ai-editor-center/api/canvas/share',
+      ].includes(servicePath)
+      const externalTask = servicePath === '/game-ai-editor-center/api/v2/workflow/external-task'
+        || servicePath === '/game-ai-editor-center/api/v2/workflow/external-task/result'
+      const workflowPath = servicePath === '/game-ai-editor-center/api/v2/workflow/invoke'
+        || servicePath === '/game-ai-editor-center/api/v2/workflow/getTask'
+      const boundExternalTask = externalTask && actor !== undefined
+      const boundExternalQuote = actor !== undefined && servicePath === '/order-server/api/cost/externalTask'
+      let collaborationRun = externalTask && url.searchParams.has('canvasId')
+      if (workflowPath && method === 'POST') {
+        let params: unknown
+        try { params = JSON.parse(body?.toString('utf8') ?? '') }
+        catch { send(res, 400, 'invalid workflow request'); return }
+        collaborationRun = actor !== undefined || (!!params && typeof params === 'object' && !Array.isArray(params)
+          && ('expectedCanvasVersion' in params || 'commandId' in params))
+      }
+      if (collaborationRun && (url.searchParams.getAll('canvasId').length !== 1
+        || !/^[1-9][0-9]*$/u.test(url.searchParams.get('canvasId') ?? ''))) {
+        send(res, 400, 'invalid canvas'); return
+      }
+      if ((boundUpload || collaborationRun || boundExternalTask || boundExternalQuote || boundEditor || boundCanvasWrite || documentParser) && (typeof actor !== 'string' || !/^[1-9][0-9]*$/u.test(actor) || !getProfile)) {
+        send(res, 403, '画布账号已变化，请重新读取'); return
+      }
+      const accountBound =
+        collaboration ||
+        boundUpload ||
+        collaborationRun ||
+        boundExternalTask ||
+        boundExternalQuote ||
+        boundEditor ||
+        boundCanvasWrite ||
+        documentParser
+      const expectedEnvironment = req.headers['x-canvas-environment']
+      if (accountBound && expectedEnvironment !== undefined && expectedEnvironment !== 'test' && expectedEnvironment !== 'production') {
+        send(res, 403, '画布账号已变化，请重新读取'); return
+      }
+      const wrongEnvironment = (environment: string) => environment !== process.env.DSH_INSIGHT_SERVICE_ENVIRONMENT
+        || (expectedEnvironment !== undefined && environment !== expectedEnvironment)
+      if (accountBound && getProfile) {
+        const profile = await getProfile()
+        const initialRead = method === 'GET' && /^\/game-ai-editor-center\/api\/v2\/canvases\/[1-9][0-9]*$/u.test(servicePath)
+        if ((!initialRead && typeof actor !== 'string') || (actor !== undefined && actor !== profile.userId)
+          || wrongEnvironment(profile.environment)) {
+          send(res, 403, '画布账号已变化，请重新读取'); return
+        }
+      }
       signal.throwIfAborted()
       let uploadFileName: string | undefined
+      let uploadCanvasId: string | undefined
       if (isUploadCredentials) {
         let params: unknown
         try { params = JSON.parse(body?.toString('utf8') ?? '') }
@@ -130,19 +206,51 @@ export function gatewayHandler(
           || !('type' in params) || params.type !== UPLOAD_TYPE) {
           send(res, 400, 'invalid upload request'); return
         }
+        if ('canvasId' in params) {
+          if (typeof params.canvasId !== 'string' || params.canvasId.length > 19 || !parseCanvasId(params.canvasId)) {
+            send(res, 400, 'invalid canvas'); return
+          }
+          if (!boundUpload || typeof actor !== 'string' || !getProfile) {
+            send(res, 403, '画布账号已变化，请重新读取'); return
+          }
+          uploadCanvasId = params.canvasId
+        }
         uploadFileName = params.fileName
       }
+      const guardedTokenProvider = accountBound && getProfile && typeof actor === 'string'
+        ? async (requestSignal?: AbortSignal): Promise<string> => {
+          const token = await tokenProvider(requestSignal)
+          const profile = await getProfile()
+          if (profile.userId !== actor || wrongEnvironment(profile.environment)) {
+            throw new Error('canvas account changed')
+          }
+          return token
+        }
+        : tokenProvider
       if (uploadFileName !== undefined) {
         // Resolve the identity with the same token used for STS; never trust an iframe userId.
-        const assets = createCanvasAssetApi({ tokenProvider, transport })
+        const assets = createCanvasAssetApi({ tokenProvider: guardedTokenProvider, transport })
         const identity = await assets.getIdentity(signal)
-        const credentials = await assets.getUploadCredentials(uploadFileName, identity, signal)
+        if (boundUpload && identity.userId !== actor) { send(res, 403, '画布账号已变化，请重新读取'); return }
+        if (boundUpload && getProfile) {
+          const profile = await getProfile()
+          if (profile.userId !== actor || wrongEnvironment(profile.environment)) {
+            send(res, 403, '画布账号已变化，请重新读取'); return
+          }
+        }
+        const credentials = await assets.getUploadCredentials(uploadFileName, identity, signal, uploadCanvasId)
         if (clientAbort.signal.aborted) return
+        if (boundUpload && getProfile) {
+          const profile = await getProfile()
+          if (profile.userId !== actor || wrongEnvironment(profile.environment)) {
+            send(res, 403, '画布账号已变化，请重新读取'); return
+          }
+        }
         res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' })
         res.end(JSON.stringify(credentials))
         return
       }
-      const http = canvasHttpClient(desktopServiceProfile(), tokenProvider, transport)
+      const http = canvasHttpClient(desktopServiceProfile(), guardedTokenProvider, transport)
       const upstream = await http.request(`${servicePath}${url.search}`, {
         method, signal,
         ...(body === undefined ? {} : { body: body.toString('utf8'), headers: { 'content-type': 'application/json' } }),
@@ -157,7 +265,37 @@ export function gatewayHandler(
       if (Number.isFinite(upstreamLength) && upstreamLength > MAX_RESPONSE_BYTES) {
         throw new ResponseTooLargeError()
       }
-      const bytes = await responseBody(upstream)
+      let bytes = await responseBody(upstream)
+      if (accountBound && getProfile && actor !== undefined) {
+        const profile = await getProfile()
+        if (profile.userId !== actor || wrongEnvironment(profile.environment)) {
+          // The upstream request may already have committed under the old account.
+          send(res, 502, '画布账号已变化，请核对原操作'); return
+        }
+      }
+      const ticketPath = /^\/game-ai-editor-center\/api\/v2\/canvases\/([1-9][0-9]*)\/(?:sessions(?:\/resume)?|subscriptions)$/u
+        .exec(servicePath)
+      if (ticketPath && tickets && upstream.ok) {
+        const envelope: unknown = JSON.parse(bytes.toString('utf8'))
+        if (typeof actor !== 'string' || !envelope || typeof envelope !== 'object' || !('code' in envelope) || envelope.code !== 'OK'
+          || !('data' in envelope) || !envelope.data || typeof envelope.data !== 'object'
+          || !('actorUserId' in envelope.data) || envelope.data.actorUserId !== actor) {
+          throw new Error('invalid collaboration ticket response')
+        }
+        const data = envelope.data
+        if (!('ticket' in data) || typeof data.ticket !== 'string'
+          || !('ticketExpiresAt' in data) || typeof data.ticketExpiresAt !== 'string') throw new Error('invalid collaboration ticket response')
+        let identity: CollaborationIdentity | undefined
+        if (!servicePath.endsWith('/subscriptions')) {
+          if (!('sessionId' in data) || typeof data.sessionId !== 'string' || !data.sessionId
+            || !('sessionEpoch' in data) || typeof data.sessionEpoch !== 'string' || !/^[1-9][0-9]*$/.test(data.sessionEpoch)
+            || !('connectionId' in data) || typeof data.connectionId !== 'string' || !data.connectionId
+            || data.sessionId.length > 64 || data.connectionId.length > 64) throw new Error('invalid collaboration session')
+          identity = { sessionId: data.sessionId, sessionEpoch: data.sessionEpoch, connectionId: data.connectionId }
+        }
+        data.ticket = tickets.issue(data.ticket, ticketPath[1], actor, data.ticketExpiresAt, identity)
+        bytes = Buffer.from(JSON.stringify(envelope))
+      }
       // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- The client may disconnect during the awaited read.
       if (clientAbort.signal.aborted) return
       res.writeHead(upstream.status, {
@@ -184,7 +322,7 @@ export function gatewayHandler(
 }
 
 export function registerGatewayRoute(ctx: Context, tokenProvider: (signal?: AbortSignal) => Promise<string>,
-  activities?: CanvasActivities): void {
+  activities?: CanvasActivities, tickets?: CollaborationTickets): void {
   ctx.effect(() => registerCanvasRoute(ctx, activities, { kind: 'prefix', path: PREFIX,
-    handler: gatewayHandler(tokenProvider) }), 'desktop-canvas: gateway')
+    handler: gatewayHandler(tokenProvider, fetch, () => ctx.insightAccount.getProfile(), tickets) }), 'desktop-canvas: gateway')
 }

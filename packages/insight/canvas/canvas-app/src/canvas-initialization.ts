@@ -1,3 +1,4 @@
+import { validCanvasTopology } from './canvas-topology'
 import { getFlowData, getModelParams, listModelNodeSetting, listToolNodeSetting, type CanvasRequestOptions, type CanvasVersionNumber } from '../legacy/src/api/workflow';
 import util from '../legacy/src/components/canvasFlow/utils/util';
 import { normalizeModelNodeSettings, normalizeToolNodeSettings } from '../legacy/src/components/canvasFlow/utils/modelPermission';
@@ -29,16 +30,18 @@ export async function loadNativeCanvas(canvasId: string, options?: CanvasRequest
   const row = res.data;
   const graph: unknown = typeof row.data === 'string' ? JSON.parse(row.data) : null;
   if (!object(graph) || !Array.isArray(graph.nodes) || !Array.isArray(graph.edges)) throw new Error('画布图结构无效');
-  const nodeIds = new Set<string>(); const edgeIds = new Set<string>();
-  for (const node of graph.nodes as Node[]) {
-    if (!object(node) || !id(node.id) || nodeIds.has(node.id) || !object(node.data)
+  if (graph.virtualNodes != null && !Array.isArray(graph.virtualNodes)) throw new Error('画布虚拟节点结构无效')
+  if (graph.virtualEdges != null && !Array.isArray(graph.virtualEdges)) throw new Error('画布虚拟连线结构无效')
+  const nodes = [...graph.nodes, ...graph.virtualNodes ?? []] as Node[]
+  const edges = [...graph.edges, ...graph.virtualEdges ?? []] as Edge[]
+  for (const node of nodes) {
+    if (!object(node) || !id(node.id) || !object(node.data)
       || !object(node.position) || !Number.isFinite(node.position.x) || !Number.isFinite(node.position.y)) throw new Error('画布节点结构无效');
-    nodeIds.add(node.id);
   }
-  for (const edge of graph.edges as Edge[]) {
-    if (!object(edge) || !id(edge.id) || edgeIds.has(edge.id) || !id(edge.source) || !id(edge.target)) throw new Error('画布连线结构无效');
-    edgeIds.add(edge.id);
+  for (const edge of edges) {
+    if (!object(edge) || !id(edge.id) || !id(edge.source) || !id(edge.target)) throw new Error('画布连线结构无效')
   }
+  if (!validCanvasTopology(nodes, edges)) throw new Error('画布节点、分组或连线引用无效')
   return {
     data: row.data, taskStatus: typeof row.taskStatus === 'string' ? row.taskStatus : '',
     versionNumber: isTrustedCanvasVersion(row.versionNumber) ? row.versionNumber : undefined,

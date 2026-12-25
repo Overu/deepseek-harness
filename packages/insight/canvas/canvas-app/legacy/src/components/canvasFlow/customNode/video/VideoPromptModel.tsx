@@ -1,3 +1,5 @@
+import { draftTaskType } from '@/lib/seedanceDraft'
+import ModelParamControls from '../../components/promptControl/ModelParamControls'
 import { useMemo, useState, useEffect, memo, useCallback } from 'react';
 // [media-node-model-unification] 跨模式模型列表与模式不支持置灰
 import { buildFieldChoiceMeta, isBasicNodePermissionBlocked } from '../../utils/modelPermission';
@@ -8,7 +10,8 @@ import { useFlowStore } from '@/store/flowStore';
 import util from '../../utils/util';
 import type { SelectParam } from '../../utils/util';
 import hooks from '../../hooks';
-import SendButton from '../../components/promptControl/SendButton';
+import { NativePromptSend } from '../../components/promptControl/NativePromptSend'
+import { getCanvasViewBinding } from '../../../../../../src/canvas-service-binding'
 import CustomTabs from '../../components/common/CustomTabs';
 import ProseMirrorEditor from '../../components/common/ProseMirrorEditor';
 import type { MentionItem } from '@/lib/mentionPlugin';
@@ -37,6 +40,13 @@ const VIDEO_MODEL_TYPE_PLACEHOLDERS: Record<string, string> = {
   reference_image_to_video:
     '上传 1-5 张参考图或视频，可自由组合人物、角色、道具、服装、场景等元素，定义他们之间的精彩互动。如:@图片1作为首帧，@图片2作为尾帧，模仿 @视频1的动作跳舞',
 };
+const modelsMapDraft = (
+  params: Record<string, unknown>,
+  modes: Array<{ value: string; params: Array<{ value: string; taskType?: string }> }> | undefined,
+) =>
+  modes
+    ?.find(mode => mode.value === params.modelType)
+    ?.params.some(model => model.value === params.model && model.taskType === draftTaskType)
 const DEFAULT_VIDEO_PLACEHOLDER = '输入视频提示词...';
 
 interface ChangeParams {
@@ -57,6 +67,8 @@ interface VideoPromptModelProps {
 
 const VideoPromptModel = ({ isExcute, props, status, onChangePrompt, onSelectChange, onCascadeChange, onSend, onEnter = () => {}, onLeave = () => {} }: VideoPromptModelProps) => {
   const { data, type, id } = props;
+  const collaborative = !!getCanvasViewBinding()?.collaboration
+  const draft = modelsMapDraft(data.params, useFlowStore(state => state.modelsMap.video))
   const { modelsMap, modelNodePermission } = useFlowStore(state => state);
   const category = String(type);
   const edges = useFlowStore(state => state.edges);
@@ -94,7 +106,7 @@ const VideoPromptModel = ({ isExcute, props, status, onChangePrompt, onSelectCha
       });
       setModelParam(state.modelParam);
       setModelOptionMeta(state.modelOptionMeta);
-      setOtherParams(state.otherParams);
+      setOtherParams([...state.otherParams, ...state.inputParams.filter(field => field.type === 'number')])
       setTimeParam(state.timeParam);
       setIsModeSupported(state.isModeSupported);
     },
@@ -104,6 +116,7 @@ const VideoPromptModel = ({ isExcute, props, status, onChangePrompt, onSelectCha
   const combinedSections = useMemo(() => {
     return otherParams.map(p => ({
       key: p.key,
+      schema: p.schema,
       label: p.label,
       options: p.option.map(o => ({
         value: o.value,
@@ -148,11 +161,16 @@ const VideoPromptModel = ({ isExcute, props, status, onChangePrompt, onSelectCha
   const unavailableParamsTip = getMediaNodeUnavailableParamsTip(isModeSupported, otherParams, data.params);
 
   const queryEnabled = !permissionBlocked && !modelTypeMismatchTip && !modelModeUnsupportedTip && !unavailableParamsTip;
-  const { data: cost, isFetching: pointLoading, isSuccess: pointSuccess, isError: pointError, error: pointErrorObj } = useNodeCostQuery(id, data.params, queryEnabled);
+  const {
+    data: cost,
+    isFetching: pointLoading,
+    isSuccess: pointSuccess,
+    isError: pointError,
+  } = useNodeCostQuery(id, data.params, queryEnabled)
   const caculatePoint = cost?.caculatePoint ?? 0;
 
-  const sendDisabledReason = pointError ? pointErrorObj?.message : (modelTypeMismatchTip ?? modelModeUnsupportedTip ?? unavailableParamsTip ?? disabledReason);
-  const canSend = allowSend && queryEnabled && pointSuccess && !pointLoading;
+  const sendDisabledReason = (modelTypeMismatchTip ?? modelModeUnsupportedTip ?? unavailableParamsTip ?? disabledReason)
+  const canSend = allowSend && queryEnabled && (collaborative || (pointSuccess && !pointLoading))
 
   useEffect(() => {
     const modelTypes = modelsMap.video;
@@ -251,16 +269,19 @@ const VideoPromptModel = ({ isExcute, props, status, onChangePrompt, onSelectCha
 
   return (
     <div
-      className='grid w-max min-w-[640px] grid-cols-[minmax(0,1fr)] rounded-2xl border border-white/10 bg-[#262626] p-4 z-10'
+      className='relative grid w-max min-w-[640px] grid-cols-[minmax(0,1fr)] rounded-2xl border border-outline-default dark:border-border bg-popover p-4 z-10'
       style={{ userSelect: 'none' }}
       onMouseEnter={onEnter}
       onMouseLeave={onLeave}
     >
       <div className='w-full min-w-0 [contain:inline-size]'>
-        <CustomTabs tabs={modelTypeParam.map(m => ({ key: m.value, label: m.label }))} activeKey={data.params.modelType} onChange={value => handleChange('modelType', value)} />
-        <InputParams textMap={textMap} imageMap={[]} mediaMap={mediaInputs} onMediaOrderChange={handleEdgeOrderChange} />
+        <ModelParamControls readOnly={data.modelParamsReadOnly === true}>
+          <CustomTabs tabs={modelTypeParam.map(m => ({ key: m.value, label: m.label }))} activeKey={data.params.modelType} onChange={value => handleChange('modelType', value)} />
+        </ModelParamControls>
+        <InputParams nodeId={id} textMap={textMap} imageMap={[]} mediaMap={mediaInputs} onMediaOrderChange={handleEdgeOrderChange} />
         <div className='mb-2' onKeyDown={e => e.stopPropagation()}>
           <ProseMirrorEditor
+            nodeId={id}
             value={prompt} // 传入值
             mentions={mentions}
             placeholder={placeholder}
@@ -273,38 +294,44 @@ const VideoPromptModel = ({ isExcute, props, status, onChangePrompt, onSelectCha
       </div>
 
       <div className='flex items-center justify-between gap-2 nodrag'>
-        <div className='flex flex-nowrap items-center shrink-0'>
+        <ModelParamControls readOnly={data.modelParamsReadOnly === true} className='flex flex-nowrap items-center shrink-0'>
           <Selection options={modelParam} label='模型' value={data.params.model} onChange={value => handleChange('model', value)} optionMeta={modelOptionMeta} />
           {otherParams.length > 0 ? (
             <>
-              <div className='w-[1px] h-5 bg-white/25 my-2 mx-1' />
+              <div className='w-[1px] h-5 bg-neutral-control-active my-2 mx-1' />
               <CombinedParamSelection nodeId={id} sections={combinedSections} summaryMuted={permissionBlocked || !isModeSupported} onChange={(key, value) => handleChange(key, value)} />
             </>
           ) : null}
-          <div className='w-[1px] h-5 bg-white/25 my-2 mx-1' />
+          <div className='w-[1px] h-5 bg-neutral-control-active my-2 mx-1' />
           <ProfessionalCameraMovement value={data.params.cameraMovement} onChange={info => onSelectChange('cameraMovement', info)} />
-        </div>
+        </ModelParamControls>
 
         <div className='flex gap-2 shrink-0'>
-          <Selection
-            options={timeParam.option || []}
-            label={timeParam.label}
-            value={data.params.gen_count != null ? data.params.gen_count : undefined}
-            onChange={value => handleChange('gen_count', value)}
-            optionMeta={genCountMeta}
-            forceMuted={!isModeSupported}
-          />
-          <SendButton
+          <ModelParamControls readOnly={data.modelParamsReadOnly === true}>
+            <Selection
+              options={timeParam.option || []}
+              label={timeParam.label}
+              value={data.params.gen_count != null ? data.params.gen_count : undefined}
+              onChange={value => handleChange('gen_count', value)}
+              optionMeta={genCountMeta}
+              forceMuted={!isModeSupported}
+            />
+          </ModelParamControls>
+          <NativePromptSend
+            collaborationQuoteEnabled={queryEnabled && !disabledReason && status !== 'running' && (allowSend || !mediaInputs.some(item => item.kind === 'video'))}
+            id={id}
+            flushPrompt={flushPrompt}
             isExcute={isExcute}
             allowSend={canSend}
             caculatePoint={caculatePoint}
             originalPoint={cost?.originalPoints}
             onClick={handleSend}
             disabledReason={sendDisabledReason}
-            pointLoading={pointLoading}
+            pointLoading={pointLoading || pointError}
           />
         </div>
       </div>
+      {draft && <p className='absolute top-full inset-x-0 mt-2 text-center text-xs text-text-secondary'>样片生成后，可在 14 天内选择分辨率生成正片。</p>}
     </div>
   );
 };

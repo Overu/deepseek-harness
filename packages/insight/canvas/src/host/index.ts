@@ -26,6 +26,8 @@ import { registerSnapshotRoute } from './snapshot-route.ts'
 import { createCanvasHostBridge } from './canvas-bridge.ts'
 import { registerBridgeRoute } from './bridge-route.ts'
 import { registerCanvasReferenceMessages } from './canvas-reference-message.ts'
+import { registerCollaborationSocket } from './collaboration-socket.ts'
+import { createCollaborationTickets } from './collaboration-tickets.ts'
 
 export const inject = ['insightAccount', 'webServer', 'connection', 'tools', 'attachments', 'storageDomain',
   'sessionQuery', 'skills', 'systemPrompt']
@@ -104,6 +106,8 @@ export async function apply(ctx: Context): Promise<void> {
     const assets = createCanvasAssetApi({ tokenProvider })
     yield ctx.effect(() => () => assets.dispose(), 'desktop-canvas: outstanding OSS uploads')
     const activities = new CanvasActivities()
+    const collaborationTickets = createCollaborationTickets()
+    yield ctx.effect(() => () => collaborationTickets.clear(), 'desktop-canvas: collaboration tickets')
     yield ctx.effect(() => () => activities.drain(), 'desktop-canvas: admitted completion work')
     const budget = createCanvasIntentBudget()
     consumers = ctx.plugin((consumer) => {
@@ -115,7 +119,8 @@ export async function apply(ctx: Context): Promise<void> {
       registerModelParamsRoute(consumer, activities)
       registerSnapshotRoute(consumer, tokenProvider, activities)
       registerMattingRoute(consumer, tokenProvider, activities)
-      registerGatewayRoute(consumer, tokenProvider, activities)
+      registerGatewayRoute(consumer, tokenProvider, activities, collaborationTickets)
+      registerCollaborationSocket(consumer, () => consumer.insightAccount.getProfile(), collaborationTickets)
       registerDownloadRoute(consumer, tokenProvider, activities)
       registerCanvasManagementTools(consumer, bridge,
         (operation, body, signal) => requestCanvasJson(operation, body, signal, { tokenProvider }), activities)

@@ -4,6 +4,7 @@ import { ExtensionToolbar } from './components/Extension/ExtensionToolbar';
 import { useExtensionEngine } from './hooks/useExtensionEngine';
 import { X } from 'lucide-react';
 import { toast } from 'sonner';
+import type { ExtensionResult } from './core/ExtensionEngine'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 
 export interface OutpaintingSubmitPayload {
@@ -25,13 +26,53 @@ export interface OutpaintingExtensionProps {
   /** @deprecated 任务创建已上移到 SizeAdaptTool */
   onSuccess?: (value: string) => void;
   onSubmitTask?: (payload: OutpaintingSubmitPayload) => Promise<boolean>;
+  onSaveConfiguration?: (params: OutpaintingSubmitPayload['imageParam']) => void
+  collaboration?: {
+    draft?: { read(): string | undefined; write(value: string): void; clear(): void }
+    renderRun: (request: () => { source: string; imageParam: OutpaintingSubmitPayload['imageParam'] }, disabled: boolean) => React.ReactNode
+  }
 }
 
 export default function OutpaintingExtension(props: OutpaintingExtensionProps) {
   const initialPropsRef = useRef(props);
-  const { canvasId, nodeId, value, imageList, onClose, onSubmitTask } = initialPropsRef.current;
+  const { canvasId, nodeId, value, imageList, onClose, onSubmitTask, onSaveConfiguration } = initialPropsRef.current
   const targetImageUrl = imageList && imageList.length > 0 ? imageList[0] : value;
-  const { canvasRef, containerRef, isReady, maskSize, tooltip, resizeMask, applyRatio, recenter, getResult } = useExtensionEngine(targetImageUrl);
+  const [draft] = useState(() => {
+    try {
+      const raw = props.collaboration?.draft?.read()
+      if (!raw) return undefined
+      const value: unknown = JSON.parse(raw)
+      if (!value || typeof value !== 'object' || !('geometry' in value) || !('resolution' in value) || !('aspectMode' in value)) return undefined
+      const { geometry, resolution, aspectMode } = value
+      if (!geometry || typeof geometry !== 'object' || !('canvasSize' in geometry) || !('imageLayout' in geometry) ||
+          !geometry.canvasSize || typeof geometry.canvasSize !== 'object' || !('width' in geometry.canvasSize) || !('height' in geometry.canvasSize) ||
+          typeof geometry.canvasSize.width !== 'number' || typeof geometry.canvasSize.height !== 'number' || !Array.isArray(geometry.imageLayout) ||
+          geometry.imageLayout.length !== 1 || !geometry.imageLayout.every(item => item && typeof item === 'object' &&
+            ['left', 'top', 'width', 'height'].every(key => typeof item[key] === 'number' && Number.isFinite(item[key]))) ||
+          typeof resolution !== 'string' || typeof aspectMode !== 'string') return undefined
+      return { geometry: geometry as ExtensionResult, resolution, aspectMode }
+    } catch (error) { console.error('[ImageExtension] draft read failed', error); toast.error('扩图草稿读取失败'); return undefined }
+  })
+  const draftReady = useRef(false)
+  const draftSettings = useRef({ resolution: draft?.resolution ?? '1K', aspectMode: draft?.aspectMode ?? 'custom' })
+  const saveDraft = (geometry: ExtensionResult) => {
+    if (!draftReady.current || !props.collaboration?.draft) return
+    try { props.collaboration.draft.write(JSON.stringify({ geometry, ...draftSettings.current })) }
+    catch (error) { console.error('[ImageExtension] draft save failed', error); toast.error('扩图草稿保存失败，请检查设备存储') }
+  }
+  const {
+    canvasRef,
+    containerRef,
+    isReady,
+    loadFailed,
+    maskSize,
+    tooltip,
+    resizeMask,
+    applyRatio,
+    recenter,
+    getResult,
+  } = useExtensionEngine(targetImageUrl, draft?.geometry, saveDraft)
+  useEffect(() => { draftReady.current = isReady; return () => { draftReady.current = false } }, [isReady])
   const [isSending, setIsSending] = useState(false);
 
   // 阻止浏览器的默认滚动，防止因触摸产生页面位移
@@ -78,6 +119,11 @@ export default function OutpaintingExtension(props: OutpaintingExtensionProps) {
         },
       };
 
+      if (onSaveConfiguration) {
+        onSaveConfiguration(payload.imageParam)
+        return
+      }
+
       if (onSubmitTask) {
         const ok = await onSubmitTask(payload);
         if (ok) {
@@ -121,10 +167,29 @@ export default function OutpaintingExtension(props: OutpaintingExtensionProps) {
           </div>
 
           <div className='w-full h-full relative'>
-            <ExtensionCanvas canvasRef={canvasRef} containerRef={containerRef} isReady={isReady} />
+            <ExtensionCanvas canvasRef={canvasRef} containerRef={containerRef} isReady={isReady} loadFailed={loadFailed} />
           </div>
 
-          <ExtensionToolbar maskSize={maskSize} onResizeMask={resizeMask} onApplyRatio={applyRatio} onRecenter={recenter} onSend={handleSend} isLoading={isSending} />
+          <ExtensionToolbar
+            maskSize={maskSize}
+            onResizeMask={resizeMask}
+            onApplyRatio={applyRatio}
+            onRecenter={recenter}
+            onSend={handleSend}
+            isLoading={isSending}
+            saveOnly={!!onSaveConfiguration || !!props.collaboration}
+            initialResolution={draft?.resolution}
+            initialAspectMode={draft?.aspectMode}
+            onSettingsChange={(resolution, aspectMode) => {
+              draftSettings.current = { resolution, aspectMode }
+              const result = getResult()
+              if (result) saveDraft(result)
+            }}
+            renderRun={props.collaboration ? (resolution, aspectMode) => props.collaboration!.renderRun(() => {
+              const geometry = getResult()
+              if (!isReady || !geometry || !targetImageUrl) throw new Error('扩图参数尚未就绪')
+              return { source: targetImageUrl, imageParam: { resolution, aspectRatio: aspectMode, ...geometry } }
+            }, !isReady) : undefined} />
 
           {/* 实时动态尺寸气泡悬浮窗 */}
           {tooltip.visible && (

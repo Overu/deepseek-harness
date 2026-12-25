@@ -94,11 +94,13 @@ export function resolveAgentEdgeChange(state: GraphState, operation: EdgeEditOpe
     edges = [...state.edges, edge]; affectedEdgeIds = [edge.id]; affectedNodeIds = [edge.source, edge.target];
   } else if (operation.action === 'edge.delete') {
     const removed = operation.edgeIds.map(id => edgeOf(state, id));
+    if (removed.some(edge => edge.deletable === false)) throw new CanvasAgentError('READ_ONLY', '受保护的连线不能删除')
     const ids = new Set(operation.edgeIds);
     edges = state.edges.filter(edge => !ids.has(edge.id)); affectedEdgeIds = [...ids];
     affectedNodeIds = removed.flatMap(edge => [edge.source, edge.target]);
   } else if (operation.action === 'edge.reconnect') {
     const old = edgeOf(state, operation.edgeId);
+    if (old.deletable === false) throw new CanvasAgentError('READ_ONLY', '受保护的连线不能改接')
     const replacement = resolveConnection(state, operation.connection, old.id, state.edges.filter(edge => edge.id !== old.id));
     unchanged = old.source === replacement.source && old.target === replacement.target
       && old.sourceHandle === replacement.sourceHandle && old.targetHandle === replacement.targetHandle;

@@ -3,7 +3,9 @@ import { MiniMap, Panel, useViewport, type Node } from '@xyflow/react';
 import { useFlowStore } from '@/store/flowStore';
 import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from '@/components/ui/tooltip';
 import { Slider } from '@/components/ui/slider';
-import { useState } from 'react';
+import { useState, useSyncExternalStore } from 'react'
+import type { CollaborationView } from '../../../../../../src/collaboration/view'
+import { runHistory } from '../../../../../../src/collaboration/historyControls'
 
 /** 与画布 ReactFlow minZoom / 默认 maxZoom 保持一致 */
 const MIN_ZOOM = 0.1;
@@ -16,6 +18,8 @@ const getMinimapNodeColor = (node: Node) => (node.type === 'group' ? '#595959' :
 
 interface CanvasOperationProps {
   instance: any; // 画布实例
+  readOnly?: boolean
+  collaboration?: CollaborationView
 }
 
 type ToolItem = {
@@ -32,7 +36,11 @@ type DividerItem = { type: 'divider' };
 
 type ToolbarItem = ToolItem | DividerItem;
 
-const CanvasOperation = ({ instance }: CanvasOperationProps) => {
+const CanvasOperation = ({ instance, readOnly = false, collaboration }: CanvasOperationProps) => {
+  const history = useSyncExternalStore(collaboration?.subscribe ?? (() => () => {}), () => {
+    if (!collaboration?.history || !collaboration.getState().canEdit) return 0
+    return Number(collaboration.history.available('undo')) + 2 * Number(collaboration.history.available('redo'))
+  })
   const [miniMapVisible, setMiniMapVisible] = useState(false);
   const { undoStack, redoStack } = useFlowStore(state => state);
   const { undo, redo, setZoom } = useFlowStore(state => state.actions);
@@ -63,15 +71,15 @@ const CanvasOperation = ({ instance }: CanvasOperationProps) => {
       key: 'undo',
       label: '撤回',
       icon: Undo,
-      onClick: undo,
-      disabled: undoStack.length < 2,
+      onClick: collaboration ? () => runHistory(collaboration, 'undo') : undo,
+      disabled: collaboration ? !(history & 1) : undoStack.length < 2,
     },
     {
       key: 'redo',
       label: '重做',
       icon: Redo,
-      onClick: redo,
-      disabled: redoStack.length === 0,
+      onClick: collaboration ? () => runHistory(collaboration, 'redo') : redo,
+      disabled: collaboration ? !(history & 2) : redoStack.length === 0,
     },
     { type: 'divider' },
   ];
@@ -96,9 +104,9 @@ const CanvasOperation = ({ instance }: CanvasOperationProps) => {
     return (
       <Tooltip key={item.key}>
         <TooltipTrigger asChild>
-          <div className={`${baseBtnClass} ${stateClass} ${activeClass}`} onClick={item.disabled ? undefined : item.onClick}>
+          <button type="button" aria-label={item.label} disabled={item.disabled} className={`${baseBtnClass} ${stateClass} ${activeClass}`} onClick={item.onClick}>
             <IconComponent size={20} className={iconClass} />
-          </div>
+          </button>
         </TooltipTrigger>
         <TooltipContent>
           <p>{item.label}</p>
@@ -143,7 +151,7 @@ const CanvasOperation = ({ instance }: CanvasOperationProps) => {
                 active: miniMapVisible,
                 solidOnHover: true,
               })}
-              {historyTools.map((item, index) => {
+              {(!readOnly || collaboration?.history) && historyTools.map((item, index) => {
                 if ('type' in item && item.type === 'divider') {
                   return renderDivider(index);
                 }

@@ -1,6 +1,6 @@
-import React from 'react';
+import React, { useRef, useState } from 'react'
 import fileUtil from '@/utils/file';
-import useFileUpload, { VIDEO_MAX_DURATION_SECONDS, type UploadSuccessMeta } from '@/hooks/useFileUpload';
+import useFileUpload, { AUDIO_ACCEPT, VIDEO_MAX_DURATION_SECONDS, type UploadSuccessMeta } from '@/hooks/useFileUpload'
 import UploadPreview from '@/components/common/fileControl/UploadPreview';
 
 const { convertToHtmlAccept } = fileUtil;
@@ -127,3 +127,31 @@ const LocalUpload: React.FC<LocalUploadProps> = ({
 };
 
 export default LocalUpload;
+
+/** The shared canvas supplies its own guarded upload while retaining the native drop area. */
+export function CollaborativeLocalUpload({ accept, maxSize, uploading, onFile }: {
+  accept: string
+  maxSize: number
+  uploading: boolean
+  onFile(file: File): void
+}) {
+  const input = useRef<HTMLInputElement>(null)
+  const [dragging, setDragging] = useState(false)
+  const icon = accept === 'video' ? iconMap.video : accept === 'audio' ? iconMap.audio : iconMap.image
+  const choose = (file?: File) => { if (file && !uploading) onFile(file) }
+  const durationTip = accept === 'video' ? `，时长不超过${formatDurationTip(VIDEO_MAX_DURATION_SECONDS)}` : ''
+  return <div className='h-full'>
+    <input ref={input} type='file' accept={accept === 'audio' ? AUDIO_ACCEPT : convertToHtmlAccept(accept)} hidden onChange={(event) => {
+      choose(event.currentTarget.files?.[0]); event.currentTarget.value = ''
+    }} />
+    <div className={`h-full w-full border-2 border-dashed rounded-lg flex flex-col items-center justify-center transition-colors bg-black/45 ${dragging ? 'border-primary bg-primary/5' : 'border-gray-300 hover:border-primary'} ${uploading ? 'cursor-default' : 'cursor-pointer'}`}
+      onClick={() => { if (!uploading) input.current?.click() }}
+      onDragOver={(event) => { event.preventDefault(); if (!uploading) setDragging(true) }}
+      onDragLeave={(event) => { event.preventDefault(); setDragging(false) }}
+      onDrop={(event) => { event.preventDefault(); setDragging(false); choose(event.dataTransfer.files[0]) }}>
+      <div className={`iconfont text-[40px] text-[#4155F0] ${icon}`} />
+      <p className='text-sm text-gray-500 mt-2'>{uploading ? '正在上传素材…' : '点击或拖拽文件到此区域上传'}</p>
+      <p className='text-xs text-gray-400 mt-1'>{`支持${fileUtil.getAcceptDisplayText(accept)}，文件大小不超过${maxSize}MB${durationTip}`}</p>
+    </div>
+  </div>
+}

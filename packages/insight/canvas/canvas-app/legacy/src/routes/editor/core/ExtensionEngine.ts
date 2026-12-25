@@ -128,26 +128,15 @@ export class ExtensionEngine {
   public async loadImage(url: string): Promise<void> {
     if (!this.canvas) return;
 
-    return new Promise((resolve, reject) => {
-      const imgEl = new Image();
-      imgEl.crossOrigin = 'anonymous';
-      imgEl.onload = () => {
-        this.image = new fabric.Image(imgEl, {
-          left: 0,
-          top: 0,
-          selectable: false,
-          evented: false,
-          hasControls: false,
-        });
-
-        this.canvas?.add(this.image);
-        this.createMask();
-        this.zoomToFit();
-        resolve();
-      };
-      imgEl.onerror = () => reject(new Error('图片加载失败'));
-      imgEl.src = url;
-    });
+    // Only the geometry is exported. The remote image is a display-only background.
+    const canvas = this.canvas
+    const image = await fabric.FabricImage.fromURL(url)
+    if (this.canvas !== canvas) { image.dispose(); return }
+    image.set({ left: 0, top: 0, selectable: false, evented: false, hasControls: false })
+    this.image = image
+    canvas.add(image)
+    this.createMask()
+    this.zoomToFit()
   }
 
   private createMask() {
@@ -409,7 +398,7 @@ export class ExtensionEngine {
     });
 
     this.mask.on('moving', () => {
-      if (!this.mask || !this.image) return;
+      if (!this.mask || !this.image || !this.canvas) return
 
       const imgL = this.image.left;
       const imgT = this.image.top;
@@ -515,6 +504,24 @@ export class ExtensionEngine {
     };
 
     return result;
+  }
+
+  /** Restore a local layout expressed in the coordinate system returned by getResult. */
+  public restoreResult(result: ExtensionResult): boolean {
+    if (!this.mask || !this.image || !this.canvas || result.imageLayout.length !== 1) return false
+    const image = result.imageLayout[0]
+    const values = [result.canvasSize.width, result.canvasSize.height, image.left, image.top, image.width, image.height]
+    if (!values.every(Number.isFinite) || result.canvasSize.width <= 0 || result.canvasSize.height <= 0 ||
+      image.width <= 0 || image.height <= 0 || image.left < 0 || image.top < 0 ||
+      image.left + image.width > result.canvasSize.width + 1 || image.top + image.height > result.canvasSize.height + 1) return false
+    const scale = this.image.getScaledWidth() / image.width
+    if (!Number.isFinite(scale) || scale <= 0 || Math.abs(this.image.getScaledHeight() / image.height - scale) > scale * 0.01) return false
+    this.mask.set({ left: this.image.left - image.left * scale, top: this.image.top - image.top * scale,
+      scaleX: result.canvasSize.width * scale / this.mask.width, scaleY: result.canvasSize.height * scale / this.mask.height })
+    this.mask.setCoords()
+    this.canvas.requestRenderAll()
+    this.triggerMaskChange()
+    return true
   }
 
   private setupCanvasPanZoom() {

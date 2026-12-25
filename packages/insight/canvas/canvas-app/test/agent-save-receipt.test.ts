@@ -174,13 +174,13 @@ describe('strict Store saves', () => {
   });
   it('strict invoke exposes transport failure; native UI keeps its info result', async () => {
     api.invoke.mockRejectedValueOnce(unknown());
-    await expect(state().actions.excuteSingle('n1', { ...options, strictTransportErrors: true, approvedGeneration: { images: 0, videos: 0 } })).rejects.toMatchObject({ requestPhase: 'sent_unknown' });
+    await expect(state().actions.excuteSingle('n1', { ...options, strictTransportErrors: true, approvedGeneration: { images: 0, videos: 0, texts: 1 } })).rejects.toMatchObject({ requestPhase: 'sent_unknown' })
     api.invoke.mockRejectedValueOnce({ msg: '旧 UI 提示' });
     await expect(state().actions.excuteSingle('n1')).resolves.toMatchObject({ type: 'info', content: '旧 UI 提示' });
   });
   it('a failed capacity preflight is not_sent and does not invoke a workflow', async () => {
     api.capacity.mockRejectedValueOnce(new Error('容量查询失败'));
-    await expect(state().actions.excuteSingle('n1', { ...options, strictTransportErrors: true, approvedGeneration: { images: 0, videos: 0 } })).rejects.toMatchObject({ requestPhase: 'not_sent' });
+    await expect(state().actions.excuteSingle('n1', { ...options, strictTransportErrors: true, approvedGeneration: { images: 0, videos: 0, texts: 1 } })).rejects.toMatchObject({ requestPhase: 'not_sent' })
     expect(api.invoke).not.toHaveBeenCalled(); expect(state().agentPersistenceIssue).toBeNull();
   });
   it('unknown deletion keeps its optimistic cleanup without resubmitting', async () => {
@@ -237,7 +237,7 @@ describe('strict Store editor protection', () => {
         () => actions.updateNodeData('n1', { title: 'Agent' }, true, true, options),
         () => actions.deleteNodes(['n1'], options),
         () => actions.partialUpdate('2873', {}, options),
-        () => actions.excuteSingle('n1', { ...options, strictTransportErrors: true, approvedGeneration: { images: 0, videos: 0 } }),
+        () => actions.excuteSingle('n1', { ...options, strictTransportErrors: true, approvedGeneration: { images: 0, videos: 0, texts: 1 } }),
       ]) await expect(operation()).rejects.toMatchObject({ code: 'EDITOR_BUSY', requestPhase: 'not_sent' });
       expect(state().nodes.map(node => node.data.title)).toEqual(['n1', 'n2']);
       expect(api.update).not.toHaveBeenCalled(); expect(api.invoke).not.toHaveBeenCalled(); expect(api.capacity).not.toHaveBeenCalled();
@@ -270,7 +270,7 @@ describe('strict Store editor protection', () => {
       expect(isAgentOperationBusy()).toBe(false); expect(state().nodes[1].data.taskInfo).toMatchObject({ status: 'running' });
       await expect(state().actions.updateNodeData('n2', { title: '不可覆盖' }, true, true, { ...options, expectedVersion: '19' })).rejects.toMatchObject({ code: 'NODE_BUSY', requestPhase: 'not_sent' });
       await expect(state().actions.deleteNodes(['n2'], { ...options, expectedVersion: '19' })).rejects.toMatchObject({ code: 'NODE_BUSY' });
-      await expect(state().actions.excuteSingle('n2', { ...options, expectedVersion: '19', strictTransportErrors: true, approvedGeneration: { images: 0, videos: 0 } })).rejects.toMatchObject({ code: 'NODE_BUSY' });
+      await expect(state().actions.excuteSingle('n2', { ...options, expectedVersion: '19', strictTransportErrors: true, approvedGeneration: { images: 0, videos: 0, texts: 1 } })).rejects.toMatchObject({ code: 'NODE_BUSY' })
       expect(api.capacity).not.toHaveBeenCalled(); expect(api.update).toHaveBeenCalledTimes(1);
     } finally { gate.resolve({ code: 'SUCCESS', data: { versionNumber: '19' } }); }
   });
@@ -289,7 +289,7 @@ describe('strict Store editor protection', () => {
 
 it('strict invoke unlocks after acceptance while native loading / result updates continue', async () => {
   const gate = deferred<unknown>(); api.invoke.mockReturnValueOnce(gate.promise);
-  const run = state().actions.excuteSingle('n1', { ...options, strictTransportErrors: true, approvedGeneration: { images: 0, videos: 0 } });
+  const run = state().actions.excuteSingle('n1', { ...options, strictTransportErrors: true, approvedGeneration: { images: 0, videos: 0, texts: 1 } })
   try {
     await vi.waitFor(() => expect(api.invoke).toHaveBeenCalledTimes(1)); expect(isAgentOperationBusy()).toBe(true);
     state().actions.updateNodeStatus('n1', 'running');

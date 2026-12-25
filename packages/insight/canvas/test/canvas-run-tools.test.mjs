@@ -48,7 +48,7 @@ function fixture(options = {}) {
       return () => { trace.push('unsubscribe'); listeners.delete(callback); current.delete(callback); if (!current.size) listenersByRun.delete(requestId) }
     },
     async dispatch(target, requestId, operation) {
-      if (operation.action === 'node.preflight') { trace.push('preflight'); options.onPreflight?.(operation); return options.preflightRejected ?? { status: 'preflight', canvasId, nodeId: operation.nodeId, version: operation.expectedVersion, generation, quote: { points: 10, originalPoints: null } } }
+      if (operation.action === 'node.preflight') { trace.push('preflight'); options.onPreflight?.(operation); return options.preflightRejected ?? { status: 'preflight', canvasId, nodeId: operation.nodeId, version: operation.expectedVersion, generation, quote: options.quote ?? { points: 10, originalPoints: null } } }
       trace.push('invoke'); invocations.push(operation)
       if (operation.action === 'workflow.run') {
         activeRunIds = operation.runRequestIds
@@ -80,6 +80,10 @@ function fixture(options = {}) {
     setGeneration(value) { generation = value }, emit(phase) { assert(listeners.size, 'must keep live subscription'); const snapshot = state(phase, activeRunRequest); for (const callback of [...listeners]) callback(snapshot) },
     emitNode(nodeId, phase, closed = false) { const requestId = activeRunIds?.[nodeId], callbacks = listenersByRun.get(requestId); assert(requestId && callbacks?.size, 'must keep node subscription'); const snapshot = state(phase, requestId, nodeId); if (closed) snapshot.error = { code: 'CLIENT_UNAVAILABLE', message: 'client disconnected', retry: 'never_auto' }; for (const callback of [...callbacks]) callback(snapshot) },
     dispose() { for (const dispose of disposers) dispose() },
+    runOriginal(input, callId = 'run') {
+      this.rootCall(callId)
+      return definitions.get('canvas_run').execute(input, exec(callId)).then(JSON.parse)
+    },
     runRaw(input = { canvasId, nodeIds: ['target'], expectedVersion: '12' }, callId = 'run', signal) {
       const actual = 'nodeId' in input ? { ...input, nodeIds: [input.nodeId] } : input
       if ('nodeId' in actual) delete actual.nodeId
@@ -100,11 +104,28 @@ const complete = async f => { f.emit('completed'); await delay(0) }
 
 test('run public contract accepts only true target/version, never forged routing, count or confirmation', async () => {
   const f = fixture()
-  assert.deepEqual(Object.keys(f.definitions.get('canvas_run').parameters.properties), ['canvasId', 'nodeIds', 'expectedVersion'])
+  assert.deepEqual(Object.keys(f.definitions.get('canvas_run').parameters.properties), ['canvasId', 'nodeId', 'nodeIds', 'expectedVersion'])
   for (const input of [{ ...args, confirmed: true }, { ...args, approvedGeneration: { images: 99, videos: 0 } }, { ...args, sessionId: 'other' }, { ...args, scope: 'canvas' }]) {
     const result = await f.run(input); assert.equal(result.status, 'rejected'); assert.equal(result.error.code, 'INVALID_ARGUMENT')
   }
   assert.equal(f.trace.length, 0)
+})
+test('historical single-node run retains its receipt and rejects ambiguous targets', async () => {
+  const f = fixture()
+  const input = { canvasId, nodeId: 'target', expectedVersion: '12' }
+  const first = await f.runOriginal(input, 'old-run')
+  assert.equal(first.status, 'submitted')
+  assert.equal(first.nodeId, 'target')
+  assert.equal(first.taskId, 'workflow-task')
+  assert.equal(first.jobId, 'canvas-1')
+  assert.equal(first.results, undefined)
+  assert.deepEqual(await f.runOriginal(input, 'old-run'), first)
+  assert.equal(f.invocations.length, 1)
+  const ambiguous = await f.runOriginal({ ...input, nodeIds: ['target'] }, 'ambiguous')
+  assert.equal(ambiguous.status, 'rejected')
+  assert.equal(ambiguous.error.code, 'INVALID_ARGUMENT')
+  assert.equal(f.invocations.length, 1)
+  await complete(f)
 })
 test('one tool call preflights and confirms all targets, then submits via native batch workflow', async () => {
   const f = fixture({ generation: { images: 16, videos: 0 } })
@@ -512,4 +533,22 @@ test('a text run completes through the existing Job without registering a media 
   assert.deepEqual(result.results[0].outputs, ['画布生成正文'])
   assert.deepEqual(sources, [])
   assert.equal(f.invocations.length, 1)
+})
+
+test('a paid shared canvas asks about owner charges before starting a Job, including legacy callers', async () => {
+  const quote = { points: 6, originalPoints: 9, shared: true, remainingQuota: 20 }
+  const f = fixture({ quote, ask: ({ questions }) => {
+    assert.match(questions[0].question, /画布拥有者.*最多 12 赛点.*剩余额度为 20/)
+    return { answers: [{ id: questions[0].id, selected: ['暂不生成'] }] }
+  } })
+  const denied = await f.run({ canvasId, nodeIds: ['target', 'b'], expectedVersion: '12' })
+  assert.equal(denied.error.code, 'CONFIRMATION_DECLINED')
+  assert.equal(f.jobRecords.length, 0)
+  assert.equal(f.invocations.length, 0)
+  const single = fixture({ quote })
+  assert.equal((await single.runOriginal(args)).status, 'submitted')
+  assert.ok(single.trace.indexOf('human-confirm') >= 0 && single.trace.indexOf('human-confirm') < single.trace.indexOf('invoke'))
+  const missing = fixture({ quote, noQuestions: true })
+  assert.equal((await missing.runOriginal(args)).error.code, 'CONFIRMATION_UNAVAILABLE')
+  assert.equal(missing.invocations.length, 0)
 })

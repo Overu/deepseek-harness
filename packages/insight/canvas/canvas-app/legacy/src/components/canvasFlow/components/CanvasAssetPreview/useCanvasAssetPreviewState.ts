@@ -12,7 +12,7 @@ export interface UseCanvasAssetPreviewStateProps {
 }
 
 interface DetailRequestState {
-  url: string;
+  key: string
   data: AssetByFileUrlDetail | null;
   loading: boolean;
 }
@@ -22,11 +22,12 @@ export function useCanvasAssetPreviewState({ visible, nodeId, currentUrl }: UseC
   const modelsMap = useFlowStore(s => s.modelsMap);
   const { fieldChoicesMap, fieldLabelsMap } = useFieldMapsFromModelsMap(modelsMap);
 
-  const [detailRequest, setDetailRequest] = useState<DetailRequestState>({ url: '', data: null, loading: false });
+  const [detailRequest, setDetailRequest] = useState<DetailRequestState>({ key: '', data: null, loading: false })
   const [expandedPromptIndices, setExpandedPromptIndices] = useState<Set<number>>(() => new Set());
   const fetchIdRef = useRef(0);
-  const detailData = detailRequest.url === currentUrl ? detailRequest.data : null;
-  const detailLoading = visible && Boolean(currentUrl) && (detailRequest.url !== currentUrl || detailRequest.loading);
+  const requestKey = JSON.stringify([canvasId, nodeId, currentUrl])
+  const detailData = detailRequest.key === requestKey ? detailRequest.data : null
+  const detailLoading = visible && Boolean(currentUrl) && (detailRequest.key !== requestKey || detailRequest.loading)
 
   useEffect(() => {
     if (!visible) return;
@@ -36,27 +37,28 @@ export function useCanvasAssetPreviewState({ visible, nodeId, currentUrl }: UseC
   useEffect(() => {
     const fetchId = ++fetchIdRef.current;
     if (!visible || !currentUrl || !canvasId || !nodeId) {
-      setDetailRequest({ url: currentUrl, data: null, loading: false });
+      setDetailRequest({ key: requestKey, data: null, loading: false })
       return;
     }
 
-    setDetailRequest({ url: currentUrl, data: null, loading: true });
+    setDetailRequest({ key: requestKey, data: null, loading: true })
 
     getAssetByFileUrl({ fileUrl: currentUrl })
       .then((res: any) => {
         if (fetchId !== fetchIdRef.current) return;
         if (res?.code === 'SUCCESS' && res?.data) {
-          setDetailRequest({ url: currentUrl, data: res.data as AssetByFileUrlDetail, loading: false });
+          setDetailRequest({ key: requestKey, data: res.data as AssetByFileUrlDetail, loading: false })
         } else {
-          setDetailRequest({ url: currentUrl, data: null, loading: false });
+          setDetailRequest({ key: requestKey, data: null, loading: false })
         }
       })
       .catch(() => {
         if (fetchId === fetchIdRef.current) {
-          setDetailRequest({ url: currentUrl, data: null, loading: false });
+          setDetailRequest({ key: requestKey, data: null, loading: false })
         }
       });
-  }, [visible, currentUrl, canvasId, nodeId]);
+    return () => { fetchIdRef.current += 1 }
+  }, [visible, currentUrl, canvasId, nodeId, requestKey])
 
   const sourceParam: SourceParamParsed | null = useMemo(() => {
     const raw = detailData?.sourceParam;

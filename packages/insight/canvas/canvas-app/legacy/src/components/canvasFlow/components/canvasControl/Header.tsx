@@ -18,6 +18,7 @@ import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/h
 import { Input } from '@/components/ui/input';
 import { deleteFlow, reportTemplateFlowUsage, shareCanvas } from '@/api/workflow';
 import { useFlowStore } from '@/store/flowStore';
+import { serializeCanvasGraph } from '../../utils/virtualGraph'
 import { copyToClipboard } from '@/utils';
 import { CANVAS_ONBOARDING_TARGETS } from '../../onboarding';
 
@@ -128,31 +129,29 @@ const Header = ({ name, temp, id, thumbnailUrl, templateId }: HeaderProps) => {
   };
 
   const createCanvasShareUrl = async () => {
-    const canvasData = {
-      nodes: nodes.map(item => {
-        const nextData = { ...item.data };
-        if (item.data.taskInfo) {
-          nextData.taskInfo = {
-            ...item.data.taskInfo,
-            status: 'success',
-          };
-        }
-        if (item.data.storyboardInfo) {
-          nextData.storyboardInfo = {
-            ...item.data.storyboardInfo,
-            status: 'success',
-          };
-        }
-        if (item.data.taskInfo || item.data.storyboardInfo) {
-          return {
-            ...item,
-            data: nextData,
-          };
-        }
-        return item;
-      }),
-      edges,
-    };
+    const prepared = nodes.map((item) => {
+      const nextData = { ...item.data };
+      if (item.data.taskInfo) {
+        nextData.taskInfo = {
+          ...item.data.taskInfo,
+          status: 'success',
+        };
+      }
+      if (item.data.storyboardInfo) {
+        nextData.storyboardInfo = {
+          ...item.data.storyboardInfo,
+          status: 'success',
+        };
+      }
+      if (item.data.taskInfo || item.data.storyboardInfo) {
+        return {
+          ...item,
+          data: nextData,
+        };
+      }
+      return item;
+    })
+    const canvasData = serializeCanvasGraph(prepared, edges)
     const res: any = await shareCanvas({
       canvasId,
       canvasData: JSON.stringify(canvasData),

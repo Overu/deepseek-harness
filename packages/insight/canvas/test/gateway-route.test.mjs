@@ -73,6 +73,45 @@ test('gateway rejects unsupported methods and unsafe paths before obtaining a to
   assert.equal(token, false)
 })
 
+test('membership writes use only the documented paths and the current desktop identity', async () => {
+  const calls = []
+  const handler = gatewayHandler({ admit: admitBrowser(() => undefined) }, async () => 'current-token',
+    async (url, init) => { calls.push({ url, init }); return new Response('{"code":"OK","data":{"removed":true}}', { headers: { 'content-type': 'application/json' } }) },
+    async () => ({ userId: '7', environment: 'test' }))
+  const base = `${prefix}/game-ai-editor-center/api/v2/canvases/2873/collaborators`
+  for (const [method, url, actor, expected] of [
+    ['DELETE', `${base}/8`, '7', 200], ['PATCH', `${base}/8/quota`, '7', 200],
+    ['DELETE', `${base}/8`, '9', 403], ['PATCH', `${base}/8/quota`, undefined, 403],
+    ['DELETE', `${base}/me`, '7', 200], ['DELETE', `${base}/8/quota`, '7', 405],
+    ['PATCH', `${base}/8`, '7', 405],
+  ]) {
+    const res = response()
+    await handler(request(method, url, '{}', { 'content-type': 'application/json', ...(actor ? { 'x-canvas-actor': actor } : {}) }), res)
+    assert.equal(res.status, expected, `${method} ${url}`)
+  }
+  assert.deepEqual(calls.map(call => call.init.method), ['DELETE', 'PATCH', 'DELETE'])
+})
+
+test('document parsing only forwards its exact POST endpoint for the bound desktop account', async () => {
+  const calls = []
+  const handler = gatewayHandler({ admit: admitBrowser(() => undefined) }, async () => 'current-token',
+    async (url, init) => { calls.push({ url, init }); return new Response('{"code":"SUCCESS","data":{"format":"markdown","markdown":"text"}}', { headers: { 'content-type': 'application/json' } }) },
+    async () => ({ userId: '7', environment: 'test' }))
+  const base = `${prefix}/document-parser-server/api/documents/parse`
+  for (const [method, url, actor, expected] of [
+    ['POST', base, '7', 200], ['POST', base, '9', 403], ['POST', base, undefined, 403],
+    ['GET', base, '7', 405], ['POST', `${base}?other=1`, '7', 405],
+    ['POST', `${base}/extra`, '7', 404], ['POST', `${prefix}/document-parser-server/api/documents/delete`, '7', 404],
+  ]) {
+    const res = response()
+    await handler(request(method, url, '{"oss_url":"https://example.test/file"}', { 'content-type': 'application/json', ...(actor ? { 'x-canvas-actor': actor } : {}) }), res)
+    assert.equal(res.status, expected, `${method} ${url}`)
+  }
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].init.method, 'POST')
+  assert.equal(calls[0].init.body.toString('utf8'), '{"oss_url":"https://example.test/file"}')
+})
+
 test('gateway forwards exact JSON and query with the current desktop Token', async () => {
   const calls = []
   const raw = JSON.stringify({ code: 'SUCCESS', data: { data: JSON.stringify({ nodes: [], edges: [] }) } })
@@ -308,5 +347,319 @@ test('manual upload rejects missing login, identity failure and foreign STS cred
     assert.equal(res.status, scenario === 'foreign-sts' ? 502 : 401, scenario)
     assert.equal(calls, scenario === 'missing-token' ? 0 : ['foreign-sts', 'expired-sts'].includes(scenario) ? 2 : 1)
     assert.doesNotMatch(text(res), /private-/)
+  }
+})
+
+test('collaboration gateway pins requests to the authenticated desktop account', async () => {
+  let account = '42', dispatched = 0
+  const profile = async () => ({ userId: account, environment: 'test' })
+  const transport = async () => { dispatched++; return new Response(JSON.stringify({ code: 'OK', data: {} }), { headers: { 'content-type': 'application/json' } }) }
+  const handler = createHandler(async () => 'token', transport, profile)
+  const peer = { signal: new AbortController().signal, principal: { kind: 'owner' } }
+  const path = prefix + '/game-ai-editor-center/api/v2/canvases/9/commands'
+  const send = async actor => { const res = response(); await handler(request('POST', path, '{}', { 'content-type': 'application/json', 'x-canvas-actor': actor }), res, peer); return res }
+  assert.equal((await send('42')).status, 200)
+  account = '43'
+  assert.equal((await send('42')).status, 403)
+  assert.equal(dispatched, 1)
+})
+
+test('personal handoff is forwarded only for the authenticated desktop account', async () => {
+  const calls = []
+  const handler = createHandler(async () => 'token', async (url, init) => {
+    calls.push({ url, init })
+    return Response.json({ code: 'OK', data: { closed: true, collaborationActive: false, writeProtocol: 'LEGACY' } })
+  }, async () => ({ userId: '42', environment: 'test' }))
+  const peer = { signal: new AbortController().signal, principal: { kind: 'owner' } }
+  const path = prefix + '/game-ai-editor-center/api/v2/canvases/9/sessions/return-to-personal'
+  const body = JSON.stringify({ sessionId: 's', sessionEpoch: '1', connectionId: 'c', expectedCanvasVersion: '8', requestId: 'request' })
+  const send = async actor => {
+    const res = response()
+    await handler(request('POST', path, body, { 'content-type': 'application/json', 'x-canvas-actor': actor, 'x-canvas-environment': 'test' }), res, peer)
+    return res
+  }
+  assert.equal((await send('42')).status, 200)
+  assert.equal(calls.length, 1)
+  assert.match(calls[0].url, /\/canvases\/9\/sessions\/return-to-personal$/)
+  assert.equal(calls[0].init.body.toString('utf8'), body)
+  assert.equal((await send('43')).status, 403)
+  assert.equal(calls.length, 1)
+})
+
+test('collaborative STS is bound to the active account across identity and credential requests', async () => {
+  const peer = { signal: new AbortController().signal, principal: { kind: 'owner' } }
+  const payload = JSON.stringify({ fileName: 'voice.wav', libraryId: '1001', type: 1 })
+  const headers = { 'content-type': 'application/json', 'x-canvas-actor': '42' }
+  const path = `${prefix}/game-ai-editor-center/upload/sts/token`
+  for (const scenario of ['valid', 'before', 'token', 'identity', 'after', 'foreign', 'environment', 'no-profile']) {
+    let account = scenario === 'before' ? '43' : '42', calls = 0
+    const profile = scenario === 'no-profile' ? undefined : async () => ({ userId: account, environment: scenario === 'environment' ? 'production' : 'test' })
+    const transport = async url => {
+      calls++
+      if (url.endsWith('/getUserDetail')) {
+        if (scenario === 'identity') account = '43'
+        return Response.json({ code: 0, data: { id: scenario === 'foreign' ? 43 : 42 } })
+      }
+      if (scenario === 'after') account = '43'
+      return Response.json({ code: 'SUCCESS', data: { userId: 42, securityToken: 'secret' } })
+    }
+    const handler = createHandler(async () => { if (scenario === 'token') account = '43'; return 'token' }, transport, profile)
+    const res = response()
+    await handler(request('POST', path, payload, headers), res, peer)
+    assert.equal(res.status, scenario === 'valid' ? 200 : scenario === 'token' ? 401 : 403, scenario)
+    assert.equal(calls, ['before', 'token', 'environment', 'no-profile'].includes(scenario) ? 0 : ['foreign', 'identity'].includes(scenario) ? 1 : 2, scenario)
+    if (scenario !== 'valid') assert.doesNotMatch(text(res), /secret/)
+  }
+})
+
+test('collaborative asset registration checks the actor before token issuance and after dispatch', async () => {
+  const peer = { signal: new AbortController().signal, principal: { kind: 'owner' } }
+  const path = `${prefix}/game-ai-editor-center/upload/asset`
+  const headers = { 'content-type': 'application/json', 'x-canvas-actor': '42' }
+  for (const scenario of ['valid', 'before', 'token', 'after', 'environment', 'no-profile']) {
+    let account = scenario === 'before' ? '43' : '42', calls = 0
+    const profile = scenario === 'no-profile' ? undefined : async () => ({ userId: account, environment: scenario === 'environment' ? 'production' : 'test' })
+    const handler = createHandler(async () => { if (scenario === 'token') account = '43'; return 'token' }, async () => {
+      calls++
+      if (scenario === 'after') account = '43'
+      return Response.json({ code: 'SUCCESS', data: { assetId: 1 } })
+    }, profile)
+    const res = response()
+    await handler(request('POST', path, '{}', headers), res, peer)
+    assert.equal(res.status, scenario === 'valid' ? 200 : ['token', 'after'].includes(scenario) ? 502 : 403, scenario)
+    assert.equal(calls, ['valid', 'after'].includes(scenario) ? 1 : 0, scenario)
+    if (scenario === 'after') assert.match(text(res), /核对原操作/)
+  }
+})
+
+test('account change after dispatch reports an unknown outcome', async () => {
+  let account = '42'
+  const profile = async () => ({ userId: account, environment: 'test' })
+  const transport = async () => { account = '43'; return new Response(JSON.stringify({ code: 'OK', data: {} }), { headers: { 'content-type': 'application/json' } }) }
+  const handler = createHandler(async () => 'token', transport, profile)
+  const peer = { signal: new AbortController().signal, principal: { kind: 'owner' } }
+  const res = response()
+  await handler(request('POST', prefix + '/game-ai-editor-center/api/v2/canvases/9/commands', '{}', { 'content-type': 'application/json', 'x-canvas-actor': '42' }), res, peer)
+  assert.equal(res.status, 502)
+})
+
+test('collaboration tickets remain in the Host as one-use account-bound handles', async () => {
+  const { createCollaborationTickets } = await import('../src/host/collaboration-tickets.ts')
+  const tickets = createCollaborationTickets()
+  const profile = async () => ({ userId: '42', environment: 'test' })
+  const transport = async () => new Response(JSON.stringify({ code: 'OK', data: { actorUserId: '42', ticket: 'cloud-ticket', ticketExpiresAt: new Date(Date.now() + 30000).toISOString() } }), { headers: { 'content-type': 'application/json' } })
+  const handler = createHandler(async () => 'token', transport, profile, tickets)
+  const peer = { signal: new AbortController().signal, principal: { kind: 'owner' } }
+  const res = response()
+  await handler(request('POST', prefix + '/game-ai-editor-center/api/v2/canvases/9/subscriptions', '{}', { 'content-type': 'application/json', 'x-canvas-actor': '42' }), res, peer)
+  const handle = JSON.parse(text(res)).data.ticket
+  assert.notEqual(handle, 'cloud-ticket')
+  assert.deepEqual(tickets.consume(handle, '9', '42'), { ticket: 'cloud-ticket', identity: undefined })
+  assert.throws(() => tickets.consume(handle, '9', '42'))
+})
+
+test('editing heartbeat identity is obtained from the service response', async () => {
+  const { createCollaborationTickets } = await import('../src/host/collaboration-tickets.ts')
+  const tickets = createCollaborationTickets()
+  const identity = { sessionId: 'server-session', sessionEpoch: '4', connectionId: 'server-connection' }
+  let data = { actorUserId: '42', ticket: 'cloud-ticket', ticketExpiresAt: new Date(Date.now() + 30000).toISOString(), ...identity }
+  const transport = async () => new Response(JSON.stringify({ code: 'OK', data }), { headers: { 'content-type': 'application/json' } })
+  const handler = createHandler(async () => 'token', transport, async () => ({ userId: '42', environment: 'test' }), tickets)
+  const peer = { signal: new AbortController().signal, principal: { kind: 'owner' } }
+  const send = async () => {
+    const res = response()
+    await handler(request('POST', prefix + '/game-ai-editor-center/api/v2/canvases/9/sessions/resume', JSON.stringify({ sessionId: 'forged' }), { 'content-type': 'application/json', 'x-canvas-actor': '42' }), res, peer)
+    return res
+  }
+  const res = await send()
+  assert.equal(res.status, 200)
+  assert.deepEqual(tickets.consume(JSON.parse(text(res)).data.ticket, '9', '42'), { ticket: 'cloud-ticket', identity })
+  data = { ...data, connectionId: '' }
+  assert.equal((await send()).status, 502)
+})
+
+test('collaborative workflow requests are pinned to the desktop actor and canvas', async () => {
+  const peer = { signal: new AbortController().signal, principal: { kind: 'owner' } }
+  for (const operation of ['invoke', 'getTask', 'external-task', 'external-task/result']) {
+    for (const scenario of ['valid', 'before', 'token', 'after', 'environment', 'no-profile', 'missing-actor', 'invalid-canvas']) {
+      let account = scenario === 'before' ? '43' : '42', calls = 0
+      const profile = scenario === 'no-profile' ? undefined : async () => ({ userId: account, environment: scenario === 'environment' ? 'production' : 'test' })
+      const handler = createHandler(async () => { if (scenario === 'token') account = '43'; return 'token' }, async () => {
+        calls++
+        if (scenario === 'after') account = '43'
+        return Response.json({ code: 'OK', data: { status: 'ACCEPTED' } })
+      }, profile)
+      const res = response()
+      const canvas = scenario === 'invalid-canvas' ? '9&canvasId=10' : '9'
+      const headers = { 'content-type': 'application/json', ...(scenario === 'missing-actor' ? {} : { 'x-canvas-actor': '42' }) }
+      const body = operation === 'invoke' ? '{"expectedCanvasVersion":"12"}' : '{"id":"9"}'
+      await handler(request('POST', `${prefix}/game-ai-editor-center/api/v2/workflow/${operation}?canvasId=${canvas}`, body, headers), res, peer)
+      if (operation === 'getTask' && scenario === 'missing-actor') {
+        assert.equal(res.status, 200, `${operation} ${scenario}`)
+        assert.equal(calls, 1)
+        continue
+      }
+      const expected = scenario === 'valid' ? 200 : scenario === 'invalid-canvas' ? 400 : ['token', 'after'].includes(scenario) ? 502 : 403
+      assert.equal(res.status, expected, `${operation} ${scenario}`)
+      assert.equal(calls, ['valid', 'after'].includes(scenario) ? 1 : 0, `${operation} ${scenario}`)
+    }
+  }
+})
+
+test('personal external tasks may omit canvasId while remaining bound to the desktop actor', async () => {
+  const peer = { signal: new AbortController().signal, principal: { kind: 'owner' } }
+  for (const operation of ['external-task', 'external-task/result']) {
+    for (const scenario of ['valid', 'stale', 'token', 'after', 'no-profile']) {
+      let account = '42', calls = 0
+      const profile = scenario === 'no-profile' ? undefined : async () => ({ userId: account, environment: 'test' })
+      const handler = createHandler(async () => { if (scenario === 'token') account = '43'; return 'token' }, async () => {
+        calls++
+        if (scenario === 'after') account = '43'
+        return Response.json({ code: 'OK', data: {} })
+      }, profile)
+      const res = response()
+      const actor = scenario === 'stale' ? '43' : '42'
+      await handler(request('POST', `${prefix}/game-ai-editor-center/api/v2/workflow/${operation}`, '{}', { 'content-type': 'application/json', 'x-canvas-actor': actor }), res, peer)
+      const expected = scenario === 'valid' ? 200 : ['token', 'after'].includes(scenario) ? 502 : 403
+      assert.equal(res.status, expected, `${operation} ${scenario}`)
+      assert.equal(calls, ['valid', 'after'].includes(scenario) ? 1 : 0)
+    }
+  }
+})
+
+for (const action of ['partialUpdate', 'saveOrUpdate', 'share']) test(`actor-bound ${action} rejects account changes and leaves older callers supported`, async () => {
+  const peer = { signal: new AbortController().signal, principal: { kind: 'owner' } }
+  const path = `${prefix}/game-ai-editor-center/api/canvas/${action}`
+  for (const scenario of ['valid', 'legacy', 'stale', 'token', 'after', 'no-profile']) {
+    let account = '42', calls = 0
+    const profile = scenario === 'no-profile' ? undefined : async () => ({ userId: account, environment: 'test' })
+    const handler = createHandler(async () => { if (scenario === 'token') account = '43'; return 'token' }, async () => {
+      calls++
+      if (scenario === 'after') account = '43'
+      return Response.json({ code: 'OK', data: {} })
+    }, profile)
+    const res = response()
+    const headers = { 'content-type': 'application/json', ...(scenario === 'legacy' ? {} : { 'x-canvas-actor': scenario === 'stale' ? '43' : '42' }) }
+    await handler(request('POST', path, '{}', headers), res, peer)
+    const expected = ['valid', 'legacy'].includes(scenario) ? 200 : ['token', 'after'].includes(scenario) ? 502 : 403
+    assert.equal(res.status, expected, scenario)
+    assert.equal(calls, ['valid', 'legacy', 'after'].includes(scenario) ? 1 : 0)
+  }
+})
+
+test('account-bound requests preserve the original environment across a profile and process change', async () => {
+  const peer = { signal: new AbortController().signal, principal: { kind: 'owner' } }
+  const original = process.env.DSH_INSIGHT_SERVICE_ENVIRONMENT
+  try {
+    for (const path of ['/game-ai-editor-center/api/canvas/partialUpdate', '/game-ai-editor-center/api/v2/workflow/external-task', '/game-ai-editor-center/api/editor-project', '/order-server/api/cost/externalTask']) {
+      for (const scenario of ['valid', 'before', 'token', 'after']) {
+        process.env.DSH_INSIGHT_SERVICE_ENVIRONMENT = 'test'
+        let environment = 'test', calls = 0
+        const change = () => { environment = 'production'; process.env.DSH_INSIGHT_SERVICE_ENVIRONMENT = 'production' }
+        if (scenario === 'before') change()
+        const handler = createHandler(async () => { if (scenario === 'token') change(); return 'token' }, async () => {
+          calls++
+          if (scenario === 'after') change()
+          return Response.json({ code: 'OK', data: {} })
+        }, async () => ({ userId: '42', environment }))
+        const res = response()
+        await handler(request(path.endsWith('/editor-project') ? 'PUT' : 'POST', prefix + path, '{}', {
+          'content-type': 'application/json', 'x-canvas-actor': '42', 'x-canvas-environment': 'test',
+        }), res, peer)
+        assert.equal(res.status, scenario === 'valid' ? 200 : scenario === 'before' ? 403 : 502, `${path} ${scenario}`)
+        assert.equal(calls, ['valid', 'after'].includes(scenario) ? 1 : 0)
+      }
+    }
+  } finally {
+    if (original === undefined) delete process.env.DSH_INSIGHT_SERVICE_ENVIRONMENT
+    else process.env.DSH_INSIGHT_SERVICE_ENVIRONMENT = original
+  }
+})
+
+test('editor project reads and saves reject missing, stale and changed desktop actors', async () => {
+  const peer = { signal: new AbortController().signal, principal: { kind: 'owner' } }
+  for (const method of ['GET', 'PUT']) {
+    for (const scenario of ['valid', 'missing', 'changed', 'stale']) {
+      let account = '42', calls = 0
+      const handler = createHandler(async () => 'token', async () => {
+        calls++
+        if (scenario === 'changed') account = '43'
+        return Response.json({ code: 'OK', data: null })
+      }, async () => ({ userId: account, environment: 'test' }))
+      const res = response()
+      const path = prefix + '/game-ai-editor-center/api/editor-project' + (method === 'GET' ? '/get?canvasId=9&nodeId=edit' : '')
+      const headers = scenario === 'missing' ? {} : { 'x-canvas-actor': scenario === 'stale' ? '43' : '42' }
+      await handler(request(method, path, method === 'GET' ? '' : '{"canvasId":"9","nodeId":"edit"}', headers), res, peer)
+      assert.equal(res.status, scenario === 'valid' ? 200 : scenario === 'changed' ? 502 : 403)
+      assert.equal(calls, ['valid', 'changed'].includes(scenario) ? 1 : 0)
+    }
+  }
+})
+
+test('shared canvas upload forwards an exact Long ID under the verified desktop actor', async () => {
+  const peer = { signal: new AbortController().signal, principal: { kind: 'owner' } }
+  const path = `${prefix}/game-ai-editor-center/upload/sts/token`
+  const calls = []
+  const actor = '9223372036854775807', canvasId = '9007199254740993'
+  const handler = createHandler(async () => 'desktop-token', async (url, init) => {
+    calls.push({ url, init })
+    if (url.endsWith('/getUserDetail')) return new Response(`{"code":0,"data":{"id":${actor}}}`)
+    return new Response(`{"code":"SUCCESS","data":{"userId":${actor},"dir":"123/canvas/${canvasId}/","securityToken":"secret"}}`)
+  }, async () => ({ userId: actor, environment: 'test' }))
+  const res = response()
+  await handler(request('POST', path, JSON.stringify({ fileName: 'clip.mp4', libraryId: '1001', type: 1,
+    canvasId, userId: '55', ownerId: '66' }), { 'content-type': 'application/json', 'x-canvas-actor': actor }), res, peer)
+  assert.equal(res.status, 200)
+  assert.equal(calls.length, 2)
+  assert.equal(calls[0].init.headers.token, 'desktop-token')
+  assert.equal(calls[1].init.headers.token, 'desktop-token')
+  assert.equal(calls[1].init.body, `{"fileName":"clip.mp4","libraryId":"1001","type":1,"canvasId":"${canvasId}","userId":${actor}}`)
+  assert.equal(JSON.parse(text(res)).data.dir, `123/canvas/${canvasId}/`)
+})
+
+test('shared canvas STS rejects unbound actors, invalid IDs and credentials for another directory', async () => {
+  const peer = { signal: new AbortController().signal, principal: { kind: 'owner' } }
+  const path = `${prefix}/game-ai-editor-center/upload/sts/token`
+  const profile = async () => ({ userId: '42', environment: 'test' })
+  for (const scenario of ['no-actor', 'wrong-actor', 'numeric', 'zero', 'leading-zero', 'overflow', 'wrong-dir', 'extra-dir', 'bad-owner', 'wrong-user']) {
+    let calls = 0
+    const handler = createHandler(async () => 'desktop-token', async url => {
+      calls++
+      if (url.endsWith('/getUserDetail')) return Response.json({ code: 0, data: { id: 42 } })
+      const dir = ({ 'wrong-dir': '9/canvas/13/', 'extra-dir': '9/canvas/12/extra/', 'bad-owner': '0/canvas/12/' })[scenario] ?? '9/canvas/12/'
+      return Response.json({ code: 'SUCCESS', data: { userId: scenario === 'wrong-user' ? 43 : 42, dir, securityToken: 'secret' } })
+    }, profile)
+    const canvasId = ({ numeric: 12, zero: '0', 'leading-zero': '012', overflow: '9223372036854775808' })[scenario] ?? '12'
+    const headers = { 'content-type': 'application/json', ...(scenario !== 'no-actor' && { 'x-canvas-actor': scenario === 'wrong-actor' ? '43' : '42' }) }
+    const res = response()
+    await handler(request('POST', path, JSON.stringify({ fileName: 'frame.png', libraryId: '1001', type: 1, canvasId }), headers), res, peer)
+    assert.equal(res.status, ['no-actor', 'wrong-actor'].includes(scenario) ? 403 : ['numeric', 'zero', 'leading-zero', 'overflow'].includes(scenario) ? 400 : 502, scenario)
+    assert.equal(calls, ['wrong-dir', 'extra-dir', 'bad-owner', 'wrong-user'].includes(scenario) ? 2 : 0, scenario)
+    assert.doesNotMatch(text(res), /secret/u)
+  }
+})
+
+test('shared canvas STS denies an account change or upstream canvas permission refusal', async () => {
+  const peer = { signal: new AbortController().signal, principal: { kind: 'owner' } }
+  const path = `${prefix}/game-ai-editor-center/upload/sts/token`
+  const payload = JSON.stringify({ fileName: 'frame.png', libraryId: '1001', type: 1, canvasId: '12' })
+  const headers = { 'content-type': 'application/json', 'x-canvas-actor': '42' }
+  for (const scenario of ['switched-after-identity', 'switched-after-sts', 'permission']) {
+    let account = '42', calls = 0
+    const handler = createHandler(async () => 'desktop-token', async url => {
+      calls++
+      if (url.endsWith('/getUserDetail')) {
+        if (scenario === 'switched-after-identity') account = '43'
+        return Response.json({ code: 0, data: { id: 42 } })
+      }
+      if (scenario === 'switched-after-sts') account = '43'
+      if (scenario === 'permission') return Response.json({ code: 'FORBIDDEN', message: 'private upstream error' })
+      return Response.json({ code: 'SUCCESS', data: { userId: 42, dir: '9/canvas/12/', securityToken: 'secret' } })
+    }, async () => ({ userId: account, environment: 'test' }))
+    const res = response()
+    await handler(request('POST', path, payload, headers), res, peer)
+    assert.equal(res.status, scenario === 'permission' ? 502 : 403, scenario)
+    assert.equal(calls, scenario === 'switched-after-identity' ? 1 : 2, scenario)
+    assert.doesNotMatch(text(res), /secret|private upstream error/u)
   }
 })

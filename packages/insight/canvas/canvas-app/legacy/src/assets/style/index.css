@@ -2,12 +2,23 @@
 @import './tailwind-v4-compat.css';
 @import './darkClassCom.css';
 @config "../../../tailwind.config.js";
+@source "../../../../node_modules/@insight/video-editor/src";
+@source "../../../../node_modules/@insight/video-editor/vendor/opencut";
 
 /* 基础样式定义 */
 @layer base {
   :root {
     --font-sans: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif;
     --radius: 0.5rem;
+    --fill: 0 0% 0% / 4%;
+    --neutral-control-active: 0 0% 0% / 10%;
+    --segmented-surface: 0 0% 0% / 4%;
+    --segmented-active: 0 0% 100% / 95%;
+    --text-secondary: 0 0% 0% / 65%;
+    --text-tertiary: 0 0% 0% / 45%;
+    --text-placeholder: 0 0% 0% / 25%;
+    --outline-default: var(--border);
+    --outline-focus: var(--ring);
     --background: 0 0% 100%;
     --foreground: 222.2 84% 4.9%;
     --card: 0 0% 100%;
@@ -46,6 +57,15 @@
 
   .dark {
     color-scheme: dark;
+    --fill: 0 0% 100% / 5%;
+    --neutral-control-active: 0 0% 100% / 25%;
+    --segmented-surface: 0 0% 0% / 45%;
+    --segmented-active: 0 0% 100% / 25%;
+    --text-secondary: 0 0% 100% / 65%;
+    --text-tertiary: 0 0% 100% / 25%;
+    --text-placeholder: 0 0% 100% / 25%;
+    --outline-default: var(--border);
+    --outline-focus: var(--ring);
     --background: 0 0% 5.1%;
     --foreground: 210 40% 98%;
     --card: 0 0% 5.1%;
@@ -84,6 +104,19 @@
 }
 
 @layer base {
+  .react-flow__node-toolbar {
+    --destructive: 359.3 100% 65.1%;
+    --border: 0 0% 0% / 6%;
+    --outline-default: var(--border);
+    --sidebar-border: var(--border);
+    --foreground: 0 0% 0% / 88%;
+  }
+
+  .dark .react-flow__node-toolbar {
+    --border: 0 0% 100% / 10%;
+    --foreground: 0 0% 100% / 95%;
+  }
+
   * {
     @apply border-border;
   }
