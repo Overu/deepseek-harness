@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useEditorStore, type EditorParams } from './store/editorStore';
 import { useLayerStore } from './store/layerStore';
 import { useHistoryStore } from './store/historyStore';
@@ -12,25 +12,32 @@ import { UploadStatusToast } from './components/common/UploadStatusToast';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 
 export type EditorModalProps = EditorParams;
+let activeEditor: symbol | undefined
 
 export function EditorModal(props: EditorModalProps) {
   const initialPropsRef = useRef(props);
-  const initialProps = initialPropsRef.current;
-
-  console.log(
-    '%c编辑器打开入参EditorModal：%o',
-    'background: #0073d6; border: 1px solid #ddd; padding: 4px 8px; color: #333;', // 样式
-    initialProps
-  );
+  const owner = useRef(Symbol('image-editor'))
+  const [ready, setReady] = useState(false)
+  const [occupied, setOccupied] = useState(false)
   const setParams = useEditorStore(state => state.setParams);
 
   useEffect(() => {
+    if (activeEditor && activeEditor !== owner.current) {
+      setOccupied(true)
+      return
+    }
+    activeEditor = owner.current
     setParams(initialPropsRef.current);
+    setReady(true)
 
     // 弹窗关闭 / 卸载时重置编辑器各类核心状态
     return () => {
+      if (activeEditor !== owner.current) return
+      activeEditor = undefined
+      if (useEditorStore.getState().params === initialPropsRef.current) setParams({})
       useEditorStore.setState({
         isDirty: false,
+        collaborationSaving: false,
         documentVersion: 0,
         layers: [],
         activeIds: [],
@@ -78,7 +85,8 @@ export function EditorModal(props: EditorModalProps) {
           onInteractOutside={e => e.preventDefault()}
           onEscapeKeyDown={e => e.preventDefault()}
         >
-          <CanvasStage />
+          {ready && <CanvasStage />}
+          {occupied && <div role='alert'>已有图片编辑器打开，请先关闭原编辑器。<button type='button' onClick={props.onClose}>关闭</button></div>}
           <UploadStatusToast />
         </DialogContent>
       </Dialog>

@@ -22,6 +22,8 @@ interface CropAndUploadGridImageOptions {
   columns: number;
   rows: number;
   signal: AbortSignal;
+  upload?: (file: File, rect: GridCropRect) => Promise<string>
+  assertActive?: () => void
 }
 
 class GridCropImageLoadError extends Error {
@@ -142,9 +144,19 @@ const cropImageToBlob = (canvas: HTMLCanvasElement, context: CanvasRenderingCont
     }, 'image/png');
   });
 
-export const cropAndUploadGridImage = async ({ url, sourceNodeId, columns, rows, signal }: CropAndUploadGridImageOptions): Promise<UploadedGridCrop[]> => {
+export const cropAndUploadGridImage = async ({
+  url,
+  sourceNodeId,
+  columns,
+  rows,
+  signal,
+  upload,
+  assertActive,
+}: CropAndUploadGridImageOptions): Promise<UploadedGridCrop[]> => {
   try {
+    assertActive?.()
     const image = await loadImage(url, signal);
+    assertActive?.()
     const rects = getGridCropRects(image.naturalWidth, image.naturalHeight, columns, rows);
     const canvas = document.createElement('canvas');
     const context = canvas.getContext('2d')!;
@@ -152,20 +164,24 @@ export const cropAndUploadGridImage = async ({ url, sourceNodeId, columns, rows,
 
     for (const rect of rects) {
       if (signal.aborted) throw new GridCropAbortError();
+      assertActive?.()
       const blob = await cropImageToBlob(canvas, context, image, rect);
+      assertActive?.()
       files.push({
         rect,
         file: new File([blob], `grid-crop-${sourceNodeId}-${rect.row}-${rect.column}.png`, { type: 'image/png' }),
       });
     }
 
-    const limit = createConcurrencyLimiter(PUBLIC_UPLOAD_CONCURRENCY);
+    const limit = createConcurrencyLimiter(upload ? 1 : PUBLIC_UPLOAD_CONCURRENCY)
     return await Promise.all(
       files.map(({ rect, file }) =>
         limit(async () => {
           if (signal.aborted) throw new GridCropAbortError();
-          const result = await uploadFile(file, { signal });
-          return { ...rect, url: result.url };
+          assertActive?.()
+          const url = upload ? await upload(file, rect) : (await uploadFile(file, { signal })).url
+          assertActive?.()
+          return { ...rect, url }
         })
       )
     );

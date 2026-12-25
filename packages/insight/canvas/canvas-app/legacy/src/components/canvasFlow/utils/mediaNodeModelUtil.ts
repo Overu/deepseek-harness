@@ -246,7 +246,7 @@ export function transformByModel(models: ModelItem[], originParams: Record<strin
         (input ? inputParams : otherParams).push({
           key: param.field,
           label: param.label,
-          option: param.choices ?? [],
+          option: (originParams.draft_task_id ? param.formal_choices ?? param.choices : param.choices) ?? [],
           cascade: param.cascade,
           type: param.type,
           ...(input ? { schema: param } : {}),
@@ -287,14 +287,14 @@ const applyCascadeToOtherParams = (otherParams: SelectParam[], originParams: Rec
 }
 
 /** [media-node-model-unification] 当前模式选择型参数是否未选（空值且有可选项） */
-export function isMediaParamValueUnselected(value: unknown, options: SelectParam['option'] | undefined): boolean {
+export function isMediaParamValueUnselected(value: unknown, options: ReadonlyArray<{ value: unknown }> | undefined): boolean {
   const hasOptions = Boolean(options?.length)
   const isEmpty = value === undefined || value === null || value === ''
   return isEmpty && hasOptions
 }
 
 /** [media-node-model-unification] 当前模式选择型参数值是否不可用（空值且有可选项 / 有值但无法映射） */
-export function isMediaParamValueUnavailable(value: unknown, options: SelectParam['option'] | undefined): boolean {
+export function isMediaParamValueUnavailable(value: unknown, options: ReadonlyArray<{ value: unknown }> | undefined): boolean {
   if (isMediaParamValueUnselected(value, options)) return true
   const hasOptions = Boolean(options?.length)
   if (!hasOptions) return true
@@ -302,11 +302,16 @@ export function isMediaParamValueUnavailable(value: unknown, options: SelectPara
 }
 
 const resolveMediaParamBlockTipFromEntries = (
-  entries: Array<{ value: unknown; options: SelectParam['option'] | undefined }>,
+  entries: Array<{ value: unknown; options: ReadonlyArray<{ value: unknown }> | undefined; schema?: MediaParamSchema }>,
 ): string | undefined => {
   let hasUnselected = false
   let hasInvalid = false
-  for (const { value, options } of entries) {
+  for (const { value, options, schema } of entries) {
+    if (schema?.type === 'number') {
+      if (value == null || value === '') hasUnselected = true
+      else if (!isMediaInputParamValueValid(schema, value)) hasInvalid = true
+      continue
+    }
     if (isMediaParamValueUnselected(value, options)) {
       hasUnselected = true
     } else if (isMediaParamValueUnavailable(value, options)) {
@@ -320,10 +325,14 @@ const resolveMediaParamBlockTipFromEntries = (
 
 /** 联合参数摘要/生成按钮：未选参数优先提示「存在未选参数」，否则提示「存在不可用参数」 */
 export function getMediaNodeUnavailableParamsTip(
-  isModeSupported: boolean, otherParams: SelectParam[], originParams: Record<string, any>,
+  isModeSupported: boolean,
+  otherParams: ReadonlyArray<{ key: string; option: ReadonlyArray<{ value: unknown }>; schema?: MediaParamSchema }>,
+  originParams: Record<string, unknown>,
 ): string | undefined {
   if (!isModeSupported) return undefined
-  return resolveMediaParamBlockTipFromEntries(otherParams.map(param => ({ value: originParams[param.key], options: param.option })))
+  return resolveMediaParamBlockTipFromEntries(
+    otherParams.map(param => ({ value: originParams[param.key], options: param.option, schema: param.schema })),
+  )
 }
 
 /** 创建默认参数（image/video/audio 两级 modelType → model） */

@@ -249,7 +249,9 @@ export interface RunPreflightReceipt {
   nodeId: string
   generation: GenerationCounts
   quote: { points: number
-    originalPoints: number | null }
+    originalPoints: number | null
+    shared?: boolean
+    remainingQuota?: number | null }
 }
 export type RunReceipt =
   | { status: 'submitted'
@@ -285,9 +287,13 @@ export interface RejectedReceipt {
   error: Failure
 }
 export type CanvasOperationResult =
+  | (Omit<CanvasSummaryOutput, 'address'> & { status: 'summary'; version: null })
+  | { status: 'asset_ready'; canvasId: string; version: Version }
   | ProcessResult | ReadReceipt | GraphReadReceipt | ModelsReadReceipt | VoicesReadReceipt
   | RunPreflightReceipt | SaveReceipt | RunReceipt | UnknownReceipt | RejectedReceipt
 export type CanvasOperation =
+  | { action: 'canvas.summary' }
+  | { action: 'asset.preflight'; expectedVersion: Version }
   | { action: 'canvas.read'
     nodeIds?: string[] }
   | { action: 'canvas.graph.read'
@@ -344,10 +350,10 @@ export type CanvasOperation =
     runRequestIds: Record<string, string> }
   | EdgeEditOperation | ProcessOperation
 export function isCanvasReadOperation(operation: CanvasOperation): boolean {
-  return operation.action === 'canvas.read' || operation.action === 'canvas.graph.read' ||
+  return operation.action === 'canvas.summary' || operation.action === 'canvas.read' || operation.action === 'canvas.graph.read' ||
  operation.action === 'canvas.models.read' || operation.action === 'canvas.voices.read' ||
  operation.action === 'node.preflight' || operation.action === 'canvas.open' ||
- operation.action === 'canvas.capabilities.read' || operation.action === 'process.preflight'
+ operation.action === 'canvas.capabilities.read' || operation.action === 'process.preflight' || operation.action === 'asset.preflight'
 }
 export interface FrameReadiness {
   phase: 'loading' | 'ready' | 'failed' | 'inactive' | 'disposed'
@@ -553,6 +559,7 @@ const counts: Check = isGenerationCounts
 const failure = shape({ code: oneOf(ERROR_CODES), message: string(MAX_CONTENT_LENGTH, 1), retry: oneOf(['read_first',
   'after_ready', 'after_input', 'developer_fix', 'user_decision', 'never_auto']) })
 const operationChecks: Record<CanvasOperation['action'], Check> = {
+  'asset.preflight': shape({ action: oneOf(['asset.preflight']), expectedVersion: version }),
   'canvas.open': shape({ action: oneOf(['canvas.open']) }, { nodeId }),
   'canvas.capabilities.read': shape({ action: oneOf(['canvas.capabilities.read']) }, { kind: oneOf(['image_upscale',
     'video_upscale','image_layering','auto_matting']), model: identifier(100) }),
@@ -562,6 +569,7 @@ const operationChecks: Record<CanvasOperation['action'], Check> = {
     kind: identifier(100), sourceNodeId: nodeId }, { outputIndex: integer, params: value => record(value) })(value) &&
  checkProcessInput(value),
   'process.run': shape({ action: oneOf(['process.run']), expectedVersion: version, planId: nodeId, nodeId, approvedGeneration: counts }),
+  'canvas.summary': shape({ action: oneOf(['canvas.summary']) }),
   'canvas.read': shape({ action: oneOf(['canvas.read']) }, { nodeIds }),
   'canvas.graph.read': graphQuery,
   'canvas.models.read': modelQuery,
@@ -619,8 +627,11 @@ const graphEdge = shape({ id: edgeId, source: nodeId, target: nodeId, sourceHand
   targetHandle: nullable(string(200)) })
 const modelOption = shape({ value: identifier(200), label: string(200) })
 const resultChecks: Record<CanvasOperationResult['status'], Check> = {
+  asset_ready: shape({ canvasId, version, status: oneOf(['asset_ready']) }),
   opened: checkProcessResult, capabilities: checkProcessResult, process_ready: checkProcessResult,
   process_submitted: checkProcessResult, process_partial: checkProcessResult,
+  summary: shape({ canvasId, version: value => value === null, status: oneOf(['summary']), name: string(100), nodeCount: integer,
+    nodes: array(shape({ id: nodeId, type: string(40), title: string(100), value: string(1000) }), MAX_NODE_IDS) }),
   read: shape({ ...resultBase, status: oneOf(['read']), consistency: oneOf(['confirmed', 'unconfirmed']),
     nodeCount: integer, nodes: array(detail, MAX_NODE_IDS), missingNodeIds: array(nodeId, MAX_NODE_IDS) }),
   graph: shape({ ...resultBase, status: oneOf(['graph']), consistency: oneOf(['confirmed', 'unconfirmed']),
@@ -647,7 +658,7 @@ const resultChecks: Record<CanvasOperationResult['status'], Check> = {
     affectedEdgeIds: array(edgeId), warnings: array(string(2048)) }),
   preflight: shape({ canvasId, version, status: oneOf(['preflight']), nodeId, generation: counts, quote: shape({
     points: value => finite(value) && (value as number) >= 0, originalPoints: nullable(value => finite(value) &&
- (value as number) >= 0) }) }),
+ (value as number) >= 0) }, { shared: boolean, remainingQuota: nullable(value => finite(value) && (value as number) >= 0) }) }),
   submitted: (value: unknown) =>
     shape({ canvasId, version, status: oneOf(['submitted']), nodeId, taskId: routingId, generation: counts })(value)
     || shape({
@@ -693,6 +704,8 @@ export function parseCanvasFailure(value: unknown): Failure { return parse(value
 export function isCanvasRunOperation(operation: CanvasOperation): boolean { return operation.action === 'node.run' ||
  operation.action === 'workflow.run' || operation.action === 'process.run' }
 export function expectedCanvasReadStatus(operation: CanvasOperation): string {
+  if (operation.action === 'asset.preflight') return 'asset_ready'
+  if (operation.action === 'canvas.summary') return 'summary'
   return operation.action === 'canvas.open' ? 'opened' : operation.action === 'canvas.read' ? 'read' : operation.action === 'canvas.graph.read' ? 'graph' : operation.action === 'canvas.voices.read' ? 'voices' : operation.action === 'node.preflight' ? 'preflight' : operation.action === 'canvas.capabilities.read' ? 'capabilities' : operation.action === 'process.preflight' ? 'process_ready' : 'models' }
 
 /** A receipt for one operation cannot be substituted by another run family. */
@@ -701,6 +714,7 @@ export function assertCanvasResultMatches(operation: CanvasOperation, result: Ca
   if (result.status === 'rejected') return
   if (isCanvasReadOperation(operation)) {
     if (result.status !== expectedCanvasReadStatus(operation)) reject()
+    if (operation.action === 'asset.preflight' && result.status === 'asset_ready' && result.version !== operation.expectedVersion) reject()
     if (operation.action === 'canvas.voices.read' && result.status === 'voices') {
       if (operation.model && result.model !== operation.model || operation.voiceSource && result.source !== operation.voiceSource
         || result.voices.some(voice => voice.source !== result.source) || result.voices.length > result.limit

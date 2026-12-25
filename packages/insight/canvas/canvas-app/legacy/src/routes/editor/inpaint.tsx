@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Plus, Paintbrush } from 'lucide-react';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { toast } from 'sonner';
@@ -18,6 +18,14 @@ export interface ImageInpaintExtensionProps {
   onPrepareChildNode: () => Promise<string | undefined>;
   onSubmitFailure: (childNodeId: string, message: string) => void;
   onSuccess?: (value: string, meta?: { finalUrl?: boolean; childNodeId?: string }) => void;
+  collaboration?: {
+    editable: boolean
+    prompt: string
+    resolution: InpaintResolution
+    onChange: (params: { prompt?: string; resolution?: InpaintResolution }) => void
+    draft?: { read(): string | undefined; write(value: string): void; clear(): void }
+    renderRun?: (request: () => Promise<{ source: string; prompt: string; resolution: string; mask: Blob }>, disabled: boolean) => ReactNode
+  }
 }
 
 type Point = { x: number; y: number };
@@ -50,7 +58,7 @@ export default function ImageInpaintExtension(props: ImageInpaintExtensionProps)
   const initialPropsRef = useRef(props);
   const { canvasId, nodeId, value, imageList, onClose, onPrepareChildNode, onSubmitFailure, onSuccess } = initialPropsRef.current;
   const targetImageUrl = imageList && imageList.length > 0 ? imageList[0] : value;
-  const { canvasRef, containerRef, isReady, imageInfo, recenter, zoomBy, panBy } = useInpaintEngine(targetImageUrl);
+  const { canvasRef, containerRef, isReady, loadFailed, imageInfo, recenter, zoomBy, panBy } = useInpaintEngine(targetImageUrl)
   const maskCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const committedCanvasRef = useRef<HTMLCanvasElement>(document.createElement('canvas'));
   const tintCanvasRef = useRef<HTMLCanvasElement>(document.createElement('canvas'));
@@ -65,11 +73,12 @@ export default function ImageInpaintExtension(props: ImageInpaintExtensionProps)
   const gestureScaleRef = useRef<number | null>(null);
   const pointsCacheRef = useRef<Partial<Record<InpaintResolution, number | string>>>({});
 
+  const [draftReady, setDraftReady] = useState(false)
   const [mode, setMode] = useState<InpaintToolMode>('default');
   const [isPanning, setIsPanning] = useState(false);
   const [brushSize, setBrushSize] = useState(36);
-  const [prompt, setPrompt] = useState('');
-  const [resolution, setResolution] = useState<InpaintResolution>('1K');
+  const [prompt, setPrompt] = useState(props.collaboration?.prompt ?? '')
+  const [resolution, setResolution] = useState<InpaintResolution>(props.collaboration?.resolution ?? '1K')
   const [isSending, setIsSending] = useState(false);
   const [points, setPoints] = useState<number | string | null>(null);
   const [isPointsLoading, setIsPointsLoading] = useState(true);
@@ -90,6 +99,11 @@ export default function ImageInpaintExtension(props: ImageInpaintExtensionProps)
   }, []);
 
   useEffect(() => {
+    if (props.collaboration) {
+      setPoints(null)
+      setIsPointsLoading(false)
+      return
+    }
     if (!canvasId || !nodeId || !targetImageUrl) {
       setPoints(0);
       setIsPointsLoading(false);
@@ -142,7 +156,7 @@ export default function ImageInpaintExtension(props: ImageInpaintExtensionProps)
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [canvasId, nodeId, resolution, targetImageUrl]);
+  }, [canvasId, nodeId, resolution, targetImageUrl, !!props.collaboration])
 
   const queueZoom = useCallback(
     (factor: number) => {
@@ -327,8 +341,14 @@ export default function ImageInpaintExtension(props: ImageInpaintExtensionProps)
     committedCtx.clearRect(0, 0, committedCanvasRef.current.width, committedCanvasRef.current.height);
   }, []);
 
+  const saveMask = (value: string) => {
+    try { props.collaboration?.draft?.write(value) }
+    catch (error) { console.error('[ImageInpaint] draft save failed', error); toast.error('蒙版本地草稿保存失败，请检查设备存储') }
+  }
+
   const pushHistory = useCallback(() => {
     const next = committedCanvasRef.current.toDataURL('image/png');
+    saveMask(next)
     setHistory(prev => {
       const trimmed = prev.slice(0, historyIndex + 1);
       trimmed.push(next);
@@ -339,13 +359,33 @@ export default function ImageInpaintExtension(props: ImageInpaintExtensionProps)
 
   useEffect(() => {
     if (!isReady || !editWidth || !editHeight) return;
+    setDraftReady(false)
     syncMaskCanvasSize();
     syncCommittedCanvasSize();
     clearMask();
-    requestAnimationFrame(() => {
-      setHistory([committedCanvasRef.current.toDataURL('image/png')]);
+    let cancelled = false
+    let saved: string | undefined
+    try { saved = props.collaboration?.draft?.read() }
+    catch (error) { console.error('[ImageInpaint] draft read failed', error); toast.error('蒙版草稿读取失败') }
+    const initialize = () => {
+      if (cancelled) return
+      const initial = committedCanvasRef.current.toDataURL('image/png')
+      setHistory([initial])
       setHistoryIndex(0);
-    });
+      setDraftReady(true)
+      renderDisplayMask()
+    }
+    if (saved && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(saved)) {
+      const image = new Image()
+      image.onload = () => {
+        if (cancelled) return
+        committedCanvasRef.current.getContext('2d')?.drawImage(image, 0, 0, editWidth, editHeight)
+        initialize()
+      }
+      image.onerror = () => { if (!cancelled) { toast.error('蒙版草稿无法读取'); initialize() } }
+      image.src = saved
+    } else initialize()
+    return () => { cancelled = true }
   }, [clearMask, editHeight, editWidth, isReady, syncCommittedCanvasSize, syncMaskCanvasSize, targetImageUrl]);
 
   useEffect(() => {
@@ -366,6 +406,7 @@ export default function ImageInpaintExtension(props: ImageInpaintExtensionProps)
         renderDisplayMask();
       };
       image.src = src;
+      saveMask(src)
       setHistoryIndex(index);
     },
     [history, renderDisplayMask]
@@ -373,6 +414,7 @@ export default function ImageInpaintExtension(props: ImageInpaintExtensionProps)
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (props.collaboration && !props.collaboration.editable) return
       if (event.isComposing || event.altKey) return;
       if (!event.metaKey && !event.ctrlKey) return;
       const key = event.key.toLowerCase();
@@ -412,7 +454,7 @@ export default function ImageInpaintExtension(props: ImageInpaintExtensionProps)
 
     document.addEventListener('keydown', handleKeyDown, { passive: false });
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [canRedo, canUndo, historyIndex, queueZoom, recenter, restoreHistory]);
+  }, [canRedo, canUndo, historyIndex, queueZoom, recenter, restoreHistory, props.collaboration?.editable])
 
   const pointFromEvent = (event: React.PointerEvent<HTMLCanvasElement>): Point => {
     const rect = event.currentTarget.getBoundingClientRect();
@@ -682,7 +724,16 @@ export default function ImageInpaintExtension(props: ImageInpaintExtensionProps)
     return canvasToBlob(exportCanvas, 'image/jpeg', 1);
   }, [imageInfo]);
 
+  const collaborationRequest = async () => {
+    if (!props.collaboration?.editable || !isReady || !draftReady || !targetImageUrl || !prompt.trim()) throw new Error('请确认编辑权限并填写重绘描述')
+    const mask = await exportMaskBlob()
+    if (!mask) throw new Error('请先标注需要重绘的区域')
+    if (!props.collaboration?.editable) throw new Error('节点编辑权已变化，请重新打开编辑器')
+    return { source: targetImageUrl, prompt: prompt.trim(), resolution, mask }
+  }
+
   const handleSend = useCallback(async () => {
+    if (props.collaboration) return
     if (!isReady) {
       toast.error('编辑器尚未初始化完成，请稍后');
       return;
@@ -765,7 +816,20 @@ export default function ImageInpaintExtension(props: ImageInpaintExtensionProps)
     } finally {
       setIsSending(false);
     }
-  }, [canvasId, exportMaskBlob, isReady, isSending, nodeId, onClose, onPrepareChildNode, onSubmitFailure, onSuccess, prompt, resolution, targetImageUrl]);
+  }, [
+    canvasId,
+    exportMaskBlob,
+    isReady,
+    isSending,
+    nodeId,
+    onClose,
+    onPrepareChildNode,
+    onSubmitFailure,
+    onSuccess,
+    prompt,
+    resolution,
+    targetImageUrl,
+    !!props.collaboration])
 
   return (
     <Dialog open modal={false} onOpenChange={open => !open && onClose?.()}>
@@ -784,7 +848,7 @@ export default function ImageInpaintExtension(props: ImageInpaintExtensionProps)
             if (node) requestAnimationFrame(syncMaskCanvasSize);
           }}
           containerRef={containerRef}
-          isReady={isReady}
+          isReady={isReady} loadFailed={loadFailed}
           cursorClassName={
             mode === 'default'
               ? isPanning
@@ -798,10 +862,10 @@ export default function ImageInpaintExtension(props: ImageInpaintExtensionProps)
                     : 'cursor-default'
                   : 'cursor-crosshair'
           }
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUp}
-          onPointerLeave={handlePointerLeave}
+          onPointerDown={(!draftReady || (props.collaboration && !props.collaboration.editable)) ? () => {} : handlePointerDown}
+          onPointerMove={(!draftReady || (props.collaboration && !props.collaboration.editable)) ? () => {} : handlePointerMove}
+          onPointerUp={(!draftReady || (props.collaboration && !props.collaboration.editable)) ? () => {} : handlePointerUp}
+          onPointerLeave={(!draftReady || (props.collaboration && !props.collaboration.editable)) ? undefined : handlePointerLeave}
         />
 
         {imageInfo && (
@@ -836,14 +900,20 @@ export default function ImageInpaintExtension(props: ImageInpaintExtensionProps)
           prompt={prompt}
           resolution={resolution}
           isLoading={isSending}
+          editingDisabled={!!props.collaboration && !props.collaboration.editable}
+          collaborative={!!props.collaboration}
+          collaborativeRun={props.collaboration?.renderRun?.(
+            collaborationRequest,
+            !props.collaboration.editable || !isReady || !draftReady || !prompt.trim(),
+          )}
           isPointsLoading={isPointsLoading}
           points={points}
           canUndo={canUndo}
           canRedo={canRedo}
           onModeChange={handleModeChange}
           onBrushSizeChange={setBrushSize}
-          onPromptChange={setPrompt}
-          onResolutionChange={setResolution}
+          onPromptChange={(value) => { setPrompt(value); props.collaboration?.onChange({ prompt: value }) }}
+          onResolutionChange={(value) => { setResolution(value); props.collaboration?.onChange({ resolution: value }) }}
           onUndo={() => canUndo && restoreHistory(historyIndex - 1)}
           onRedo={() => canRedo && restoreHistory(historyIndex + 1)}
           onRecenter={recenter}

@@ -161,7 +161,7 @@ export function createCanvasCommandEndpoint(options: { connectionId: string
             ? await (options.openCanvas?.(event.sessionId, event.canvasId,
               event.payload.nodeId) ?? Promise.reject(new CanvasAgentError('CLIENT_UNAVAILABLE', '画布导航未安装')))
             : await runtime.execute({ canvasId: event.canvasId, expectedContextId: event.contextId,
-              operation: event.payload, ...(isRun ? { requestId: event.requestId } : {}) })
+              operation: event.payload, requestId: event.requestId, sessionId: event.sessionId })
           assertCanvasResultMatches(event.payload, result, event.requestId)
           const readStatus = expectedCanvasReadStatus(event.payload)
           if (isCanvasReadOperation(event.payload) ? ![readStatus,

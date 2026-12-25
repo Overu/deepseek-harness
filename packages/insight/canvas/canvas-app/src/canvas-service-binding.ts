@@ -1,6 +1,7 @@
 import type { FrameReadiness } from '../../src/shared/canvas-agent-protocol';
 import type { CanvasContext } from './canvas-context';
 import type { PointStoreApi } from '../legacy/src/store/pointStore';
+import type { CollaborationView } from './collaboration/view'
 
 export interface NativeUiFeedback {
   error(message: string): void;
@@ -15,6 +16,9 @@ export interface CanvasViewBinding {
   store: CanvasContext['store'];
   guard: CanvasContext['guard'];
   barrier: CanvasContext['barrier'];
+  collaboration?: CollaborationView
+  members?: import('./collaboration/members').CollaborationMembers
+  usage?: NonNullable<import('./collaboration/members').CollaborationMembers['usage']>
   points: PointStoreApi;
   getCanvasMetadata: CanvasContext['getCanvasMetadata'];
   getInitialization: CanvasContext['getInitialization'];

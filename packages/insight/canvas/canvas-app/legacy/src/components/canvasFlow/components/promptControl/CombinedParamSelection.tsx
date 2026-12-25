@@ -4,8 +4,9 @@ import { cn } from '@/lib/utils';
 import { Volume2, VolumeOff } from 'lucide-react';
 import { useMemo, useState, type CSSProperties } from 'react';
 import AspectRatioHint from '../common/AspectRatioHint';
+import NumberSliderControl from './NumberSliderControl'
 import DurationSliderControl from './DurationSliderControl';
-import { isMediaParamValueUnavailable, getMediaNodeUnavailableParamsTip } from '../../utils/mediaNodeModelUtil';
+import { type MediaParamSchema, isMediaInputParamValueValid, isMediaParamValueUnavailable, getMediaNodeUnavailableParamsTip } from '../../utils/mediaNodeModelUtil'
 import { paramValueLookupKey, paramValuesEqual, shouldShowOptionInDropdown } from '../../utils/modelPermission';
 import toolUtil from '../../utils/toolUtil';
 
@@ -19,6 +20,7 @@ export interface CombinedSection {
   key: string;
   label: string;
   options: CombinedOption[];
+  schema?: MediaParamSchema
   value: string | number | boolean | undefined;
   /** key 为 paramValueLookupKey(option.value) */
   optionMeta?: Record<string, { hidden?: boolean; disabled?: boolean }>;
@@ -71,17 +73,17 @@ function parseDurationValue(value: string | number | boolean | undefined): numbe
 const CombinedParamSelection = ({ nodeId = 'tool', sections, onChange, summaryMuted }: CombinedParamSelectionProps) => {
   const [open, setOpen] = useState(false);
 
-  const hasUnavailableSelections = useMemo(() => sections.some(sec => isMediaParamValueUnavailable(sec.value, sec.options)), [sections]);
+
   const paramBlockTip = useMemo(
     () =>
       getMediaNodeUnavailableParamsTip(
         true,
-        sections.map(sec => ({ key: sec.key, label: sec.label, option: sec.options })),
+        sections.map(sec => ({ key: sec.key, schema: sec.schema, option: sec.options })),
         Object.fromEntries(sections.map(sec => [sec.key, sec.value]))
       ),
     [sections]
   );
-  const isSummaryMuted = summaryMuted || hasUnavailableSelections;
+  const isSummaryMuted = summaryMuted || !!paramBlockTip
 
   const aspectSection = useMemo(() => sections.find(s => s.key === ASPECT_RATIO_KEY), [sections]);
   const aspectValue = aspectSection?.value;
@@ -124,16 +126,16 @@ const CombinedParamSelection = ({ nodeId = 'tool', sections, onChange, summaryMu
                 type='button'
                 className={cn(
                   'nodrag inline-flex h-9 max-w-full items-center rounded-lg gap-2',
-                  'border-none hover:bg-white/10 px-3 text-left text-sm text-white/90',
-                  'outline-none transition-colors hover:bg-white/[0.14]',
-                  'focus-visible:ring-2 focus-visible:ring-white/20',
-                  isSummaryMuted && 'text-white/40'
+                  'border-none hover:bg-fill px-3 text-left text-sm text-foreground',
+                  'outline-none transition-colors hover:bg-fill',
+                  'focus-visible:ring-2 focus-visible:ring-outline-focus dark:focus-visible:ring-ring',
+                  isSummaryMuted && 'text-[color:hsl(var(--text-tertiary))]',
                 )}
               >
                 {aspectValue && aspectSelected ? <AspectRatioHint ratio={ratioHintSource(aspectSelected.value, aspectSelected.label)} /> : null}
                 <span className='min-w-0 flex-1 truncate'>{summaryText || '参数'}</span>
                 {enableAudio != null ? (
-                  <span className='inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center text-white/90'>
+                  <span className='inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center text-foreground'>
                     {enableAudio ? <Volume2 size={14} /> : <VolumeOff size={14} />}
                   </span>
                 ) : null}
@@ -143,11 +145,17 @@ const CombinedParamSelection = ({ nodeId = 'tool', sections, onChange, summaryMu
           <PopoverContent
             align='center'
             sideOffset={8}
-            className={cn('w-[450px] max-w-[450px] border border-white/10 bg-[#262626] p-4 text-white shadow-lg')}
+            className={cn('w-[450px] max-w-[450px] border border-outline-default dark:border-border bg-popover p-4 text-foreground shadow-lg')}
             onOpenAutoFocus={e => e.preventDefault()}
           >
             <div className='flex flex-col gap-4'>
               {sections.map(section => {
+                if (section.schema?.type === 'number') {
+                  const { min, max, step } = section.schema
+                  return <NumberSliderControl key={section.key} label={section.label} value={parseDurationValue(section.value)}
+                    min={min} max={max} step={step} labelMuted={!isMediaInputParamValueValid(section.schema, section.value)}
+                    onChange={value => onChange(section.key, value)} />
+                }
                 const isDuration = section.key === DURATION_KEY;
                 const visibleOpts = section.options.filter(opt => shouldShowOptionInDropdown(section.optionMeta, opt.value, section.value));
                 const n = visibleOpts.length;
@@ -172,9 +180,9 @@ const CombinedParamSelection = ({ nodeId = 'tool', sections, onChange, summaryMu
 
                 return (
                   <div key={section.key} className='flex flex-col gap-2'>
-                    <div className={cn('text-sm font-medium', sectionLabelMuted ? 'text-white/40' : 'text-white/65')}>{section.label}</div>
+                    <div className={cn('text-sm font-medium', sectionLabelMuted ? 'text-[color:hsl(var(--text-tertiary))]' : 'text-[color:hsl(var(--text-secondary))]')}>{section.label}</div>
                     <div className='relative flex w-full items-center'>
-                      <div className='nowheel w-full rounded-lg bg-black/25 p-0.5' style={optionGridStyle(n)}>
+                      <div className='nowheel w-full rounded-lg border border-outline-default dark:border-divider bg-segmented-surface p-1' style={optionGridStyle(n)}>
                         {visibleOpts.map(opt => {
                           const selected = section.value === opt.value;
                           const isAspect = section.key === ASPECT_RATIO_KEY;
@@ -185,11 +193,12 @@ const CombinedParamSelection = ({ nodeId = 'tool', sections, onChange, summaryMu
                               key={paramValueLookupKey(opt.value)}
                               type='button'
                               disabled={Boolean(om?.disabled)}
+                              aria-pressed={selected}
                               className={cn(
-                                'nodrag flex min-h-9 items-center justify-center gap-2 rounded-md px-2 py-1.5 text-sm',
-                                'transition-colors hover:bg-white/10',
-                                selected && 'bg-white/[0.15]',
-                                optMuted && 'text-white/40 opacity-80',
+                                'nodrag flex min-h-8 items-center justify-center gap-2 rounded-md px-2 py-1.5 text-sm',
+                                'transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus dark:focus-visible:ring-ring disabled:bg-muted disabled:text-text-placeholder',
+                                selected ? 'bg-segmented-active text-[color:hsl(var(--foreground))] hover:bg-segmented-active shadow-sm' : 'bg-transparent text-[color:hsl(var(--text-secondary))] hover:bg-divider',
+                                optMuted && !om?.disabled && 'opacity-80',
                                 om?.disabled && 'cursor-not-allowed'
                               )}
                               onClick={() => {
@@ -200,7 +209,7 @@ const CombinedParamSelection = ({ nodeId = 'tool', sections, onChange, summaryMu
                               }}
                             >
                               {isAspect ? <AspectRatioHint ratio={ratioHintSource(opt.value, opt.label)} /> : null}
-                              <span className={cn('min-w-0 truncate text-left', optMuted ? 'text-white/40' : 'text-white/95')}>{opt.label}</span>
+                              <span className={cn('min-w-0 truncate text-left', 'text-inherit')}>{opt.label}</span>
                             </button>
                           );
                         })}

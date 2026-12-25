@@ -3,6 +3,7 @@ import type { Node, Edge, Handle } from '@xyflow/react'
 import { v4 as uuidv4 } from 'uuid'
 import setting from '../settings/setting'
 import toolUtil from './toolUtil'
+import { getCanvasExecutionGraph } from './virtualGraph'
 import {
   validateBasicNodesParamsForRun,
   applyCanvasPermissionMigration,
@@ -239,6 +240,7 @@ const analysisModels = (typeObj: any) => {
     const modelObj: any = {
       value: modelField,
       label: modelData.model_name,
+      taskType: modelData.task_type,
       description: modelData.description,
       point: modelData.point,
       sort: modelData.sort,
@@ -284,6 +286,7 @@ const analysisModels = (typeObj: any) => {
           field: paramField,
           label: paramData.label,
           choices: paramData.choices,
+          formal_choices: paramData.formal_choices,
           default: paramData.default,
           cascade: paramData.cascade,
           min: paramData.min,
@@ -772,6 +775,7 @@ const creatGroupNode = (range: PositionRange) => {
 
 // 获取当前连线内容以及对应的连线id
 const getSourceMap = (nodes: Node[], edges: Edge[], nodeId: string) => {
+  ({ nodes, edges } = getCanvasExecutionGraph(nodes, edges))
   const sourceMap: SoureMapItem[] = []
   const images: ImageMapItem[] = []
   const videos: VideoMapItem[] = []
@@ -1164,22 +1168,23 @@ const compatibilityCanvas = (nodes: Node[], edges: Edge[]) => {
   nodes.forEach((item) => {
     const params: any = item.data.params
     const seniorParams: any = params?.seniorParams
-    if (!params) return
+    if (!params || item.data.modelParamsReadOnly === true) return
     const type = item.type
     for (const key in params) {
       if (key == 'prompt') continue
       const value = params[key]
-      const newParamName = transformParams[key]
+      const newParamName = Object.hasOwn(transformParams, key) ? transformParams[key] : undefined
+      const combined = (newParamName === 'resolution' || key === 'resolution') && typeof value === 'string'
+        && /^\d+[pP]\s+\d+(?:\.\d+)?$/.test(value) ? value.split(/\s+/) : undefined
       // 对变更参数名修正
       if (newParamName) {
         delete params[key]
-        params[newParamName] = value
+        if (!Object.hasOwn(params, newParamName)) params[newParamName] = newParamName === 'resolution' && combined ? combined[0] : value
       }
       // 对级联值拆分
-      if (typeof value === 'string' && (value.includes('p ') || value.includes('P '))) {
-        const valueArray = value.split(' ')
-        params.resolution = valueArray[0]
-        params.duration = Number(valueArray[1])
+      if (combined) {
+        if (key === 'resolution' || !Object.hasOwn(params, 'resolution')) params.resolution = combined[0]
+        if (!Object.hasOwn(params, 'duration')) params.duration = Number(combined[1])
       }
     }
     // 针对部分模型做参数兼容
@@ -1204,7 +1209,7 @@ const compatibilityCanvas = (nodes: Node[], edges: Edge[]) => {
       params.model = modelTransformMap[params.model]
     }
     // voice_id字段变更位置
-    if (type == 'audio' && seniorParams.voice_id && !params.voiceId) {
+    if (type == 'audio' && seniorParams?.voice_id && !Object.hasOwn(params, 'voiceId')) {
       params.voiceId = seniorParams.voice_id
     }
   })
@@ -1238,8 +1243,9 @@ const migrateUploadToolChildContentType = (nodes: Node[], edges: Edge[]) => {
 /** 与 processNodes 相同链路，额外返回是否发生过订阅模型替换（用于 toast） */
 const processNodesWithMigration = (nodes: Node[], edges: Edge[], migration?: ProcessNodesMigrationInput | null) => {
   const validNodes = filterCanvas(nodes)
-  let next = compatibilityCanvas(validNodes, edges)
-  next = migrateUploadToolChildContentType(next, edges)
+  const inputEdges = getCanvasExecutionGraph(validNodes, edges).edges
+  let next = compatibilityCanvas(validNodes, inputEdges)
+  next = migrateUploadToolChildContentType(next, inputEdges)
   let replacedSubscriptionModel = false
   if (migration) {
     const r = applyCanvasPermissionMigration(next, migration.modelNodePermission ?? null, migration.subscriptionFallbackMap ?? {})

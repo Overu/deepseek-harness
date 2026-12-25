@@ -1,6 +1,6 @@
 # Canvas Web 直接依赖清单
 
-版本取自旧项目提交 `28a2df99725b204f8f8d9fc5e240d7d368525d01` 的 `pnpm-lock.yaml`。本表仅列直接依赖；完整传递依赖以本项目锁文件为准。
+清单以旧项目提交 `28a2df99725b204f8f8d9fc5e240d7d368525d01` 为起点。原生文本编辑器使用当前 [package.json](package.json) 中的 TipTap 和 ProseMirror 版本。完整传递依赖以工作区锁文件为准。
 
 | 包 | 版本 | 包声明许可 | 用途 |
 | --- | --- | --- | --- |
@@ -14,6 +14,8 @@
 | @ffmpeg/util | 0.12.2 | MIT | 运行 |
 | @fingerprintjs/fingerprintjs | 5.0.1 | MIT | 运行 |
 | @hookform/resolvers | 5.2.2 | MIT | 运行 |
+| @insight/director-desk | 0.1.1 | Apache-2.0 | 运行，本地压缩包 |
+| @insight/video-editor | 0.2.7 | UNLICENSED | 运行，本地压缩包 |
 | @radix-ui/react-alert-dialog | 1.1.15 | MIT | 运行 |
 | @radix-ui/react-avatar | 1.1.11 | MIT | 运行 |
 | @radix-ui/react-checkbox | 1.3.3 | MIT | 运行 |
@@ -32,6 +34,8 @@
 | @radix-ui/react-tooltip | 1.2.8 | MIT | 运行 |
 | @tanstack/react-query | 5.85.5 | MIT | 运行 |
 | @tanstack/react-router | 1.131.27 | MIT | 运行 |
+| @tiptap/extension-table | 3.14.0 | MIT | 运行 |
+| @tiptap/pm | 3.32.0 | MIT | 运行 |
 | @tiptap/react | 3.14.0 | MIT | 运行 |
 | @tiptap/starter-kit | 3.14.0 | MIT | 运行 |
 | @xyflow/react | 12.8.4 | MIT | 运行 |
@@ -53,7 +57,7 @@
 | prosemirror-dropcursor | 1.8.2 | MIT | 运行 |
 | prosemirror-history | 1.5.0 | MIT | 运行 |
 | prosemirror-keymap | 1.2.3 | MIT | 运行 |
-| prosemirror-model | 1.25.4 | MIT | 运行 |
+| prosemirror-model | 1.25.12 | MIT | 运行 |
 | prosemirror-state | 1.4.4 | MIT | 运行 |
 | prosemirror-view | 1.41.6 | MIT | 运行 |
 | qrcode.react | 4.2.0 | ISC | 运行 |
@@ -87,3 +91,4 @@
 | typescript | 5.8.3 | Apache-2.0 | 构建 |
 | vite | 7.1.3 | MIT | 构建 |
 | vite-plugin-svgr | 4.5.0 | MIT | 构建 |
+| vite-plugin-wasm | 3.6.0 | MIT | 构建 |

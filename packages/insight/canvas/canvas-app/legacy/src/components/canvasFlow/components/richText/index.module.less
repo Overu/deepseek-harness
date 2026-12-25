@@ -26,7 +26,10 @@
 
 .richTextContent {
   color: #ffffff;
+  max-width: 100%;
   word-break: break-word;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 
   p {
     font-size: 14px;
@@ -105,6 +108,33 @@
     }
   }
 
+  table {
+    border-collapse: collapse;
+    table-layout: fixed;
+    width: 100%;
+    margin: 6px 0;
+  }
+
+  th,
+  td {
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    padding: 5px 7px;
+    vertical-align: top;
+    overflow-wrap: anywhere;
+
+    &:not([align]) {
+      text-align: left;
+    }
+  }
+
+  th {
+    background-color: rgba(255, 255, 255, 0.08);
+
+    p {
+      font-weight: 600;
+    }
+  }
+
   hr {
     border: none;
     border-top: 1px solid rgba(255, 255, 255, 0.25);
@@ -114,5 +144,6 @@
   :global(.ProseMirror) {
     outline: none !important;
     min-height: 100%;
+    max-width: 100%;
   }
 }

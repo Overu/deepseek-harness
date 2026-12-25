@@ -1,6 +1,7 @@
 import { Handle, NodeToolbar, Position, NodeResizer, useUpdateNodeInternals } from '@xyflow/react';
 import PromptModel from './ImagePromptModel';
 import NodeOperation from '../../components/nodeControl/NodeOperation';
+import { useMediaResults } from '../../components/nodeControl/useMediaResults'
 import ProductList from '../../components/nodeControl/ProductList';
 import UploadModal from '../../components/uploadControl/UploadModal';
 import UploadContent from '../../components/nodeControl/UploadContent';
@@ -17,10 +18,13 @@ import { isNonGenerativeMedia } from '../../utils/type';
 import { ChevronRight, ChevronLeft } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import styles from './index.module.less';
+import { isCanvasGifUrl, readCanvasNodePsdPreview } from '@/utils/imageLayerPsd'
 import { isSvgImageUrl } from '@/utils';
 import CanvasAssetPreview from '../../components/CanvasAssetPreview';
 import ReadOnlyPromptGuard from '../../components/promptControl/ReadOnlyPromptGuard';
 import { useImageLocalPreview, type UploadSuccessMeta } from './useImageLocalPreview';
+import { runGridCrop } from '../../../../../../src/collaboration/gridCrop'
+import { collaborationMessage } from '../../../../../../src/collaboration/error-message'
 import GridCropMenu from './GridCropMenu';
 import { cropAndUploadGridImage, isGridCropAbortError } from './gridCropImage';
 import { buildGridCropNodes } from './gridCropNodes';
@@ -29,6 +33,7 @@ import { addAssetList } from '@/api/asset';
 
 import { applyMediaModelTypeChange } from '../../utils/mediaNodeModelUtil';
 import { calculateAspectRatioNodeDimensions } from '../../utils/mediaDimensions';
+import { getCanvasViewBinding } from '../../../../../../src/canvas-service-binding'
 
 const nodeType = 'image';
 // [media-node-model-unification] modelType 切换保留参数；同系列则同步切 model
@@ -110,12 +115,23 @@ const ImageNode = (props: any) => {
   const canvasId = useFlowStore(state => state.canvasId);
   const { updateNode, updateNodeData } = useFlowStore(state => state.actions);
   const modelNodePermission = useFlowStore(state => state.modelNodePermission);
-  const { handleCopy, handleDelete, handleEdit, handleChangePrompt, handleChangeTitleStyle, handleAddNextNode } = useNodeOperations(id, data);
+  const {
+    handleCopy,
+    handleDelete,
+    handleEdit,
+    handleChangePrompt,
+    handleChangeTitleStyle,
+    handleAddNextNode,
+    handleNativeSelectChange,
+    handleCascadeChange: handleNativeCascadeChange,
+  } = useNodeOperations(id, data)
+  const collaboration = getCanvasViewBinding()?.collaboration
   const { isExcute, handleSend } = useHandleSend(id, setIsSingleExcute);
   useNodeResizeObserver(nodeRef, id, updateNodeInternals);
 
-  const currentUrl = displayValue ?? value;
-  const remoteUrl = currentUrl;
+  const psd = useMemo(() => readCanvasNodePsdPreview(data), [data])
+  const currentUrl = psd?.coverUrl ?? (collaboration ? value : displayValue ?? value)
+  const remoteUrl = psd ? psd.coverUrl : currentUrl
   const { localPreviewSrc, remoteSrc, remoteStatus, remoteAttempt, measureSrc, setLocalPreviewFromMeta, onRemoteLoad, onRemoteError } = useImageLocalPreview({
     remoteUrl,
     enabled: true,
@@ -130,26 +146,30 @@ const ImageNode = (props: any) => {
     return height || defaultHeight;
   }, [height]);
 
-  const otherProduct = useMemo(() => {
-    const current = displayValue ?? value;
-    return displayProduct.filter((item: productItem) => item.value !== current);
-  }, [displayProduct, displayValue, value]);
-
-  const previewUrls = useMemo(() => {
-    if (displayProduct.length > 0) {
-      return displayProduct.map((item: productItem) => item.value);
-    }
-    return [displayValue ?? value];
-  }, [displayProduct, displayValue, value]);
+  const { otherProduct, previewUrls, canSet, handleSet } = useMediaResults(
+    id,
+    currentUrl,
+    collaboration ? product : displayProduct,
+    contentType,
+    (url, results) => {
+      setDisplayValue(url)
+      setDisplayProduct(results)
+      updateNodeData(id, { ...data, value: url, product: results })
+    })
 
   const promptModalVisible = useMemo(() => {
     return !isSelection && selected && !isNonGenerativeMedia(contentType);
   }, [isSelection, selected, contentType]);
 
   // NodeResizer / NodeOperation 共用显隐：单选且未在编辑标题时显示；只读预览不展示操作栏与缩放
-  const nodeControlVisible = useTopNodeToolbarVisible(!focus && !isSelection && selected);
+  const nodeControlVisible = useTopNodeToolbarVisible(!focus && !isSelection && selected, id)
   const isSvgImage = useMemo(() => isSvgImageUrl(currentUrl || ''), [currentUrl]);
-  const hasMultipleProduct = displayProduct.length > 1;
+  const formatBadge = useMemo(() => {
+    if (psd) return 'PSD'
+    if (isSvgImage) return 'SVG'
+    if (isCanvasGifUrl(currentUrl)) return 'GIF'
+  }, [psd, isSvgImage, currentUrl])
+  const hasMultipleProduct = !psd && previewUrls.length > 1
 
   useEffect(
     () => () => {
@@ -161,7 +181,7 @@ const ImageNode = (props: any) => {
   const prevImageCountRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!promptModalVisible) {
+    if (collaboration || !promptModalVisible) {
       prevImageCountRef.current = null;
       return;
     }
@@ -182,7 +202,7 @@ const ImageNode = (props: any) => {
       const newPrompt = clearTemplatesByValue(params.prompt, images.length);
       const newModelType = transformImageType(imageTypeCount)
       const mismatch = getImageModelTypeMismatchReason(String(params.modelType || ''), imageTypeCount)
-      const switchModel = mismatch && newModelType !== params.modelType;
+      const switchModel = nodeData.modelParamsReadOnly !== true && mismatch && newModelType !== params.modelType
       if (!switchModel && newPrompt === params.prompt) return;
 
       let nextParams = { ...params };
@@ -198,7 +218,7 @@ const ImageNode = (props: any) => {
     return useFlowStore.subscribe((state, prev) => {
       if (state.nodes !== prev.nodes || state.edges !== prev.edges) syncInputMedia();
     });
-  }, [promptModalVisible, id]);
+  }, [promptModalVisible, id, collaboration])
 
   useEffect(() => {
     setDisplayValue(value);
@@ -215,20 +235,21 @@ const ImageNode = (props: any) => {
   }, [status]);
 
   useEffect(() => {
-    if (!displayValue || tempFile) {
+    if (!remoteUrl || tempFile) {
       setShouldLoadImage(false);
       return;
     }
 
     if (shouldLoadImage) return;
 
+    if (selected) {
+      setShouldLoadImage(true)
+      return
+    }
+
     let cancelPendingLoad: (() => void) | undefined;
     const queueImageLoad = () => {
       if (cancelPendingLoad) return;
-      if (selected) {
-        setShouldLoadImage(true);
-        return;
-      }
       cancelPendingLoad = requestImageLoad(() => setShouldLoadImage(true));
     };
 
@@ -255,7 +276,7 @@ const ImageNode = (props: any) => {
       observer.disconnect();
       cancelPendingLoad?.();
     };
-  }, [displayValue, selected, tempFile, shouldLoadImage]);
+  }, [remoteUrl, selected, tempFile, shouldLoadImage])
 
   useEffect(() => {
     // 单点执行时自动展开所有生成物
@@ -294,6 +315,8 @@ const ImageNode = (props: any) => {
   };
 
   const handleSelectChange = (key: string, value: string | number | boolean) => {
+    if (data.modelParamsReadOnly === true) return
+    if (collaboration) return handleNativeSelectChange(key, value)
     let params = { ...data.params };
     if (key === 'modelType') {
       params = applyMediaModelTypeChange(modelsMap, nodeType, String(value), data.params);
@@ -311,6 +334,8 @@ const ImageNode = (props: any) => {
   };
 
   const handleCascadeChange = (changeParams: Record<string, string>) => {
+    if (data.modelParamsReadOnly === true) return
+    if (collaboration) return handleNativeCascadeChange(changeParams)
     updateNodeParams({ ...data.params, ...changeParams });
   };
 
@@ -331,22 +356,6 @@ const ImageNode = (props: any) => {
     setModalVisible(true);
   };
 
-  const handleSet = (url: string) => {
-    setDisplayValue(url);
-    let newProduct = [...(product ?? [])];
-    const index = newProduct.findIndex(item => item.value === url);
-    if (index !== -1) {
-      const [movedItem] = newProduct.splice(index, 1);
-      newProduct = [movedItem, ...newProduct];
-    }
-    setDisplayProduct(newProduct);
-    updateNodeData(id, {
-      ...data,
-      value: url,
-      product: newProduct,
-    });
-  };
-
   const toggoleProduct = () => {
     setShowProduct(!showProduct);
   };
@@ -361,7 +370,7 @@ const ImageNode = (props: any) => {
       toast.error('SVG 图片暂不支持宫格裁切');
       return;
     }
-    if (useFlowStore.getState().readOnly) return;
+    if (!collaboration && useFlowStore.getState().readOnly) return
 
     const sourceUrl = currentUrl;
     const controller = new AbortController();
@@ -370,6 +379,11 @@ const ImageNode = (props: any) => {
     setIsGridCropping(true);
 
     try {
+      if (collaboration) {
+        await runGridCrop(collaboration, id, sourceUrl, columns, rows, controller.signal)
+        toast.success(`已生成 ${columns * rows} 张裁切图片`)
+        return
+      }
       const crops = await cropAndUploadGridImage({
         url: sourceUrl,
         sourceNodeId: id,
@@ -398,7 +412,7 @@ const ImageNode = (props: any) => {
     } catch (error) {
       controller.abort();
       if (!isGridCropAbortError(error)) {
-        toast.error(error instanceof Error ? error.message : '宫格裁切失败，请重试');
+        toast.error(collaborationMessage(error))
       }
     } finally {
       if (gridCropAbortControllerRef.current === controller) {
@@ -415,14 +429,18 @@ const ImageNode = (props: any) => {
         minWidth={value ? minWidth : defaultWidth}
         minHeight={minHeight}
         keepAspectRatio={true}
-        isVisible={nodeControlVisible && data.dimensionMeta?.status !== 'pending'}
+        isVisible={nodeControlVisible && !collaboration && data.dimensionMeta?.status !== 'pending'}
       />
       {handlers.map((item: Handler) => {
         return <Handle type={item.type} position={item.position} id={item.id} style={item.style} key={item.id} />;
       })}
-      {displayValue && !tempFile ? (
+      {currentUrl && !tempFile ? (
         <div className='relative border border-white/25 rounded-2xl w-full h-full'>
-          {shouldLoadImage ? (
+          {psd && !psd.coverUrl ? (
+            <button type='button' className='nodrag h-full w-full rounded-2xl bg-[#262626] text-white' onClick={() => setPreviewVisible(true)}>
+              预览 PSD
+            </button>
+          ) : shouldLoadImage ? (
             <>
               <div className='absolute inset-0 rounded-2xl bg-[#262626]' />
               {localPreviewSrc && remoteStatus !== 'ready' ? (
@@ -438,7 +456,7 @@ const ImageNode = (props: any) => {
                 <img
                   key={`${remoteSrc}:${remoteAttempt}`}
                   src={remoteSrc}
-                  loading='lazy'
+                  loading={selected ? 'eager' : 'lazy'}
                   decoding='async'
                   draggable={false}
                   onLoad={onRemoteLoad}
@@ -451,29 +469,29 @@ const ImageNode = (props: any) => {
           ) : (
             <div className='rounded-2xl w-full h-full bg-[#262626]' />
           )}
-          {isSvgImage ? (
+          {formatBadge ? (
             <div
               className={`absolute top-2 bg-black/45 text-white text-xs rounded-md px-2 h-6 flex items-center justify-center pointer-events-none ${
                 hasMultipleProduct ? 'right-[5.5rem]' : 'right-2'
               }`}
               style={{ transform: `scale(${buttonScale})`, transformOrigin: 'top right' }}
             >
-              SVG
+              {formatBadge}
             </div>
           ) : null}
           {hasMultipleProduct ? (
             <div
-              className='absolute top-2 right-2 bg-black/45 text-white text-sm rounded-lg cursor-pointer w-20 h-8 flex items-center justify-center gap-2'
+              className='nodrag absolute top-2 right-2 bg-black/45 text-white text-sm rounded-lg cursor-pointer w-20 h-8 flex items-center justify-center gap-2'
               onClick={toggoleProduct}
               style={{ transform: `scale(${buttonScale})`, transformOrigin: 'top right' }}
             >
               <div>{showProduct ? '收起' : '展开'}</div>
-              <div>{displayProduct.length}</div>
+              <div>{previewUrls.length}</div>
               {showProduct ? <ChevronLeft size={14}></ChevronLeft> : <ChevronRight size={14}></ChevronRight>}
             </div>
           ) : null}
-          {showProduct && (
-            <ProductList type={nodeType} width={actualWidth} height={actualHeight} list={otherProduct} previewUrls={previewUrls} nodeId={id} onSet={handleSet}></ProductList>
+          {hasMultipleProduct && showProduct && (
+            <ProductList type={nodeType} width={actualWidth} height={actualHeight} list={otherProduct} previewUrls={previewUrls} nodeId={id} canSet={canSet && status !== 'running'} onSet={handleSet}></ProductList>
           )}
         </div>
       ) : (
@@ -483,6 +501,7 @@ const ImageNode = (props: any) => {
       )}
       <NodeTitle
         name={title}
+        nodeId={id}
         nodeType={nodeType}
         selected={selected}
         titleStyle={titleStyle}
@@ -498,15 +517,18 @@ const ImageNode = (props: any) => {
             type={nodeType}
             nodeId={id}
             url={currentUrl}
+            onPreview={() => setPreviewVisible(true)}
             status={status}
             previewUrls={previewUrls}
+            downloadFileInfo={psd ? { url: psd.fileUrl, filename: `${title?.trim().replace(/[<>:"/\\|?*]/g, '_').replace(/\.psd$/i, '') || '图像分层'}.psd` } : undefined}
+            showTools={!psd || !!psd.coverUrl}
             contentType={contentType}
             onAddNextTool={toolType => {
               if (toolType === 'gridCrop') return;
               handleAddNextNode(nodeType, toolType, position);
             }}
             renderToolItem={(tool, disabled) =>
-              tool.type === 'gridCrop' ? <GridCropMenu tool={tool} onSelect={handleGridCropSelect} disabled={disabled || isGridCropping} loading={isGridCropping} /> : undefined
+              tool.type === 'gridCrop' ? <GridCropMenu tool={tool} onSelect={handleGridCropSelect} disabled={disabled || isGridCropping || status === 'running' || isSvgImage || !!psd} loading={isGridCropping} /> : undefined
             }
             onUpload={() => handleOpenModal('all')}
             onCopy={handleCopy}
@@ -516,7 +538,7 @@ const ImageNode = (props: any) => {
       )}
       {promptModalVisible && (
         <NodeToolbar isVisible={promptModalVisible} position={Position.Bottom} align='center'>
-          <ReadOnlyPromptGuard>
+          <ReadOnlyPromptGuard nodeId={id}>
             <PromptModel
               isExcute={isExcute}
               status={status}
@@ -529,7 +551,7 @@ const ImageNode = (props: any) => {
           </ReadOnlyPromptGuard>
         </NodeToolbar>
       )}
-      {modalVisible &&
+      {!collaboration && modalVisible &&
         createPortal(
           <UploadModal
             accept={nodeType}
@@ -542,7 +564,17 @@ const ImageNode = (props: any) => {
           ></UploadModal>,
           document.body
         )}
-      {previewVisible && createPortal(<CanvasAssetPreview visible={previewVisible} nodeId={id} urls={previewUrls} onClose={() => setPreviewVisible(false)} />, document.body)}
+      {previewVisible &&
+        createPortal(
+          <CanvasAssetPreview
+            psd={psd}
+            visible={previewVisible}
+            nodeId={id}
+            urls={previewUrls}
+            onClose={() => setPreviewVisible(false)}
+          />,
+          document.body,
+        )}
     </div>
   );
 };

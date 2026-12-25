@@ -1,27 +1,23 @@
-import { LoaderCircle, Play, Copy, CloudSync, Workflow, Trash2, Download } from 'lucide-react';
+import { LoaderCircle, Play, CloudSync, Workflow } from 'lucide-react'
 import type { Node as FlowNode } from '@xyflow/react';
 import hooks from '../../hooks';
 import setting from '../../settings/setting';
-import toolUtil from '../../utils/toolUtil';
+import { SelectionActions, selectionToolbarClass } from './SelectionActions'
+import { getNonDeletableNodeIds } from '../../../../../../src/canvas-node-protection'
 import styles from '../index.module.less';
 import pointImage from '@/assets/images/point.png';
 import { toast } from 'sonner';
 import { useFlowStore } from '@/store/flowStore';
 import { usePointStore } from '@/store/pointStore';
-import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from '@/components/ui/tooltip';
 import { useState, useMemo, type ComponentProps } from 'react';
 import { AssetCollectionModal } from '@/components/Asset/AssetCreate';
 import { openDialog } from '@/components/globalDialog';
 import CreatePersonalWorkflowDialog from '../personalWorkflow/CreatePersonalWorkflowDialog';
 import { buildPersonalWorkflowSubgraph } from '../../utils/personalWorkflow';
-import { cn } from '@/lib/utils';
 import Dialog from '../common/Dialog';
-import LayoutMenu from './LayoutMenu';
-import { downloadFile, downloadFilesAsZip } from '@/utils';
 
 const { useGroupPointCaculate, useDeleteSelection } = hooks;
 const { getImageNodeType, getVideoNodeType } = setting;
-const { collectDownloadableMediaNodes } = toolUtil;
 
 interface SelectionOperationProps {
   selectedNodes: FlowNode[] | undefined;
@@ -41,10 +37,6 @@ const SelectionOperation = ({ selectedNodes, onGroup, onExcuteSuccess }: Selecti
   const [isExecuting, setIsExecuting] = useState(false);
   // 创建资产弹窗显隐
   const [showAssetCreate, setShowAssetCreate] = useState(false);
-  const [downloading, setDownloading] = useState(false);
-
-  const mediaFiles = useMemo(() => collectDownloadableMediaNodes(selectedNodes || []), [selectedNodes]);
-
   const assets = useMemo<ComponentProps<typeof AssetCollectionModal>['assets']>(() => {
     const getUrl = getImageNodeType.concat(getVideoNodeType).concat(['audio']);
     return (
@@ -123,53 +115,15 @@ const SelectionOperation = ({ selectedNodes, onGroup, onExcuteSuccess }: Selecti
     deleteSelection({ nodes: selectedNodes });
   };
 
-  const handleDownload = async () => {
-    if (downloading || mediaFiles.length === 0) return;
-    try {
-      setDownloading(true);
-      if (mediaFiles.length === 1) {
-        await downloadFile(mediaFiles[0].url, mediaFiles[0].filename);
-      } else {
-        await downloadFilesAsZip(mediaFiles);
-      }
-    } finally {
-      setDownloading(false);
-    }
-  };
-
-  const operationBtnClass = 'flex items-center justify-center rounded-lg transition-colors hover:bg-white/10';
-
-  const actions = [
-    {
-      key: 'download',
-      label: '下载',
-      icon: downloading ? LoaderCircle : Download,
-      onClick: handleDownload,
-      show: mediaFiles.length > 0,
-      className: downloading ? 'pointer-events-none opacity-50' : undefined,
-      iconClassName: downloading ? 'animate-spin' : undefined,
-    },
-    {
-      key: 'copy',
-      label: '复制',
-      icon: Copy,
-      onClick: handleCopy,
-      show: true,
-    },
-    {
-      key: 'delete',
-      label: '删除',
-      icon: Trash2,
-      onClick: handleDelete,
-      show: true,
-      className: 'text-red-400 hover:bg-red-500/20',
-    },
-  ];
+  const protectedSelection = useFlowStore((state) => {
+    const ids = getNonDeletableNodeIds(state.nodes, state.edges)
+    return selectedNodes?.some(node => ids.has(node.id))
+  })
 
   return (
-    <div className='flex items-center gap-1 border-2 rounded-[10px] p-1 bg-[#262626] border-black/25 text-white' onDoubleClick={e => e.stopPropagation()}>
+    <div className={selectionToolbarClass} onDoubleClick={e => e.stopPropagation()}>
       <div className={styles.excute_btn} onClick={handleExcute}>
-        <div className='absolute w-full h-full top-0 left-0 rounded-lg bg-black/20 duration-200 hover:bg-black/0'></div>
+        <div className='absolute w-full h-full top-0 left-0 rounded-lg bg-fill duration-200 hover:bg-fill'></div>
         <div className='flex items-center gap-1'>
           <Play size={16} fill='white'></Play>
           <div className='text-sm'>开始执行</div>
@@ -179,42 +133,20 @@ const SelectionOperation = ({ selectedNodes, onGroup, onExcuteSuccess }: Selecti
           {pointLoading ? <LoaderCircle size={14} className='animate-spin' /> : <div>{caculatePoint}</div>}
         </div>
       </div>
-      <div onClick={handleCreateAsset} className='flex items-center gap-1.5 h-8 px-3 cursor-pointer rounded-lg hover:bg-white/10 transition-colors text-sm text-white'>
+      <div onClick={handleCreateAsset} className='flex items-center gap-1.5 h-8 px-3 cursor-pointer rounded-lg hover:bg-fill transition-colors text-sm text-foreground'>
         <CloudSync size={18} className='shrink-0' />
         <span>创建资产</span>
       </div>
       <button
         type='button'
         onClick={handleCreateWorkflow}
-        className='flex h-8 items-center gap-1.5 rounded-lg px-3 text-sm text-white transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60'
+        className='flex h-8 items-center gap-1.5 rounded-lg px-3 text-sm text-foreground transition-colors hover:bg-fill focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60'
       >
         <Workflow size={18} className='shrink-0' />
         <span>创建工作流</span>
       </button>
-      <div className='text-sm w-11 h-8 leading-8 text-center cursor-pointer rounded-lg hover:bg-white/10' onClick={onGroup}>
-        组合
-      </div>
-      <LayoutMenu nodes={selectedNodes} />
-      <TooltipProvider>
-        {actions.map(action => {
-          if (!action.show) return null;
-
-          const Icon = action.icon;
-
-          return (
-            <Tooltip key={action.key}>
-              <TooltipTrigger asChild>
-                <div onClick={action.onClick} className={cn('h-8 w-8 cursor-pointer', operationBtnClass, action.className)}>
-                  <Icon size={20} className={action.iconClassName} />
-                </div>
-              </TooltipTrigger>
-              <TooltipContent>
-                <p>{action.label}</p>
-              </TooltipContent>
-            </Tooltip>
-          );
-        })}
-      </TooltipProvider>
+      <SelectionActions nodes={selectedNodes ?? []} onGroup={onGroup} onCopy={handleCopy}
+        onDelete={protectedSelection ? undefined : handleDelete} />
       {showAssetCreate && <AssetCollectionModal assets={assets} canvasId={canvasId} onClose={() => setShowAssetCreate(false)} />}
       <Dialog confirmDialog={confirmDialog} closeConfirmDialog={closeConfirmDialog} />
     </div>

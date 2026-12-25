@@ -1,5 +1,6 @@
 import type { Node } from '@xyflow/react'
 import type { useFlowStore } from '../legacy/src/store/flowStore'
+import { getCanvasExecutionGraph, isVirtualNode } from '../legacy/src/components/canvasFlow/utils/virtualGraph'
 import { getAgentNodeGeometry } from './agent-node-placement'
 import util, { applyEmptyMediaNodeDimensions, type SelectParam } from '../legacy/src/components/canvasFlow/utils/util'
 import { buildMediaNodeParamState, isMediaParamValueUnavailable, isMediaInputParamValueValid, validateMediaNodesForRun,
@@ -106,6 +107,7 @@ export function resolveAgentNodePatch(state: AgentNodeState, node: Node, input: 
 } {
   if (!state.nodes.some(item => item.id === node.id)) throw new CanvasAgentError('NODE_NOT_FOUND', '目标节点已不存在')
   const changes = parseNodeChanges(input)
+  if (node.data.modelParamsReadOnly === true && changes.params !== undefined) throw new CanvasAgentError('READ_ONLY', '模型参数只读')
   const ordinary = STANDARD_NODE_TYPES.some(type => type === node.type)
   const sourceOnly = isNonGenerativeMedia(String(node.data.type ?? ''))
   if (!ordinary || (sourceOnly && (node.type === 'text' || Object.keys(changes).some(key => key !== 'title')))) {
@@ -201,6 +203,8 @@ export function getAgentGenerationCounts(state: AgentNodeState, node: Node): Gen
 
 /** Same prompt/input-mode prerequisites used by native PromptModel panels, without mounting them. */
 export function validateAgentRunInputs(state: AgentNodeState, node: Node): void {
+  if (isVirtualNode(node)) throw new CanvasAgentError('UNSUPPORTED_NODE', '虚拟节点无法执行')
+  state = { ...state, ...getCanvasExecutionGraph(state.nodes, state.edges) }
   if (node.type === 'audio') {
     if (!canRunAgentGeneration(node)) throw new CanvasAgentError('UNSUPPORTED_NODE', '音频生成仅支持普通配音、文生音乐或音乐参考节点')
     validateAgentAudioParams(state, node)

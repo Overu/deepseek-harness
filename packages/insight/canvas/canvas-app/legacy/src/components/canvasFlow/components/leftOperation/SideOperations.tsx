@@ -1,5 +1,6 @@
 import { lazy, Suspense, useState, useEffect } from 'react';
 import { History, Layers } from 'lucide-react'; // 添加Settings图标
+import { graphCopy } from '../../collaborationGraphCopy'
 import styles from '../index.module.less';
 import { CANVAS_ONBOARDING_TARGETS } from '../../onboarding';
 
@@ -15,6 +16,7 @@ export type SideOperationsPosition = 'left' | 'right';
 interface SideOperationsProps {
   className?: string;
   position?: SideOperationsPosition;
+  basicOnly?: boolean
   onAddContent?: (type: string) => void;
   onAddHistory?: (items: AddToCanvasItem[]) => void;
 }
@@ -35,7 +37,7 @@ interface SubMenuItem {
   className: string;
 }
 
-const SideOperations: React.FC<SideOperationsProps> = ({ onAddContent, onAddHistory, className, position }) => {
+const SideOperations: React.FC<SideOperationsProps> = ({ onAddContent, onAddHistory, className, position, basicOnly }) => {
   const isRight = position !== undefined ? position === 'right' : !className?.includes('left-');
   const subMenuPositionClass = isRight ? 'right-16' : 'left-16';
   const [hoveredItem, setHoveredItem] = useState<'add' | 'history' | 'template' | 'tool' | null>(null);
@@ -71,6 +73,7 @@ const SideOperations: React.FC<SideOperationsProps> = ({ onAddContent, onAddHist
   // 处理二级菜单选项点击
   const handleContentSelect = (type: string) => {
     if (onAddContent) {
+      if (basicOnly) setIsMenuVisible(false)
       onAddContent(type);
     }
   };
@@ -101,7 +104,7 @@ const SideOperations: React.FC<SideOperationsProps> = ({ onAddContent, onAddHist
     },
     {
       id: 'template',
-      component: isMenuVisible && hoveredItem === 'template' ? <TemplateList /> : null,
+      component: isMenuVisible && hoveredItem === 'template' ? <TemplateList collaborative={basicOnly} /> : null,
       className: `side-operations-menu absolute ${subMenuPositionClass} top-[-200px]`,
     },
   ];
@@ -176,6 +179,10 @@ const SideOperations: React.FC<SideOperationsProps> = ({ onAddContent, onAddHist
             .map(item => (
               <button
                 key={item.id}
+                aria-label={item.id === 'add' ? graphCopy.add : item.id === 'tool' ? '工具节点' : item.id === 'history' ? '素材历史' : '模板'}
+                aria-expanded={basicOnly ? isMenuVisible : undefined}
+                onClick={basicOnly ? () => handleItemHover(item.id) : undefined}
+                onKeyDown={(event) => { if (basicOnly && event.key === 'Escape') setIsMenuVisible(false) }}
                 data-onboarding-target={item.onboardingTarget}
                 className={item.className || 'w-12 h-12 flex items-center justify-center rounded-lg hover:bg-white/10 transition-colors duration-200'}
                 onMouseEnter={() => handleItemHover(item.id)}
@@ -193,6 +200,7 @@ const SideOperations: React.FC<SideOperationsProps> = ({ onAddContent, onAddHist
                 key={menu.id}
                 className={menu.className}
                 style={{
+                  ...(basicOnly && { top: '50%', transform: 'translateY(-50%)', maxHeight: 'calc(100vh - 8rem)', maxWidth: 'calc(100vw - 6rem)', overflow: 'auto' }),
                   display: isMenuVisible && hoveredItem === menu.id ? 'block' : 'none',
                 }}
               >

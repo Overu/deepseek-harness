@@ -25,7 +25,10 @@ export class EditorEngine {
     this.canvasManager = new CanvasManager(options, this.eventBus);
     this.pluginManager = new PluginManager();
 
-    // ✅ 提前注册插件
+    this.registerPlugins()
+  }
+
+  private registerPlugins(): void {
     this.pluginManager.register(new WorkspacePlugin(this));
     this.pluginManager.register(new AlignmentGuidesPlugin());
     this.pluginManager.register(new HistoryPlugin(this));
@@ -43,6 +46,7 @@ export class EditorEngine {
   }
 
   public init(canvasEl: HTMLCanvasElement): void {
+    if (!this.pluginManager.getAll().length) this.registerPlugins()
     this.canvasManager.init(canvasEl);
     this.initPlugins();
   }
@@ -137,8 +141,8 @@ export class EditorEngine {
   }
 
   public dispose(): void {
+    this.pluginManager.destroyAll()
     this.canvasManager.dispose();
-    this.pluginManager.destroyAll();
     this.eventBus.clear();
     performanceMonitor.clear();
     // Ideally we might want to clear the singleton instance if we want to allow re-creation,

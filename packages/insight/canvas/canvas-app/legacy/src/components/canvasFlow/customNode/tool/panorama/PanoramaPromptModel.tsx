@@ -1,4 +1,4 @@
-import { useCallback, useMemo, memo } from 'react';
+import { useCallback, useMemo, memo, type ReactNode } from 'react'
 import InputParams from '../../../components/promptControl/InputParams';
 import Selection from '../../../components/promptControl/Selection';
 import SendButton from '../../../components/promptControl/SendButton';
@@ -23,6 +23,9 @@ interface PanoramaPromptModelProps {
   onSend: () => void;
   onEnter?: () => void;
   onLeave?: () => void;
+  hideSend?: boolean
+  renderSend?: (allowed: boolean, flush: () => void) => ReactNode
+  readOnlyMediaOrder?: boolean
 }
 
 const PanoramaPromptModel = ({
@@ -36,6 +39,9 @@ const PanoramaPromptModel = ({
   onSend,
   onEnter = () => {},
   onLeave = () => {},
+  hideSend = false,
+  renderSend,
+  readOnlyMediaOrder = false,
 }: PanoramaPromptModelProps) => {
   const { data, id } = props;
   const edges = useFlowStore(state => state.edges);
@@ -45,6 +51,7 @@ const PanoramaPromptModel = ({
   const textValues = useMemo(() => textMap.map(t => t.value), [textMap]);
 
   const { prompt, setPrompt, allowSend, disabledReason, debouncedUpdateValue, flushPrompt } = usePromptModelCommon({
+    nodeId: id,
     nodePrompt: data.params.prompt || '',
     status,
     hasExtraInputs: Boolean(textMap.length || imageMap.length),
@@ -98,7 +105,15 @@ const PanoramaPromptModel = ({
     >
       <div className='w-full min-w-0 [contain:inline-size]'>
         <CustomTabs tabs={PANORAMA_MODEL_TYPE_TABS.map(t => ({ key: t.key, label: t.label }))} activeKey={modelType} onChange={value => onSelectChange('modelType', value)} />
-        <InputParams textMap={textMap} imageMap={[]} mediaMap={mediaInputs} onMediaOrderChange={handleEdgeOrderChange} />
+        <div inert={readOnlyMediaOrder}>
+          <InputParams
+            nodeId={id}
+            textMap={textMap}
+            imageMap={[]}
+            mediaMap={mediaInputs}
+            onMediaOrderChange={handleEdgeOrderChange}
+          />
+        </div>
         {isTextToImage ? (
           <div className='mb-2' onKeyDown={e => e.stopPropagation()}>
             <ProseMirrorEditor
@@ -125,7 +140,16 @@ const PanoramaPromptModel = ({
             showDropdownIcon
           />
         </div>
-        <SendButton isExcute={isExcute} allowSend={canSend} caculatePoint={caculatePoint} pointLoading={pointLoading} onClick={handleSend} disabledReason={sendDisabledReason} />
+        {renderSend
+          ? renderSend(canSend && !isExcute && !sendDisabledReason, flushPrompt)
+          : !hideSend && <SendButton
+            isExcute={isExcute}
+            allowSend={canSend}
+            caculatePoint={caculatePoint}
+            pointLoading={pointLoading}
+            onClick={handleSend}
+            disabledReason={sendDisabledReason}
+          />}
       </div>
     </div>
   );

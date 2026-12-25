@@ -12,6 +12,7 @@ import { ExitConfirmDialog } from './ExitConfirmDialog';
 import { uploadFile } from '@/services/upload/uploadFile';
 
 import { useEditorStore } from '../../store/editorStore';
+import { collaborationMessage } from '../../../../../../src/collaboration/error-message'
 
 const dataURLtoFile = (dataurl: string, filename: string) => {
   const arr = dataurl.split(',');
@@ -33,7 +34,7 @@ export const Header: React.FC = () => {
   const engine = useEditorEngine();
 
   // Get params from store
-  const { onClose, onSuccess, canvasId, nodeId } = useEditorStore(state => state.params);
+  const { onClose, onSuccess, canvasId, nodeId, collaboration } = useEditorStore(state => state.params)
   const isDirty = useEditorStore(state => state.isDirty);
   const markDocumentSaved = useEditorStore(state => state.markDocumentSaved);
   const resetDocumentState = useEditorStore(state => state.resetDocumentState);
@@ -60,11 +61,10 @@ export const Header: React.FC = () => {
     if (!documentState.isDirty || isSaving) return false;
 
     setIsSaving(true);
+    if (collaboration) useEditorStore.setState({ collaborationSaving: true })
 
     const canvas = engine.getCanvas();
     const savedVersion = documentState.documentVersion;
-    const analysis = analyzeCanvasData(canvas);
-    const serializedData = JSON.stringify(analysis.optimizedData);
 
     try {
       const dataUrl = engine.exportImage({
@@ -84,26 +84,36 @@ export const Header: React.FC = () => {
         return false;
       }
 
-      const coverUrl = (await uploadFile(file)).url;
-      await uploadEditorInfo({
-        canvasId: canvasId || '',
-        nodeId: nodeId || '',
-        coverUrl,
-        data: serializedData,
-      });
+      let coverUrl: string
+      if (collaboration) {
+        if (!collaboration.isCurrent()) throw new Error('画布或输入素材已变化，请重新打开编辑器')
+        collaboration.recordActivity()
+        coverUrl = await collaboration.save(file)
+      } else {
+        const analysis = analyzeCanvasData(canvas)
+        coverUrl = (await uploadFile(file)).url
+        await uploadEditorInfo({
+          canvasId: canvasId || '',
+          nodeId: nodeId || '',
+          coverUrl,
+          data: JSON.stringify(analysis.optimizedData),
+        })
+      }
 
       markDocumentSaved(savedVersion);
       const hasNewChanges = useEditorStore.getState().isDirty;
 
       toast.success(hasNewChanges ? '保存成功，仍有未保存的更改' : '保存成功');
       onSuccess?.(coverUrl);
+      if (collaboration && !hasNewChanges) onClose?.()
 
       return !hasNewChanges;
     } catch (error) {
       console.error('Save failed:', error);
-      toast.error('保存失败，请重试');
+      toast.error(collaboration ? collaborationMessage(error) : '保存失败，请重试')
       return false;
     } finally {
+      if (collaboration) useEditorStore.setState({ collaborationSaving: false })
       setIsSaving(false);
     }
   };

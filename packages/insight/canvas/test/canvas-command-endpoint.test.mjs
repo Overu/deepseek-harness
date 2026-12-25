@@ -67,7 +67,7 @@ test('Client passes asset.add to the existing runtime once and returns its exact
   const saved = { status: 'saved', canvasId: '2873', version: '19', affectedNodeIds: ['asset-node'], unchanged: false }
   f.rt.execute = async input => { calls.push(input); return saved }
   await f.endpoint.handle(assetCommand)
-  assert.deepEqual(calls, [{ canvasId: '2873', expectedContextId: 'context', operation: payload }])
+  assert.deepEqual(calls, [{ canvasId: '2873', expectedContextId: 'context', operation: payload, requestId: 'asset', sessionId: 'session' }])
   assert.deepEqual(f.sent.filter(event => event.type === 'canvas.command.ack').map(event => event.phase), ['accepted', 'started', 'settled'])
   assert.deepEqual(f.sent.at(-1).result, saved)
   await f.endpoint.handle(assetCommand)

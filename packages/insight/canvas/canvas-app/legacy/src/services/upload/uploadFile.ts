@@ -12,7 +12,7 @@ export async function uploadFile(file: File, options: UploadOptions = {}): Promi
     throw new UploadError('CANCELLED', '已取消上传');
   }
   const durationPromise = getMediaDurationSeconds(file);
-  const credentials = await getUploadCredentials(file.name);
+  const credentials = await getUploadCredentials(file.name, options.actorUserId, options.canvasId, options.canvasOwnerId)
   if (options.signal?.aborted) {
     throw new UploadError('CANCELLED', '已取消上传');
   }
