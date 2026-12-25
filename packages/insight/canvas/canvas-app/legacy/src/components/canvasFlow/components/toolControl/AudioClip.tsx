@@ -67,7 +67,13 @@ const encodeWavBlob = (buffer: AudioBuffer): Blob => {
   return new Blob([arrayBuffer], { type: 'audio/wav' });
 };
 
-const clipAudioFromUrl = async (sourceUrl: string, startSecond: number, endSecond: number): Promise<Blob> => {
+/** Cut a source audio file locally.
+ * @param sourceUrl - URL of the original audio.
+ * @param startSecond - Start of the selected interval.
+ * @param endSecond - End of the selected interval.
+ * @returns The selected audio as WAV bytes.
+ */
+export const clipAudioFromUrl = async (sourceUrl: string, startSecond: number, endSecond: number): Promise<Blob> => {
   const response = await fetch(sourceUrl);
   if (!response.ok) throw new Error('fetch audio failed');
   const arrayBuffer = await response.arrayBuffer();

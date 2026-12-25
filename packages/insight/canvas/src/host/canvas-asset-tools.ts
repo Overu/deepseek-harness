@@ -81,13 +81,25 @@ export function registerCanvasAssetTools(ctx: Context, bridge: CanvasHostBridge,
       if (signal.aborted) throw new CanvasAgentError('CANCELLED_BEFORE_DISPATCH', '素材导入已取消，尚未执行')
       const identity = await api.getIdentity(signal)
       const target = await bridge.ensureContext(session, args.canvasId, 'edit', request + ':prepare', signal)
-      if (target.readiness.version === null) throw new CanvasAgentError('VERSION_UNAVAILABLE', '画布版本不可用，请先读取核对')
-      if (target.readiness.version !== args.expectedVersion) throw new CanvasAgentError('VERSION_CONFLICT', '画布版本已变化，请先读取核对，不自动替换版本')
+      const verifyTarget = async (step: string) => {
+        if (target.readiness.version === null) throw new CanvasAgentError('VERSION_UNAVAILABLE', '画布版本不可用，请先读取核对')
+        if (target.readiness.version !== args.expectedVersion)
+          throw new CanvasAgentError('VERSION_CONFLICT', '画布版本已变化，请先读取核对，不自动替换版本')
+        const result = await bridge.dispatch(target, request + ':' + step, { action: 'asset.preflight', expectedVersion: args.expectedVersion }, signal)
+        if (result.status === 'rejected') throw new CanvasAgentError(result.error.code, result.error.message)
+        if (result.status !== 'asset_ready' || result.canvasId !== args.canvasId || result.version !== args.expectedVersion)
+          throw new CanvasAgentError('VERSION_CONFLICT', '画布导入能力未确认，请重新读取')
+      }
+      await verifyTarget('preflight')
       const source = await prepareCanvasAssetSource(ctx, bridge, args.source, { ...exec, signal }, request, {
         ...defaultAssetSourceReaders, ...readers })
       if ('needsOutput' in source) return { status: 'needs_input', requestId: request, canvasId: args.canvasId,
         missing: ['source.outputIndex'], message: '来源节点有多个产物，请明确要复用哪一个', outputCount: source.needsOutput }
       prepared = source
+      await verifyTarget('before-import')
+      const currentBeforeImport = await api.getIdentity(signal)
+      if (currentBeforeImport.userId !== identity.userId || desktopGatewayProfile().api !== environment)
+        throw new CanvasAgentError('AUTH_REQUIRED', '桌面账号或环境已变化，本次没有上传素材')
       if (source.input) asset = source.input.mediaType === 'text' ? { status: 'not_applicable' } : {
         url: source.input.url, status: 'reused' }
       else {

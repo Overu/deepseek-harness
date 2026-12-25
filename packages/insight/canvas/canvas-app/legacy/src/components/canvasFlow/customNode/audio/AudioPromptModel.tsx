@@ -1,12 +1,15 @@
+import ModelParamControls from '../../components/promptControl/ModelParamControls'
 import { Textarea } from '@/components/ui/textarea';
 import InputParams from '../../components/promptControl/InputParams';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFlowStore } from '@/store/flowStore';
 import CustomTabs from '../../components/common/CustomTabs';
 import Selection from '../../components/promptControl/Selection';
-import SendButton from '../../components/promptControl/SendButton';
+import CombinedParamSelection from '../../components/promptControl/CombinedParamSelection'
+import { NativePromptSend } from '../../components/promptControl/NativePromptSend'
+import { getCanvasViewBinding } from '../../../../../../src/canvas-service-binding'
 import hooks from '../../hooks';
-import { getModelRow, isBasicNodePermissionBlocked, isModelPermissionEnforced, isModelSelectable } from '../../utils/modelPermission';
+import { getChoiceFlag, getModelRow, isBasicNodePermissionBlocked, isChoiceUsable, isModelPermissionEnforced, isModelSelectable } from '../../utils/modelPermission'
 import util from '../../utils/util';
 import MusicStyleRecommendation from './MusicStyleRecommendation';
 import ToneSelectorButton from './ToneSelectorButton';
@@ -20,15 +23,20 @@ import {
   type MusicCoverAudioNodeParams,
   type MusicGenAudioNodeParams,
 } from './types';
-import { isTTS, isMusicCover, AudioModelType } from './types';
+import { isTTS, isMusicCover, isMusicGen, AudioModelType } from './types'
 import { TtsSeniorParams, CoverSeniorParams, GenSeniorParams } from './SeniorParams';
 import { useAutoResizeHeight } from '@/hooks/useAutoResizeHeight';
 import { transformModelParams, appendStyle } from './utils';
-import { buildMediaModelOptionMeta, classifyMediaModel, collectUnifiedModels, sortModelsCBA, type MediaModelOptionMetaMap } from '../../utils/mediaNodeModelUtil';
+import { buildMediaModelOptionMeta, classifyMediaModel, collectUnifiedModels, getMediaNodeUnavailableParamsTip, sortModelsCBA, type MediaModelOptionMetaMap } from '../../utils/mediaNodeModelUtil'
 
 const { useGetNodeInput, usePromptModelCommon, useNodeCostQuery } = hooks;
 const { getAudioModelTypeMismatchReason, creareDefaultParamsV2 } = util;
 const TTS_IGNORE_CACHED_KEYS: string[] = [];
+const PROMPT_PLACEHOLDER_MAP: Record<AudioModelType, string> = {
+  [AudioModelType.TTS]: '请输入你的指令……',
+  [AudioModelType.MUSIC_GEN]: '请在这里输入你的音乐需求......',
+  [AudioModelType.MUSIC_COVER]: '描述你想要的音乐风格，请输入你的指令……',
+}
 
 interface PromptModelProps {
   isExcute: boolean;
@@ -43,6 +51,7 @@ interface PromptModelProps {
 
 const AudioPromptModel = ({ isExcute, props, status, onChangePrompt, onSelectChange, onSend, onEnter = () => {}, onLeave = () => {} }: PromptModelProps) => {
   const { data, type, id } = props;
+  const collaborative = !!getCanvasViewBinding()?.collaboration
   const params = data.params as AudioNodeParams; // TODO
   const { modelsMap, modelNodePermission } = useFlowStore(state => state);
   const modelTypes = modelsMap[type as keyof typeof modelsMap] as ModelType[]; // TODO
@@ -109,6 +118,7 @@ const AudioPromptModel = ({ isExcute, props, status, onChangePrompt, onSelectCha
 
   const handleChange = useCallback(
     (key: string, value: string | number | boolean | object) => {
+      if (data.modelParamsReadOnly === true) return
       if (key == 'modelType' && modelTypes && typeof value === 'string') {
         applyAudioParamState(value, params.model);
       } else if (key == 'model') {
@@ -116,18 +126,32 @@ const AudioPromptModel = ({ isExcute, props, status, onChangePrompt, onSelectCha
       }
       onSelectChange(key, value);
     },
-    [applyAudioParamState, onSelectChange]
+    [applyAudioParamState, data.modelParamsReadOnly, onSelectChange],
   );
 
   useEffect(() => {
     const previousCount = previousNonTextInputCountRef.current;
-    if (previousCount === 0 && mediaByTypeCount > 0 && params.modelType !== AudioModelType.MUSIC_COVER) handleChange('modelType', AudioModelType.MUSIC_COVER)
+    if (!collaborative && previousCount === 0 && mediaByTypeCount > 0 && params.modelType !== AudioModelType.MUSIC_COVER) handleChange('modelType', AudioModelType.MUSIC_COVER)
     previousNonTextInputCountRef.current = mediaByTypeCount
   }, [mediaByTypeCount, handleChange, params.modelType])
 
   const modelTypeTabs = useMemo(() => modelTypes.map(item => ({ key: item.value, label: item.label })), [modelTypes]);
 
   const findSeniorOption = useCallback((field: string) => seniorParamsOption.find(option => option.field === field), [modelParamsOption]);
+
+  const durationSection = useMemo(() => {
+    if (!isMusicGen(params)) return
+    const model = modelTypes.find(mode => mode.value === params.modelType)?.params.find(item => item.value === params.model)
+    const duration = model?.params.find(option => option.field === 'duration')
+    if (!duration || !('choices' in duration)) return
+    const options = duration.choices.filter(option =>
+      isChoiceUsable(getChoiceFlag(modelNodePermission, category, params.model, duration.field, option.value)),
+    )
+    return { key: duration.field, label: duration.label, options, value: data.params.duration }
+  }, [params, modelTypes, modelNodePermission, category])
+  const durationTip =
+    durationSection &&
+    getMediaNodeUnavailableParamsTip(true, [{ key: durationSection.key, option: durationSection.options }], data.params)
 
   const permissionBlocked = useMemo(() => isBasicNodePermissionBlocked(modelNodePermission, category, data.params), [modelNodePermission, category, data.params]);
   const modelSelectable = useMemo(() => {
@@ -176,17 +200,16 @@ const AudioPromptModel = ({ isExcute, props, status, onChangePrompt, onSelectCha
     return undefined;
   }, [params, renderConfig]);
 
-  const queryEnabled = !permissionBlocked && modelSelectable && !modelTypeMismatchTip;
+  const queryEnabled = !permissionBlocked && modelSelectable && !modelTypeMismatchTip && !durationTip
   const {
     data: cost,
     isFetching: pointLoading,
     isSuccess: pointSuccess,
     isError: pointError,
-    error: pointErrorObj,
   } = useNodeCostQuery(id, data.params, queryEnabled, isTTS(params) ? TTS_IGNORE_CACHED_KEYS : undefined);
   const caculatePoint = cost?.caculatePoint ?? 0;
-  const allowSend = promptAllowSend && queryEnabled && pointSuccess && !pointLoading && !seniorParamsMismatchTip;
-  const sendDisabledReason = pointError ? pointErrorObj?.message : (modelTypeMismatchTip ?? seniorParamsMismatchTip ?? disabledReason);
+  const allowSend = promptAllowSend && queryEnabled && (collaborative || (pointSuccess && !pointLoading)) && !seniorParamsMismatchTip
+  const sendDisabledReason = (modelTypeMismatchTip ?? durationTip ?? seniorParamsMismatchTip ?? disabledReason)
 
   const handleSend = () => {
     if (isExcute || !allowSend) return;
@@ -219,13 +242,15 @@ const AudioPromptModel = ({ isExcute, props, status, onChangePrompt, onSelectCha
 
   return (
     <div
-      className='z-10 grid w-max min-w-[560px] grid-cols-[minmax(0,1fr)] select-none overflow-hidden rounded-2xl border border-white/10 bg-[#262626] pt-4'
+      className='z-10 grid w-max min-w-[560px] grid-cols-[minmax(0,1fr)] select-none overflow-hidden rounded-2xl border border-outline-default dark:border-border bg-popover pt-4'
       onMouseEnter={onEnter}
       onMouseLeave={onLeave}
     >
       <div className='px-4'>
-        <CustomTabs tabs={modelTypeTabs} activeKey={params.modelType} onChange={value => handleChange('modelType', value)} />
-        <InputParams textMap={textMap} imageMap={imageMap} mediaMap={mediaInputs} />
+        <ModelParamControls readOnly={data.modelParamsReadOnly === true}>
+          <CustomTabs tabs={modelTypeTabs} activeKey={params.modelType} onChange={value => handleChange('modelType', value)} />
+        </ModelParamControls>
+        <InputParams nodeId={id} textMap={textMap} imageMap={imageMap} mediaMap={mediaInputs} />
         <div className='mb-4 min-h-24 min-w-0 [contain:inline-size]'>
           <Textarea
             ref={editorRef}
@@ -237,49 +262,69 @@ const AudioPromptModel = ({ isExcute, props, status, onChangePrompt, onSelectCha
               debouncedUpdateValue(event.target.value);
             }}
             rows={4}
-            placeholder={isTTS(params) ? '请输入你的指令……' : '描述你想要的音乐风格，请输入你的指令……'}
+            placeholder={PROMPT_PLACEHOLDER_MAP[params.modelType] ?? PROMPT_PLACEHOLDER_MAP[AudioModelType.TTS]}
             className='nowheel resize-none border-none bg-transparent px-0 focus-visible:ring-0 focus-visible:ring-offset-0 [&::-webkit-scrollbar]:hidden'
           />
         </div>
         <div className='mb-4 flex items-center justify-between gap-2 nodrag'>
-          <div className='flex min-w-0 items-center'>
+          <ModelParamControls readOnly={data.modelParamsReadOnly === true} className='flex min-w-0 items-center'>
             <Selection options={modelParam} label='模型' value={params.model} onChange={value => handleChange('model', value)} optionMeta={modelOptionMeta} />
-            <div className='mx-1 my-2 h-5 w-px bg-white/25' />
+            <div className='mx-1 my-2 h-5 w-px bg-neutral-control-active' />
             {isTTS(params) ? (
               <ToneSelectorButton voiceId={params.voiceId} allowCustomTone={voiceCustomizable} onSelectVoice={voiceId => handleChange('voiceId', voiceId)} />
             ) : (
               <>
+                {durationSection && <CombinedParamSelection nodeId={id} sections={[durationSection]} onChange={handleChange} />}
                 {renderSelection('instrumental', params, value => handleChange('seniorParams', { instrumental: value, lyrics: '' }))}
-                <div className='mx-1 my-2 h-5 w-px bg-white/25' />
+                {findSeniorOption('customMode') && <div className='mx-1 my-2 h-5 w-px bg-neutral-control-active' />}
                 {renderSelection('customMode', params, value => handleChange('seniorParams', { customMode: value, title: '', lyrics: '' }))}
               </>
             )}
-          </div>
+          </ModelParamControls>
           <div className='shrink-0'>
-            <SendButton
+            <NativePromptSend
+              collaborationQuoteEnabled={queryEnabled && !seniorParamsMismatchTip && !disabledReason && status !== 'running'}
+              id={id}
+              flushPrompt={flushPrompt}
               isExcute={isExcute}
               allowSend={allowSend}
               caculatePoint={caculatePoint}
               originalPoint={cost?.originalPoints}
               onClick={handleSend}
               disabledReason={sendDisabledReason}
-              pointLoading={pointLoading}
+              pointLoading={pointLoading || pointError}
             />
           </div>
         </div>
       </div>
 
       {isTTS(params) ? (
-        <TtsSeniorParams nodeId={id} params={params} seniorParamsOption={seniorParamsOption} onSelectChange={handleChange} />
+        <ModelParamControls readOnly={data.modelParamsReadOnly === true}>
+          <TtsSeniorParams nodeId={id} params={params} seniorParamsOption={seniorParamsOption} onSelectChange={handleChange} />
+        </ModelParamControls>
       ) : (
         <>
           <MusicStyleRecommendation selectedStyleIds={selectedStyleIds[String(params.modelType || '')] || []} onSelect={handleStyleSelect} />
           {renderConfig.customMode ? (
-            isMusicCover(params) ? (
-              <CoverSeniorParams nodeId={id} params={params} instrumental={renderConfig.instrumental} seniorParamsOption={seniorParamsOption} onSelectChange={handleChange} />
-            ) : (
-              <GenSeniorParams nodeId={id} params={params} instrumental={renderConfig.instrumental} seniorParamsOption={seniorParamsOption} onSelectChange={handleChange} />
-            )
+            <ModelParamControls readOnly={data.modelParamsReadOnly === true}>
+              {isMusicCover(params) ? (
+                <CoverSeniorParams
+                  nodeId={id}
+                  params={params}
+                  instrumental={renderConfig.instrumental}
+                  seniorParamsOption={seniorParamsOption}
+                  onSelectChange={handleChange}
+                />
+              ) : (
+                <GenSeniorParams
+                  nodeId={id}
+                  params={params}
+                  instrumental={renderConfig.instrumental}
+                  seniorParamsOption={seniorParamsOption}
+                  onSelectChange={handleChange}
+                />
+              )}
+            </ModelParamControls>
           ) : null}
         </>
       )}

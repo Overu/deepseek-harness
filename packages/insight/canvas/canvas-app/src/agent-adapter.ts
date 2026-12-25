@@ -1,3 +1,4 @@
+import { CollaborationError } from './collaboration/protocol'
 import { preflightProcess, startProcess, readProcessCapabilities } from './canvas-process';
 import { CanvasAgentError, parseCanvasOperation, assertCanvasMessageSize, MAX_NODE_IDS, isCanvasReadOperation,
   type CanvasOperation, type CanvasOperationResult, type Failure, type ErrorCode, type NodePlacement, type NodeDraft, type CanvasAssetInput } from '../../src/shared/canvas-agent-protocol';
@@ -15,6 +16,9 @@ import type { Node } from '@xyflow/react';
 import { canRunAgentGeneration } from './agent-generation-policy';
 import { readAgentVoices, verifyAgentAudioVoice } from './canvas-voices';
 import { agentAudioConfigurationKey } from './agent-audio-policy';
+import { checkCollaborativeRun, validateCollaborativeRun } from './agent-collaboration-run'
+import { resolveAgentEdgeChange } from './agent-edge-policy'
+import type { GraphAction } from './collaboration/graphActions'
 
 const placementFor = (input: NodeDraft | CanvasAssetInput): NodePlacement => input.placement
   ?? (input.position ? { mode: 'absolute', position: input.position } : { mode: 'auto' });
@@ -28,7 +32,7 @@ export function createCanvasAgentAdapter(context: CanvasContext) {
     if ([stages.models, stages.modelPermission].some(stage => stage.status !== 'ready')) fail('CONFIGURATION_ERROR', '模型或权限配置加载失败，请刷新后重试');
   };
   return {
-    async execute(input: CanvasOperation, signal?: AbortSignal, requestId?: string): Promise<CanvasOperationResult> {
+    async execute(input: CanvasOperation, signal?: AbortSignal, requestId?: string, sessionId = ''): Promise<CanvasOperationResult> {
       let operation = input;
       let runRequestId: string | undefined;
       let batchRunRequestIds: string[] = [];
@@ -38,10 +42,166 @@ export function createCanvasAgentAdapter(context: CanvasContext) {
         await context.initialize(operation.action === 'node.run' || operation.action === 'workflow.run' || operation.action === 'node.preflight' || operation.action === 'process.preflight' || operation.action === 'process.run' ? 'run' : isCanvasReadOperation(operation) ? 'read' : 'edit', signal);
         const state = context.store.getState();
         const snapshotVersion = version();
-        const consistency = () => !snapshotVersion || context.store.getState() !== state || state.actions.hasPendingMutations()
+        const shared = context.collaboration
+        if (operation.action === 'canvas.summary') {
+          const nodes = state.nodes.slice(0, MAX_NODE_IDS).map(node => ({
+            id: node.id, type: (node.type || 'unknown').slice(0, 40),
+            title: (typeof node.data.title === 'string' ? node.data.title : '未命名节点').slice(0, 100),
+            value: typeof node.data.value === 'string' ? node.data.value.slice(0, 1000) : '',
+          }))
+          return { status: 'summary', version: null, canvasId: context.canvasId,
+            name: context.getCanvasMetadata().name.slice(0, 100), nodeCount: state.nodes.length, nodes }
+        }
+        if (shared && !['canvas.read', 'canvas.graph.read', 'canvas.models.read', 'canvas.voices.read', 'canvas.capabilities.read'].includes(operation.action)) {
+          if (operation.action === 'process.preflight' || operation.action === 'process.run') {
+            const process = operation
+            if (!sessionId || !requestId) fail('INVALID_ARGUMENT', '缺少处理会话与调用标识')
+            return await context.guard.run(async () => {
+              const check = () => {
+                if (signal?.aborted) fail('CANCELLED_BEFORE_DISPATCH', '调用已取消，尚未执行')
+                context.guard.assertOperationActive()
+              }
+              return process.action === 'process.preflight'
+                ? shared.agentProcesses.preflight(context, process, process.expectedVersion, sessionId, check)
+                : shared.agentProcesses.run(context, process.planId, process.nodeId, process.expectedVersion,
+                  process.approvedGeneration, requestId, sessionId, check)
+            }, state.actions.awaitMutationsIdle)
+          }
+          if (operation.action === 'node.preflight') return await preflightCanvasNode(context, operation, signal, sessionId, requestId)
+          if (operation.action === 'node.run' || operation.action === 'workflow.run') {
+            if (!sessionId || !requestId) fail('INVALID_ARGUMENT', '缺少生成调用标识')
+            const run = operation
+            const targets = run.action === 'node.run'
+              ? [{ nodeId: run.nodeId, requestId, generation: run.approvedGeneration }]
+              : run.nodeIds.map(nodeId => ({ nodeId, requestId: run.runRequestIds[nodeId], generation: run.approvedGenerations[nodeId] }))
+            return await context.guard.run(async () => {
+              const nodes = await validateCollaborativeRun(context, run.expectedVersion, targets, signal)
+              context.runs.beginMany(nodes.map((node, index) => ({
+                requestId: targets[index].requestId, node, generation: targets[index].generation,
+              })), 'shared')
+              if (run.action === 'node.run') runRequestId = requestId
+              else batchRunRequestIds = targets.map(target => target.requestId)
+              const response = await shared.generation.submitAgent(targets, run.expectedVersion, sessionId, () => {
+                checkCollaborativeRun(context, run.expectedVersion, targets, signal)
+              })
+              if (run.action === 'node.run') return {
+                status: 'submitted' as const, canvasId: context.canvasId, version: response.version,
+                nodeId: run.nodeId, taskId: response.taskId, generation: run.approvedGeneration,
+              }
+              return {
+                status: 'submitted' as const, canvasId: context.canvasId, version: response.version,
+                taskId: response.taskId, nodeIds: run.nodeIds,
+                results: targets.map(({ nodeId, generation }) => ({ nodeId, generation })),
+              }
+            }, state.actions.awaitMutationsIdle)
+          }
+          if (operation.action === 'asset.preflight') {
+            const preflight = operation
+            return await context.guard.run(async () => {
+              await shared.agentPreflight(preflight.expectedVersion, sessionId, () => {
+                if (signal?.aborted) fail('CANCELLED_BEFORE_DISPATCH', '调用已取消，尚未执行')
+                context.guard.assertOperationActive()
+              })
+              return { status: 'asset_ready' as const, canvasId: context.canvasId, version: preflight.expectedVersion }
+            }, state.actions.awaitMutationsIdle)
+          }
+          const updateNodeId = operation.action === 'node.update' ? operation.nodeId : undefined
+          const mediaUpdate = updateNodeId !== undefined && state.nodes.find(node => node.id === updateNodeId)?.type !== 'text'
+          if (operation.action === 'node.add' || operation.action === 'asset.add' || operation.action === 'node.delete' || operation.action === 'node.configure' || operation.action === 'canvas.layout' ||
+              operation.action === 'edge.add' || operation.action === 'edge.delete' || operation.action === 'edge.reorder' ||
+              (operation.action === 'node.update' && mediaUpdate)) {
+            const edit = operation
+            return await context.guard.run(async () => {
+              let action: GraphAction
+              let affectedNodeIds: string[] = []
+              let affectedEdgeIds: string[] | undefined
+              if (edit.action === 'node.add' || edit.action === 'asset.add') {
+                if (edit.action === 'node.add' && edit.node.type !== 'text') requireConfiguration()
+                action = edit.action === 'node.add'
+                  ? { type: 'agentCreate', input: { kind: 'node', node: edit.node } }
+                  : { type: 'agentCreate', input: { kind: 'asset', asset: edit.asset } }
+              } else if (edit.action === 'node.delete') {
+                for (const id of edit.nodeIds) {
+                  const node = state.nodes.find(item => item.id === id)
+                  if (!node) fail('NODE_NOT_FOUND', '删除目标不存在')
+                  if (!STANDARD_NODE_TYPES.some(type => type === node.type)) fail('UNSUPPORTED_NODE', '本期只开放普通节点删除')
+                }
+                affectedNodeIds = edit.nodeIds
+                action = { type: 'delete', ids: edit.nodeIds, edgeIds: [] }
+              } else if (edit.action === 'node.configure' || edit.action === 'node.update') {
+                const node = state.nodes.find(item => item.id === edit.nodeId)
+                if (!node) fail('NODE_NOT_FOUND', '目标节点不存在')
+                requireConfiguration()
+                if (edit.action === 'node.configure' && node.type === 'audio') {
+                  const patch = resolveAgentNodeConfiguration(state, node, edit.configuration)
+                  await verifyAgentAudioVoice(context, state, { ...node, data: { ...node.data, ...patch.data } }, signal)
+                  const current = context.store.getState()
+                  if (current.modelsMap !== state.modelsMap || current.modelNodePermission !== state.modelNodePermission)
+                    fail('VERSION_CONFLICT', '音色检查后模型配置已变化，请重新读取')
+                }
+                affectedNodeIds = [edit.nodeId]
+                action = edit.action === 'node.configure'
+                  ? { type: 'configure', id: edit.nodeId, configuration: edit.configuration }
+                  : { type: 'configure', id: edit.nodeId, changes: edit.changes }
+              } else if (edit.action === 'canvas.layout') {
+                affectedNodeIds = edit.nodeIds
+                action = { type: 'layout', ids: edit.nodeIds, mode: edit.mode }
+              } else {
+                const change = resolveAgentEdgeChange(state, edit)
+                affectedNodeIds = change.affectedNodeIds
+                affectedEdgeIds = change.affectedEdgeIds
+                if (edit.action === 'edge.add') {
+                  const edge = change.edges.find(item => item.id === change.affectedEdgeIds[0])
+                  if (!edge) fail('INVALID_CONNECTION', '连线规划失败')
+                  action = { type: 'connect', source: edge.source, target: edge.target,
+                    sourceHandle: edge.sourceHandle, targetHandle: edge.targetHandle }
+                } else if (edit.action === 'edge.delete') action = { type: 'delete', ids: [], edgeIds: edit.edgeIds }
+                else action = { type: 'reorderInputs', id: edit.targetNodeId, edgeIds: edit.edgeIds }
+              }
+              const result = await shared.agentGraph(action, edit.expectedVersion, sessionId, requestId, () => {
+                if (signal?.aborted) fail('CANCELLED_BEFORE_DISPATCH', '调用已取消，尚未执行')
+                context.guard.assertOperationActive()
+              })
+              if (edit.action === 'node.add' || edit.action === 'asset.add') affectedNodeIds = result.operations.flatMap(item => item.type === 'createNode' ? [item.nodeId] : [])
+              if (edit.action === 'edge.add') affectedEdgeIds = result.operations.flatMap(item => item.type === 'createEdge' ? [item.edgeId] : [])
+              return { status: 'saved' as const, canvasId: context.canvasId, version: result.version,
+                affectedNodeIds: [...new Set(affectedNodeIds)], unchanged: result.unchanged,
+                ...(affectedEdgeIds ? { affectedEdgeIds } : {}) }
+            }, state.actions.awaitMutationsIdle)
+          }
+          if (operation.action !== 'node.update') fail('UNSUPPORTED_NODE', '当前协同画布暂不支持此操作')
+          const update = operation
+          const node = state.nodes.find(item => item.id === update.nodeId)
+          if (!node) fail('NODE_NOT_FOUND', '文本节点不存在')
+          const patch = resolveAgentNodePatch(state, node, update.changes)
+          const changes = { ...update.changes }
+          if (typeof patch.data.title === 'string') changes.title = patch.data.title
+          return await context.guard.run(() => shared.write(update.nodeId, changes, update.expectedVersion, sessionId, requestId, () => {
+            if (signal?.aborted) fail('CANCELLED_BEFORE_DISPATCH', '调用已取消，尚未执行')
+            context.guard.assertOperationActive()
+          }), state.actions.awaitMutationsIdle)
+        }
+        if (operation.action === 'asset.preflight') {
+          await context.verifyAssetImport(operation.expectedVersion)
+          return { status: 'asset_ready', canvasId: context.canvasId, version: operation.expectedVersion }
+        }
+        const consistency = () =>
+          !snapshotVersion ||
+          (shared && !shared.ready()) ||
+          context.store.getState() !== state ||
+          state.actions.hasPendingMutations()
           || context.guard.isEditorBusy() || context.guard.isOperationBusy() || state.agentPersistenceIssue
           || state.versionConflict || context.barrier.isUncertain() ? 'unconfirmed' as const : 'confirmed' as const;
-        if (operation.action === 'canvas.capabilities.read') return readProcessCapabilities(context, operation.kind, operation.model);
+        if (operation.action === 'canvas.capabilities.read') {
+          const capabilities = readProcessCapabilities(context, operation.kind, operation.model)
+          return shared ? { ...capabilities, processes: capabilities.processes.map((process) => {
+            if (process.kind === 'auto_matting') return { ...process, available: false, reason: '协同自动抠图尚未接入本地导出恢复' }
+            const model = process.params.find(field => field.field === 'model')?.default
+            if (process.kind === 'image_layering' && model === 'decompose-1.0-flash')
+              return { ...process, available: false, reason: '此模型使用动态 PSD 交付，请在节点原生面板执行' }
+            return process
+          }) } : capabilities
+        }
         if (operation.action === 'process.preflight') return await preflightProcess(context, operation, operation.expectedVersion, signal);
         if (operation.action === 'process.run') return await startProcess(context, operation.planId, operation.nodeId, operation.expectedVersion, operation.approvedGeneration, requestId ?? crypto.randomUUID());
         if (operation.action === 'canvas.open') fail('INVALID_ARGUMENT', '导航只能由 Client 视图控制器执行');
@@ -51,7 +211,9 @@ export function createCanvasAgentAdapter(context: CanvasContext) {
             consistency: consistency(),
             nodeCount: state.nodes.length, nodes: ids.flatMap(id => { const node = state.nodes.find(item => item.id === id); return node ? [describeAgentNode(state, node)] : []; }),
             missingNodeIds: ids.filter(id => !state.nodes.some(node => node.id === id)) };
-          assertCanvasMessageSize(result); return result;
+          assertCanvasMessageSize(result)
+          if (shared && result.consistency === 'confirmed' && snapshotVersion) shared.recordRead(sessionId, snapshotVersion, result.nodes.map(item => item.id))
+          return result
         }
         if (operation.action === 'canvas.graph.read') {
           if (operation.expectedVersion !== undefined) {
@@ -60,7 +222,9 @@ export function createCanvasAgentAdapter(context: CanvasContext) {
           }
           const result: CanvasOperationResult = { status: 'graph', canvasId: context.canvasId,
             version: snapshotVersion, consistency: consistency(), ...readAgentGraph(state, operation) };
-          assertCanvasMessageSize(result); return result;
+          assertCanvasMessageSize(result)
+          if (shared && result.consistency === 'confirmed' && snapshotVersion) shared.recordRead(sessionId, snapshotVersion, result.nodes.map(item => item.id))
+          return result
         }
         if (operation.action === 'canvas.models.read') {
           requireConfiguration();
@@ -224,7 +388,7 @@ export function createCanvasAgentAdapter(context: CanvasContext) {
       } catch (error: any) {
         if (error?.requestPhase === 'sent_unknown' && !isCanvasReadOperation(operation)) {
           const failure: Failure = { code: 'SUBMISSION_UNKNOWN', message: error.message || '请求结果未确认，请先读取核对', retry: 'read_first' };
-          context.store.setState({ agentPersistenceIssue: failure });
+          if (!context.collaboration) context.store.setState({ agentPersistenceIssue: failure })
           const nodeId = 'nodeId' in operation ? operation.nodeId : undefined;
           const taskId = typeof error.raw?.taskId === 'string' && error.raw.taskId.trim() && error.raw.taskId.length <= 200 ? error.raw.taskId : undefined;
           if (runRequestId) context.runs.unknown(runRequestId, version(), taskId);
@@ -236,6 +400,17 @@ export function createCanvasAgentAdapter(context: CanvasContext) {
         }
         if (runRequestId) context.runs.discard(runRequestId);
         batchRunRequestIds.forEach(id => context.runs.discard(id));
+        if (error instanceof CollaborationError) {
+          const codes: Record<string, ErrorCode> = {
+            NODE_LOCKED: 'NODE_BUSY', NODE_RUNNING: 'NODE_BUSY', NODE_NOT_FOUND: 'NODE_NOT_FOUND', READ_ONLY: 'READ_ONLY',
+            NODE_VERSION_CONFLICT: 'VERSION_CONFLICT', VERSION_CONFLICT: 'VERSION_CONFLICT', LOCK_EXPIRED: 'VERSION_CONFLICT',
+            SESSION_REPLACED: 'READ_ONLY', SESSION_EXPIRED: 'READ_ONLY', LOCK_NOT_OWNED: 'NODE_BUSY',
+            AUTH_REQUIRED: 'AUTH_REQUIRED', USER_SESSION_EXPIRED: 'AUTH_REQUIRED', ACTOR_CHANGED: 'AUTH_REQUIRED',
+            USER_NOT_LOGIN: 'AUTH_REQUIRED', UNAUTHENTICATED: 'AUTH_REQUIRED', FORBIDDEN: 'READ_REJECTED',
+          }
+          return { status: 'rejected', canvasId: context.canvasId, version: version(), effect: 'none',
+            error: { code: codes[error.code] ?? (operation.action === 'node.preflight' || operation.action === 'node.run' || operation.action === 'workflow.run' ? 'RUN_REJECTED' : 'SAVE_REJECTED'), message: error.message, retry: 'read_first' } }
+        }
         const code: ErrorCode = error instanceof CanvasAgentError ? error.code : String(error?.code ?? error?.raw?.code) === '5011' ? 'VERSION_CONFLICT' : error?.status === 401 || error?.status === 403 ? 'AUTH_REQUIRED' : isCanvasReadOperation(operation) ? 'READ_REJECTED' : operation?.action === 'node.run' || operation?.action === 'workflow.run' ? 'RUN_REJECTED' : 'SAVE_REJECTED';
         return { status: 'rejected', canvasId: context.canvasId, version: version(), effect: 'none',
           error: { code, message: error?.message || error?.msg || '画布操作未执行', retry: code === 'INVALID_ARGUMENT' || code === 'UNSUPPORTED_NODE' || code === 'INVALID_CONNECTION' ? 'after_input' : 'read_first' } };

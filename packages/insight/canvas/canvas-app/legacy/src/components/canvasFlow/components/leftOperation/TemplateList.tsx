@@ -9,10 +9,13 @@ import NoMore from '@/components/common/scrollGrid/NoMore';
 import { openDialog } from '@/components/globalDialog';
 import { useScroll } from '@/hooks/useScroll';
 import { useFlowStore } from '@/store/flowStore';
+import { restoreCanvasGraph } from '../../utils/virtualGraph'
 import { cn } from '@/lib/utils';
 import PersonalWorkflowPreviewDialog from '../personalWorkflow/PersonalWorkflowPreviewDialog';
 import styles from '../index.module.less';
 import TemplateItem from './TemplateItem';
+import { getCanvasViewBinding } from '../../../../../../src/canvas-service-binding'
+import { collaborationMessage } from '../../../../../../src/collaboration/error-message'
 
 interface TemplateCategory {
   id: string;
@@ -51,8 +54,8 @@ const getUpdateDateLabel = (updateTime?: string) => {
   return `${year}-${month}-${day}`;
 };
 
-const TemplateFlow = () => {
-  const [source, setSource] = useState<WorkflowSource>('personal');
+const TemplateFlow = ({ collaborative = false }: { collaborative?: boolean }) => {
+  const [source, setSource] = useState<WorkflowSource>(collaborative ? 'public' : 'personal')
   const [activeCategory, setActiveCategory] = useState('all');
   const [viewMode, setViewMode] = useState<PersonalViewMode>('timeline');
   const { addTemplate } = useFlowStore(state => state.actions);
@@ -153,6 +156,10 @@ const TemplateFlow = () => {
 
   const handleAddPublicWorkflow = async (id: number | string) => {
     const templateId = Number(id);
+    const binding = getCanvasViewBinding()
+    const view = collaborative ? binding?.collaboration : undefined
+    if (collaborative && (!view?.graph || !view.getState().canEdit)) { toast.error('画布当前不可编辑'); return }
+    const version = view?.graph?.version()
     reportTemplateFlowUsage({ id: templateId });
     toast.info('正在克隆模板工作流，请稍后...');
     try {
@@ -160,8 +167,19 @@ const TemplateFlow = () => {
       const rawData = response?.data?.data ?? response?.body?.data;
       if (rawData) {
         const parsed = typeof rawData === 'string' ? JSON.parse(rawData) : rawData;
-        const nodes = Array.isArray(parsed?.nodes) ? parsed.nodes : [];
-        const edges = Array.isArray(parsed?.edges) ? parsed.edges : [];
+        if (!Array.isArray(parsed?.nodes) || !Array.isArray(parsed?.edges)) throw new Error('模板图数据无效')
+        if (view) {
+          if (getCanvasViewBinding() !== binding || !view.graph || !version || !view.getState().canEdit) throw new Error('画布已变化，请重新选择模板')
+          if (Object.keys(parsed).some(key => !['nodes', 'edges', 'virtualNodes', 'virtualEdges', 'viewport'].includes(key)))
+            throw new Error('此模板包含暂不支持安全导入的画布字段')
+          if ((parsed.virtualNodes != null && (!Array.isArray(parsed.virtualNodes) || parsed.virtualNodes.length)) ||
+              (parsed.virtualEdges != null && (!Array.isArray(parsed.virtualEdges) || parsed.virtualEdges.length)))
+            throw new Error('此模板包含暂不支持安全导入的虚拟对象')
+          await view.graph.apply({ type: 'importTemplate', nodes: parsed.nodes, edges: parsed.edges }, version)
+          toast.success('工作流已加入画布')
+          return
+        }
+        const { nodes, edges } = restoreCanvasGraph(parsed)
         if (nodes.length) {
           await addTemplate(nodes, edges);
           toast.success('工作流已加入画布');
@@ -169,8 +187,8 @@ const TemplateFlow = () => {
           toast.error('模板节点数据为空');
         }
       }
-    } catch {
-      toast.error('加入画布失败，请重试');
+    } catch (error) {
+      toast.error(collaborative ? collaborationMessage(error) : '加入画布失败，请重试')
     }
   };
 
@@ -200,10 +218,12 @@ const TemplateFlow = () => {
   return (
     <div className={`flex w-[468px] flex-col rounded-lg border border-[#595959] ${styles.bg}`}>
       <div className='flex h-11 items-end gap-4 rounded-t-lg border-b border-black/5 bg-[#262626] px-4 text-sm text-white'>
-        {[
+        {(collaborative ? [
+          { id: 'public' as const, name: '公共工作流' },
+        ] : [
           { id: 'personal' as const, name: '个人工作流' },
           { id: 'public' as const, name: '公共工作流' },
-        ].map(tab => (
+        ]).map(tab => (
           <button
             key={tab.id}
             type='button'

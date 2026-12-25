@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode, type SyntheticEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type SyntheticEvent } from 'react'
 import { useFlowStore } from '@/store/flowStore';
+import { getCanvasViewBinding } from '../../../../../../src/canvas-service-binding'
+import { canEditNativePrompt } from '../../../../../../src/collaboration/nativePromptPermission'
 
 function isCopyableTarget(target: HTMLElement) {
   if (target.closest('[data-prompt-copyable]')) return true;
@@ -16,10 +18,17 @@ function isCopyShortcut(event: KeyboardEvent) {
 
 interface ReadOnlyPromptGuardProps {
   children: ReactNode;
+  nodeId?: string
 }
 
-const ReadOnlyPromptGuard = ({ children }: ReadOnlyPromptGuardProps) => {
-  const isPromptViewOnly = useFlowStore(state => state.readOnly);
+const subscribeEmpty = () => () => {}
+const emptyState = () => undefined
+
+const ReadOnlyPromptGuard = ({ children, nodeId }: ReadOnlyPromptGuardProps) => {
+  const readOnly = useFlowStore(state => state.readOnly)
+  const view = getCanvasViewBinding()?.collaboration
+  const state = useSyncExternalStore(view?.subscribe ?? subscribeEmpty, view?.getState ?? emptyState, emptyState)
+  const isPromptViewOnly = view ? !canEditNativePrompt(state, nodeId) : readOnly
   const containerRef = useRef<HTMLDivElement>(null);
   const [masks, setMasks] = useState<{ top: number; bottom: number } | null>(null);
 
@@ -39,11 +48,16 @@ const ReadOnlyPromptGuard = ({ children }: ReadOnlyPromptGuardProps) => {
     event.stopPropagation();
   }, []);
 
+  const blockMutation = useCallback((event: SyntheticEvent) => {
+    event.preventDefault()
+    event.stopPropagation()
+  }, [])
+
   useEffect(() => {
-    if (!isPromptViewOnly || !containerRef.current) return;
+    if (!containerRef.current) return
     const textareas = containerRef.current.querySelectorAll('textarea');
     textareas.forEach(textarea => {
-      textarea.readOnly = true;
+      textarea.readOnly = isPromptViewOnly
     });
   });
 
@@ -73,15 +87,15 @@ const ReadOnlyPromptGuard = ({ children }: ReadOnlyPromptGuardProps) => {
     return () => observer.disconnect();
   }, [isPromptViewOnly]);
 
-  if (!isPromptViewOnly) {
+  if (!view && !isPromptViewOnly) {
     return <>{children}</>;
   }
 
   return (
-    <div ref={containerRef} className='relative nodrag nopan' onPointerDownCapture={blockIfNeeded} onClickCapture={blockIfNeeded} onKeyDownCapture={blockIfNeeded}>
+    <div ref={containerRef} data-native-prompt={view && nodeId ? true : undefined} className='relative nodrag nopan nowheel' onPointerDownCapture={isPromptViewOnly ? blockIfNeeded : undefined} onClickCapture={isPromptViewOnly ? blockIfNeeded : undefined} onKeyDownCapture={isPromptViewOnly ? blockIfNeeded : undefined} onBeforeInputCapture={isPromptViewOnly ? blockMutation : undefined} onPasteCapture={isPromptViewOnly ? blockMutation : undefined} onCutCapture={isPromptViewOnly ? blockMutation : undefined} onDropCapture={isPromptViewOnly ? blockMutation : undefined}>
       {children}
-      {masks && masks.top > 0 ? <div className='absolute inset-x-0 top-0 z-10' style={{ height: masks.top }} aria-hidden /> : null}
-      {masks && masks.bottom > 0 ? <div className='absolute inset-x-0 bottom-0 z-10' style={{ height: masks.bottom }} aria-hidden /> : null}
+      {isPromptViewOnly && masks && masks.top > 0 ? <div className='absolute inset-x-0 top-0 z-10' style={{ height: masks.top }} aria-hidden /> : null}
+      {isPromptViewOnly && masks && masks.bottom > 0 ? <div className='absolute inset-x-0 bottom-0 z-10' style={{ height: masks.bottom }} aria-hidden /> : null}
     </div>
   );
 };

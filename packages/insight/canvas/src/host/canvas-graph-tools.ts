@@ -1,17 +1,18 @@
 import { registerCanvasTool, type CanvasActivities } from './activities.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { CanvasAgentError, type CanvasBatchWriteOutput, type ToolRejection } from '../shared/canvas-agent-protocol.ts'
+import { CanvasAgentError, type CanvasBatchWriteOutput, type CanvasOperationResult, type ToolRejection } from '../shared/canvas-agent-protocol.ts'
 import { bridgeFingerprint, MAX_BRIDGE_RECORDS, parseBridgeOperation } from '../shared/canvas-bridge-protocol.ts'
 import { canvasToolContracts } from '../shared/canvas-tool-contracts.ts'
 import { canvasAddress, type CanvasId } from '../shared/protocol.ts'
 import type { CanvasHostBridge } from './canvas-bridge.ts'
-import { argumentsObject, canvasToolOutput, dispatchCanvasBatchWrite, idOf, reject, requestId, sessionOf } from './canvas-tools.ts'
+import { argumentsObject, canvasToolOutput, dispatchCanvasBatchWrite, dispatchCanvasWrite, idOf, reject, requestId, sessionOf } from './canvas-tools.ts'
 
 /** Graph editing and model discovery extend the native service; no generation is registered. */
 export function registerCanvasGraphTools(ctx: Context, bridge: CanvasHostBridge, activities?: CanvasActivities): void {
   const batches = new Map<string, { fingerprint: string
-    promise: Promise<CanvasBatchWriteOutput | ToolRejection> }>()
+    promise: Promise<CanvasBatchWriteOutput | ToolRejection | (CanvasOperationResult & { requestId: string
+      address: string })> }>()
   ctx.effect(() => () =>{  batches.clear() }, 'desktop-canvas: edge edit receipts')
   registerCanvasTool(ctx, activities, defineTool({
     ...canvasToolContracts.canvas_edges,
@@ -19,7 +20,26 @@ export function registerCanvasGraphTools(ctx: Context, bridge: CanvasHostBridge,
     async execute(input, exec) {
       const request = requestId('canvas_edges', exec); let id: CanvasId | undefined
       try {
-        const args = argumentsObject(input, ['canvasId', 'expectedVersion', 'ops']); id = idOf(args)
+        const args = argumentsObject(input, ['canvasId', 'expectedVersion', 'ops', 'action', 'connection', 'edgeId',
+          'edgeIds', 'targetNodeId']); id = idOf(args)
+        if ('action' in args) {
+          const fields = args.action === 'add' ? ['connection'] : args.action === 'delete' ? ['edgeIds']
+            : args.action === 'reconnect' ? ['edgeId', 'connection'] : args.action === 'reorder' ? ['targetNodeId', 'edgeIds'] : null
+          if (!fields) throw new CanvasAgentError('INVALID_ARGUMENT', '连线操作仅支持add/delete/reconnect/reorder')
+          argumentsObject(args, ['canvasId', 'expectedVersion', 'action', ...fields])
+          const operation = parseBridgeOperation({ action: `edge.${String(args.action)}`, expectedVersion: args.expectedVersion,
+            ...Object.fromEntries(fields.filter(key => key in args).map(key => [key, args[key]])) })
+          const fingerprint = bridgeFingerprint(args), old = batches.get(request)
+          if (old) {
+            if (old.fingerprint !== fingerprint) throw new CanvasAgentError('DUPLICATE_REQUEST_MISMATCH', '相同连线编辑调用的参数不同')
+            return JSON.stringify(await old.promise)
+          }
+          if (batches.size >= MAX_BRIDGE_RECORDS) throw new CanvasAgentError('BRIDGE_OVERLOADED', '连线编辑回执缓存已达上限')
+          const promise = dispatchCanvasWrite(bridge, id, operation, exec, request)
+          batches.set(request, { fingerprint, promise })
+          return JSON.stringify(await promise)
+        }
+        argumentsObject(args, ['canvasId', 'expectedVersion', 'ops'])
         if (!Array.isArray(args.ops) || args.ops.length === 0) throw new CanvasAgentError('INVALID_ARGUMENT', 'ops必须为非空数组')
         const operations = args.ops.map((raw) => {
           const op = argumentsObject(raw, ['op', 'connection', 'edgeId', 'targetNodeId', 'edgeIds'])

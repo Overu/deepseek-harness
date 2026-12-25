@@ -4,6 +4,7 @@ import * as fabric from 'fabric';
 import { uploadFile } from '@/services/upload/uploadFile';
 import { toast } from 'sonner';
 import { generateId } from '../utils/uuid';
+import { useEditorStore } from '../../store/editorStore'
 
 const MAX_IMAGE_SIZE_MB = 10;
 
@@ -51,6 +52,8 @@ export class ShortcutPlugin implements IPlugin {
 
   private handleKeyDown(e: KeyboardEvent): void {
     if (!this.enabled) return;
+    const collaboration = useEditorStore.getState().params.collaboration
+    if (collaboration && (!collaboration.isCurrent() || useEditorStore.getState().collaborationSaving)) return
 
     const target = e.target as HTMLElement;
     if (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable) {
@@ -168,6 +171,7 @@ export class ShortcutPlugin implements IPlugin {
    */
   private async handlePaste(e: ClipboardEvent): Promise<void> {
     if (!this.enabled) return;
+    if (useEditorStore.getState().params.collaboration) return
 
     // 如果焦点在输入框等元素上，不处理
     const target = e.target as HTMLElement;

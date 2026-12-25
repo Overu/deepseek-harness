@@ -42,9 +42,9 @@ export function ImageProps({ object, onStartCrop, onStartMatting }: ImagePropsPr
 
   return (
     <div className='flex items-center gap-1'>
-      <Button className='chat-send-button w-20 !rounded-md text-white' size='sm' onClick={handleMatting}>
+      {onStartMatting && <Button className='chat-send-button w-20 !rounded-md text-white' size='sm' onClick={handleMatting}>
         退底抠图
-      </Button>
+      </Button>}
       <PropertySeparator />
       {/* 水平翻转 */}
       <PropertyButton onClick={handleFlipX} tooltip='水平翻转' className={imageObject.flipX ? 'bg-zinc-700' : ''}>

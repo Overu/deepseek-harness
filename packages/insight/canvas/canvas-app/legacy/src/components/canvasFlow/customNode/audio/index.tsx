@@ -17,6 +17,7 @@ import { createPortal } from 'react-dom';
 import styles from './index.module.less';
 import CanvasAssetPreview from '../../components/CanvasAssetPreview';
 import ReadOnlyPromptGuard from '../../components/promptControl/ReadOnlyPromptGuard';
+import { getCanvasViewBinding } from '../../../../../../src/canvas-service-binding'
 
 const nodeType = 'audio';
 const { creareDefaultParamsV2, buildMediaUploadNodeData } = util;
@@ -41,8 +42,17 @@ const AudioNode = (props: any) => {
   const modelNodePermission = useFlowStore(state => state.modelNodePermission);
   const { updateNodeData } = useFlowStore(state => state.actions);
 
-  const { handleCopy, handleDelete, handleEdit, handleChangePrompt, handleChangeTitleStyle, handleAddNextNode } = useNodeOperations(id, data);
-  const topToolbarVisible = useTopNodeToolbarVisible(!focus && !isSelection && selected);
+  const {
+    handleCopy,
+    handleDelete,
+    handleEdit,
+    handleChangePrompt,
+    handleChangeTitleStyle,
+    handleAddNextNode,
+    handleNativeSelectChange,
+  } = useNodeOperations(id, data)
+  const collaboration = getCanvasViewBinding()?.collaboration
+  const topToolbarVisible = useTopNodeToolbarVisible(!focus && !isSelection && selected, id)
   const { isExcute, handleSend } = useHandleSend(id);
 
   const promptModalVisible = useMemo(() => {
@@ -52,6 +62,8 @@ const AudioNode = (props: any) => {
   const previewUrls = useMemo(() => (value ? [value] : []), [value]);
 
   const handleSelectChange = (key: string, value: string | number | boolean | object) => {
+    if (data.modelParamsReadOnly === true) return
+    if (collaboration) return handleNativeSelectChange(key, value)
     const currentData = useFlowStore.getState().nodes.find(node => node.id === id)?.data;
     if (!currentData) return;
     let params: Record<string, any> = { ...(currentData.params as object) };
@@ -105,6 +117,7 @@ const AudioNode = (props: any) => {
       )}
       <NodeTitle
         name={title}
+        nodeId={id}
         nodeType={nodeType}
         selected={selected}
         titleStyle={titleStyle}
@@ -120,6 +133,7 @@ const AudioNode = (props: any) => {
           nodeId={id}
           url={value}
           status={status}
+          onPreview={() => setPreviewVisible(true)}
           previewUrls={previewUrls}
           contentType={contentType}
           onAddNextTool={toolType => handleAddNextNode(nodeType, toolType, position)}
@@ -130,7 +144,7 @@ const AudioNode = (props: any) => {
       </NodeToolbar>
       {promptModalVisible && (
         <NodeToolbar isVisible={promptModalVisible} position={Position.Bottom} align='center'>
-          <ReadOnlyPromptGuard>
+          <ReadOnlyPromptGuard nodeId={id}>
             <AudioPromptModel
               isExcute={isExcute}
               props={props}
@@ -142,7 +156,7 @@ const AudioNode = (props: any) => {
           </ReadOnlyPromptGuard>
         </NodeToolbar>
       )}
-      {modalVisible &&
+      {!collaboration && modalVisible &&
         createPortal(
           <UploadModal
             accept={nodeType}

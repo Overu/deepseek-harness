@@ -11,18 +11,30 @@ interface SendButtonProps {
   originalPoint?: number | null;
   onClick: () => void;
   pointLoading?: boolean;
+  collaborationPrice?: ReactNode
+  quoteBeforeSend?: boolean
   /** 禁用原因；传入则按钮禁用且 tooltip 常驻显示 */
   disabledReason?: ReactNode | { currentTextLen: number; maxPrompt: number };
 }
 
-const SendButton = ({ isExcute, allowSend, caculatePoint, originalPoint, onClick, pointLoading = false, disabledReason }: SendButtonProps) => {
+const SendButton = ({
+  isExcute,
+  allowSend,
+  caculatePoint,
+  originalPoint,
+  onClick,
+  pointLoading = false,
+  collaborationPrice,
+  quoteBeforeSend = false,
+  disabledReason,
+}: SendButtonProps) => {
   const disabled = !allowSend || Boolean(disabledReason);
   const tooltipContent =
     disabledReason && typeof disabledReason === 'object' && 'currentTextLen' in disabledReason && 'maxPrompt' in disabledReason ? (
-      <span className='text-white/65'>
-        <span className='text-[#F87171]'>{disabledReason.currentTextLen}</span>
+      <span className='text-[color:hsl(var(--text-secondary))]'>
+        <span className='text-primary-foreground'>{disabledReason.currentTextLen}</span>
         {'/'}
-        {disabledReason.maxPrompt}字
+        {disabledReason.maxPrompt}字符
       </span>
     ) : (
       disabledReason
@@ -30,6 +42,7 @@ const SendButton = ({ isExcute, allowSend, caculatePoint, originalPoint, onClick
 
   const button = (
     <div
+      data-canvas-run=''
       className={`${styles.sendButton} ${disabled ? styles.locked : ''}`}
       onClick={() => {
         if (disabled) return;
@@ -43,23 +56,23 @@ const SendButton = ({ isExcute, allowSend, caculatePoint, originalPoint, onClick
         </>
       ) : (
         <>
-          <div className='flex items-center gap-1 leading-none'>
+          {collaborationPrice ?? <div className='flex items-center gap-1 leading-none'>
             <img src={pointImage}></img>
             {pointLoading ? (
               <LoaderCircle size={14} className='animate-spin'></LoaderCircle>
             ) : (
               <>
-                <div>{caculatePoint}</div>
+                <div>{quoteBeforeSend ? '试算' : caculatePoint}</div>
                 {originalPoint != null && (
-                  <div className='text-white/50'>
+                  <div className='text-[color:hsl(var(--sidebar-primary-foreground))]'>
                     {'/'}
                     <s>{originalPoint}</s>
                   </div>
                 )}
               </>
             )}
-          </div>
-          <div className='text-white text-xs iconfont icon-send'></div>
+          </div>}
+          <span className='text-[color:hsl(var(--sidebar-primary-foreground))] text-xs iconfont icon-send' aria-hidden />
         </>
       )}
     </div>
@@ -71,7 +84,7 @@ const SendButton = ({ isExcute, allowSend, caculatePoint, originalPoint, onClick
     <TooltipProvider>
       <Tooltip open>
         <TooltipTrigger asChild>{button}</TooltipTrigger>
-        <TooltipContent side='top' className='bg-black border-white/10 text-white px-3 py-2 shadow-2xl rounded-xl'>
+        <TooltipContent side='top' className='bg-popover border-outline-default dark:border-border text-foreground px-3 py-2 shadow-2xl rounded-xl'>
           {tooltipContent}
         </TooltipContent>
       </Tooltip>

@@ -17,8 +17,11 @@ import hooks from '../../hooks';
 import toolUtil from '../../utils/toolUtil';
 import type { Handler } from '../../utils/type';
 import styles from './index.module.less';
+import { getCanvasViewBinding } from '../../../../../../src/canvas-service-binding'
 import { createAgentEditorDebounce } from '../../../../../../src/agent-editor-debounce';
 import ReadOnlyPromptGuard from '../../components/promptControl/ReadOnlyPromptGuard';
+import { isNodeEditProtected } from '../../../../../../src/canvas-node-protection'
+import { NativeTextBody } from './NativeTextBody'
 
 const nodeType = 'text';
 const { createDefaultParams } = util;
@@ -35,7 +38,7 @@ const TextNode = (props: any) => {
     y: positionAbsoluteY,
   };
   const { value, taskInfo, title, titleStyle } = data;
-  const { status, errorMsg } = taskInfo;
+  const { status = 'success', errorMsg } = taskInfo ?? {}
   const [editor, setEditor] = useState<Editor | null>(null);
   const [inputContent, setInputContent] = useState(value || '');
   const [isEditing, setIsEditing] = useState(false);
@@ -46,19 +49,30 @@ const TextNode = (props: any) => {
   const { updateNodeData } = useFlowStore(state => state.actions);
 
   useNodeResizeObserver(nodeRef, id, updateNodeInternals);
-  const { handleCopy, handleDelete, handleEdit, handleChangePrompt, handleChangeTitleStyle, handleCascadeChange, handleAddNextNode } = useNodeOperations(id, data);
+  const {
+    handleCopy,
+    handleDelete,
+    handleEdit,
+    handleChangePrompt,
+    handleChangeTitleStyle,
+    handleCascadeChange,
+    handleAddNextNode,
+    handleNativeSelectChange,
+  } = useNodeOperations(id, data)
   const { isExcute, handleSend } = useHandleSend(id);
 
-  const promptModalVisible = useMemo(() => {
-    return !isSelection && selected;
-  }, [isSelection, selected]);
+  const collaboration = getCanvasViewBinding()?.collaboration
+  const collaborative = !!collaboration
+  const [documentImporting, setDocumentImporting] = useState(false)
+  const editProtected = useFlowStore(state => isNodeEditProtected(state.nodes.find(node => node.id === id)))
+  const promptModalVisible = !isSelection && selected && !documentImporting && data.type !== 'upload'
 
   // NodeResizer / TextNodeToolbar 共用显隐：单选且未在编辑标题时显示；只读预览不展示操作栏与缩放
-  const nodeControlVisible = useTopNodeToolbarVisible(!focus && !isSelection && selected);
+  const nodeControlVisible = useTopNodeToolbarVisible(!focus && !isSelection && selected, id)
   const debouncedUpdateValue = useMemo(() => {
     return createAgentEditorDebounce(`${id}:text`, (content: string) => {
       const current = useFlowStore.getState().nodes.find(node => node.id === id);
-      if (!current || content === current.data.value) return;
+      if (!current || isNodeEditProtected(current) || content === current.data.value) return
       updateNodeData(
         id,
         {
@@ -78,6 +92,8 @@ const TextNode = (props: any) => {
   }, [value, isEditing]);
 
   const handleSelectChange = (key: string, paramValue: string | number | boolean) => {
+    if (data.modelParamsReadOnly === true) return
+    if (collaborative) return handleNativeSelectChange(key, paramValue)
     let params = { ...data.params };
     if (key === 'model') {
       params = createDefaultParams(modelsMap, nodeType, String(paramValue));
@@ -100,8 +116,8 @@ const TextNode = (props: any) => {
   );
 
   const enterEditing = useCallback(() => {
-    setIsEditing(true);
-  }, []);
+    if (!collaborative && !editProtected) setIsEditing(true)
+  }, [collaborative, editProtected])
 
   const handleBlur = useCallback(() => {
     setIsEditing(false);
@@ -131,13 +147,16 @@ const TextNode = (props: any) => {
         height: height ? height : defaultHeight,
       }}
     >
-      <NodeResizer minWidth={defaultWidth} minHeight={defaultHeight} isVisible={nodeControlVisible} />
+      <NodeResizer minWidth={defaultWidth} minHeight={defaultHeight} isVisible={nodeControlVisible && !collaborative} />
       {handlers.map((item: Handler) => {
         return <Handle type={item.type} position={item.position} id={item.id} style={item.style} key={item.id} />;
       })}
 
       {/* 主体富文本区域 */}
-      <div className='relative w-full h-full border border-white/25 rounded-2xl overflow-hidden bg-[#1f1f1f]'>
+      {collaboration ? <NativeTextBody id={id} value={value || ''} title={title || ''} collaboration={collaboration} editProtected={editProtected} onBusyChange={setDocumentImporting} toolbarVisible={nodeControlVisible} operations={<NodeOperation
+        type={nodeType} nodeId={id} url={value} status={status}
+        onAddNextTool={toolType => handleAddNextNode(nodeType, toolType, position)} onCopy={handleCopy} onDelete={handleDelete}
+      />} /> : <div className='relative w-full h-full border border-white/25 rounded-2xl overflow-hidden bg-[#1f1f1f]'>
         {isEditing ? (
           <RichTextEditor
             value={inputContent}
@@ -152,13 +171,14 @@ const TextNode = (props: any) => {
           <RichTextViewer value={inputContent} onDoubleClick={enterEditing} className='cursor-pointer select-none no-scrollbar' />
         ) : (
           <div className={styles.bgImage}>
-            <UploadContent type={nodeType} selected={selected} onClick={enterEditing} />
+            {!editProtected && <UploadContent type={nodeType} selected={selected} onClick={enterEditing} />}
           </div>
         )}
-      </div>
+      </div>}
 
       <NodeTitle
         name={title}
+        nodeId={id}
         nodeType={nodeType}
         selected={selected}
         titleStyle={titleStyle}
@@ -170,9 +190,9 @@ const TextNode = (props: any) => {
       <StatusOverlay status={status} errorMsg={errorMsg} type={nodeType} id={id} />
 
       {/* 顶部工具栏 */}
-      <NodeToolbar isVisible={nodeControlVisible} position={Position.Top} align='center' offset={36}>
+      {!collaborative && <NodeToolbar isVisible={nodeControlVisible} position={Position.Top} align='center' offset={36}>
         <div className='flex items-center gap-1'>
-          <TextNodeToolbar editor={editor} mode='node' onOpenModal={handleOpenModal} />
+          {!editProtected && <TextNodeToolbar editor={editor} mode='node' onOpenModal={handleOpenModal} />}
           <NodeOperation
             type={nodeType}
             url={value}
@@ -182,12 +202,12 @@ const TextNode = (props: any) => {
             onDelete={handleDelete}
           />
         </div>
-      </NodeToolbar>
+      </NodeToolbar>}
 
       {/* 底部 Prompt 模型面板 */}
       {promptModalVisible && (
         <NodeToolbar isVisible={promptModalVisible} position={Position.Bottom} align='center'>
-          <ReadOnlyPromptGuard>
+          <ReadOnlyPromptGuard nodeId={id}>
             <PromptModel
               isExcute={isExcute}
               props={props}

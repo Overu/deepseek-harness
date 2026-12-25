@@ -33,6 +33,8 @@ interface ImageLipSyncPromptModelProps {
   onSend: () => void;
   caculatePoint: number;
   pointLoading?: boolean;
+  collaborative?: boolean
+  renderSend?: (allowed: boolean, flush?: () => void) => React.ReactNode
 }
 
 const ImageLipSyncPromptModel = ({
@@ -50,6 +52,8 @@ const ImageLipSyncPromptModel = ({
   onSend,
   caculatePoint,
   pointLoading = false,
+  collaborative = false,
+  renderSend,
 }: ImageLipSyncPromptModelProps) => {
   const toolPermissionDisabled = useToolPermissionDisabled('imageLipSyncTool');
   const params = data.params || {};
@@ -85,6 +89,7 @@ const ImageLipSyncPromptModel = ({
     nodeId,
     imageUrl,
     mode,
+    enabled: !collaborative,
     characterInfo,
     onUpdateCharacterInfo: handleUpdateCharacterInfo,
   });
@@ -283,7 +288,8 @@ const ImageLipSyncPromptModel = ({
         onKeyDown={e => e.stopPropagation()}
         onChange={e => {
           setPrompt(e.target.value);
-          debouncedUpdatePrompt(e.target.value);
+          if (collaborative) onChangePrompt(e.target.value)
+          else debouncedUpdatePrompt(e.target.value)
         }}
         rows={4}
         placeholder={mode === 'multiple' ? MULTIPLE_PLACEHOLDER : SINGLE_PLACEHOLDER}
@@ -309,7 +315,7 @@ const ImageLipSyncPromptModel = ({
             </>
           ) : null}
         </div>
-        <SendButton
+        {renderSend ? renderSend(allowSend && !isExcute && !disabledReason) : !collaborative && <SendButton
           isExcute={isExcute}
           allowSend={allowSend}
           caculatePoint={caculatePoint}
@@ -318,7 +324,7 @@ const ImageLipSyncPromptModel = ({
             if (!isExcute && allowSend) onSend();
           }}
           disabledReason={disabledReason}
-        />
+        />}
       </div>
       <MediaPreview visible={imagePreviewVisible} url={imageUrl ? [imageUrl] : []} type={['image']} initialIndex={0} onClose={() => setImagePreviewVisible(false)} />
     </div>

@@ -96,7 +96,7 @@ test('batch catalog verifies installed schema shape and keeps workflow instructi
   let run
   const ctx = { tools: { register: definition => { run = definition } }, on: () => {}, effect: () => {}, logger: { warn: () => {} } }
   registerCanvasRunTools(ctx, {})
-  assert.deepEqual(Object.keys(run.parameters.properties), ['canvasId', 'nodeIds', 'expectedVersion'])
+  assert.deepEqual(Object.keys(run.parameters.properties), ['canvasId', 'nodeId', 'nodeIds', 'expectedVersion'])
   assert.equal(run.parameters.properties.nodeIds.type, 'array')
   assert.equal(run.parameters.properties.nodeIds.items.type, 'string')
   assert.match(run.description, /paused/)

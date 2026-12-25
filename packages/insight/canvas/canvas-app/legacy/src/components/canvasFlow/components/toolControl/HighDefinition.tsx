@@ -16,6 +16,8 @@ interface HighDefinitionProps {
   onLayerClick: (imageList: string[] | undefined, params: Params) => void; // 点击回调
   /** 账号工具权限不足 */
   permissionDisabled?: boolean;
+  hideSend?: boolean
+  renderSend?: (allowed: boolean) => React.ReactNode
 }
 
 const selectList = [
@@ -48,6 +50,8 @@ const HighDefinition: React.FC<HighDefinitionProps> = ({
   execute,
   onLayerClick,
   permissionDisabled = false,
+  hideSend = false,
+  renderSend,
 }) => {
   const [selectOptions] = useState([...selectList]);
   const [selectValue, setSelectValue] = useState(initialResolution || '2K');
@@ -87,8 +91,15 @@ const HighDefinition: React.FC<HighDefinitionProps> = ({
           ))}
         </SelectContent>
       </Select>
-      <Separator className='mx-2 bg-white h-4' orientation='vertical' />
-      <SendButton isExcute={execute} allowSend={allowSend} caculatePoint={caculatePoint} onClick={() => onLayerClick(imageList, params)} pointLoading={pointLoading} />
+      {renderSend ? <><Separator className='mx-2 bg-white h-4' orientation='vertical' />{renderSend(allowSend)}</> : !hideSend && <><Separator className='mx-2 bg-white h-4' orientation='vertical' />
+        <SendButton
+          isExcute={execute}
+          allowSend={allowSend}
+          caculatePoint={caculatePoint}
+          onClick={() => onLayerClick(imageList, params)}
+          pointLoading={pointLoading}
+        />
+      </>}
     </div>
   );
 };

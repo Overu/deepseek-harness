@@ -115,7 +115,8 @@ export function registerCanvasTools(ctx: Context, bridge: CanvasHostBridge, { cr
     pending: boolean
     promise: Promise<CanvasCreateOutput> }>()
   const batches = new Map<string, { fingerprint: string
-    promise: Promise<CanvasBatchWriteOutput | ToolRejection> }>()
+    promise: Promise<CanvasBatchWriteOutput | ToolRejection | (CanvasOperationResult & { requestId: string
+      address: string })> }>()
   let disposed = false
   ctx.effect(() => () => { disposed = true; creations.clear(); batches.clear() }, 'desktop-canvas: create and edit receipts')
 
@@ -166,6 +167,23 @@ export function registerCanvasTools(ctx: Context, bridge: CanvasHostBridge, { cr
         const view = args.view ?? 'summary'
         if (view === 'summary') {
           argumentsObject(args, ['canvasId', 'view'])
+          if (exec.agent) {
+            try {
+              const target = await bridge.ensureContext(sessionOf(exec), id, 'read', request + ':prepare', exec.signal)
+              const result = await bridge.dispatch(target, request + ':summary', { action: 'canvas.summary' }, exec.signal)
+              if (result.status !== 'summary') return JSON.stringify(result)
+              return JSON.stringify({
+                canvasId: id,
+                name: result.name,
+                nodeCount: result.nodeCount,
+                nodes: result.nodes,
+                address: canvasAddress(id),
+              })
+            } catch (error) {
+              // Standalone summary reads predate the resident Client. Never retry a failed collaborative read through legacy storage.
+              if (!(error instanceof CanvasAgentError) || error.code !== 'CLIENT_UNAVAILABLE') throw error
+            }
+          }
           const snapshot = await getCanvas(id, exec.signal)
           return JSON.stringify({ ...snapshot, nodes: snapshot.nodes.slice(0, 20), address: canvasAddress(id) })
         }
@@ -190,7 +208,26 @@ export function registerCanvasTools(ctx: Context, bridge: CanvasHostBridge, { cr
     async execute(input, exec) {
       const request = requestId('canvas_node_edit', exec); let id: CanvasId | undefined
       try {
-        const args = argumentsObject(input, ['canvasId', 'expectedVersion', 'ops']); id = idOf(args)
+        const args = argumentsObject(input, ['canvasId', 'expectedVersion', 'ops', 'action', 'node', 'nodeId',
+          'nodeIds', 'changes', 'configuration']); id = idOf(args)
+        if ('action' in args) {
+          const fields = args.action === 'add' ? ['node'] : args.action === 'update' ? ['nodeId', 'changes']
+            : args.action === 'delete' ? ['nodeIds'] : args.action === 'configure' ? ['nodeId', 'configuration'] : null
+          if (!fields) throw new CanvasAgentError('INVALID_ARGUMENT', '节点操作仅支持add/update/delete/configure')
+          argumentsObject(args, ['canvasId', 'expectedVersion', 'action', ...fields])
+          const operation = parseBridgeOperation({ action: `node.${String(args.action)}`, expectedVersion: args.expectedVersion,
+            ...Object.fromEntries(fields.filter(key => key in args).map(key => [key, args[key]])) })
+          const fingerprint = bridgeFingerprint(args), old = batches.get(request)
+          if (old) {
+            if (old.fingerprint !== fingerprint) throw new CanvasAgentError('DUPLICATE_REQUEST_MISMATCH', '相同节点编辑调用的参数不同')
+            return JSON.stringify(await old.promise)
+          }
+          if (batches.size >= MAX_BRIDGE_RECORDS) throw new CanvasAgentError('BRIDGE_OVERLOADED', '节点编辑回执缓存已达上限')
+          const promise = dispatchCanvasWrite(bridge, id, operation, exec, request)
+          batches.set(request, { fingerprint, promise })
+          return JSON.stringify(await promise)
+        }
+        argumentsObject(args, ['canvasId', 'expectedVersion', 'ops'])
         if (!Array.isArray(args.ops) || args.ops.length === 0) throw new CanvasAgentError('INVALID_ARGUMENT', 'ops必须为非空数组')
         const operations = args.ops.map((raw) => {
           const op = argumentsObject(raw, ['op', 'node', 'nodeId', 'changes', 'configuration'])

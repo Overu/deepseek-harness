@@ -350,6 +350,7 @@ export class CanvasManager {
       this.canvas.dispose();
       this.canvas = undefined as any;
     }
+    this.isLoading = false
   }
 
   toJSON(): any {
@@ -364,8 +365,10 @@ export class CanvasManager {
 
     performanceMonitor.mark('loadJSON:start');
     this.isLoading = true;
+    const canvas = this.canvas
     try {
-      await this.canvas.loadFromJSON(json);
+      await canvas.loadFromJSON(json)
+      if (this.canvas !== canvas) throw new Error('编辑器已关闭，请重新打开')
 
       // ⭐⭐⭐ 加载后确保workspace和handles的状态正确
       this.canvas.forEachObject(obj => {
@@ -419,7 +422,7 @@ export class CanvasManager {
       console.error('Failed to load JSON:', error);
       throw error;
     } finally {
-      this.isLoading = false;
+      if (this.canvas === canvas) this.isLoading = false
       performanceMonitor.mark('loadJSON:end');
       performanceMonitor.measure('loadJSON', 'loadJSON:start', 'loadJSON:end');
     }
@@ -563,6 +566,7 @@ export class CanvasManager {
    * @returns Promise<fabric.Image>
    */
   public async addImage(url: string): Promise<fabric.Image> {
+    const canvas = this.canvas
     // 如果当前是抓手模式，临时切换回选择模式
     if (this.currentMode === 'hand') {
       this.setMode('select');
@@ -575,6 +579,7 @@ export class CanvasManager {
     const img = await fabric.Image.fromURL(corsUrl, {
       crossOrigin: 'anonymous',
     });
+    if (this.canvas !== canvas) throw new Error('编辑器已关闭，请重新打开')
 
     // 使用工作区中心作为插入位置
     const { left: centerLeft, top: centerTop } = this.getWorkspaceCenter();

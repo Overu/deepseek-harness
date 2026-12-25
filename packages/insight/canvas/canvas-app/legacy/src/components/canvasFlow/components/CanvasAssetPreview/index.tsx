@@ -10,6 +10,7 @@ import { useFlowStore } from '@/store/flowStore';
 import { isDesktopCanvas } from '@/utils';
 import { createFilePreviewItemsFromUrls, FilePreviewStage, resolveFilePreviewType, useFilePreviewController, type FilePreviewItem } from '@/components/common/filePreview';
 import { useCanvasAssetPreviewState } from './useCanvasAssetPreviewState';
+import type { CanvasNodePsdPreview } from '@/utils/imageLayerPsd'
 
 export interface CanvasAssetPreviewProps {
   visible: boolean;
@@ -17,13 +18,19 @@ export interface CanvasAssetPreviewProps {
   nodeId: string;
   urls: string | string[];
   initialIndex?: number;
+  psd?: CanvasNodePsdPreview
 }
 
 export const CanvasAssetPreview: React.FC<CanvasAssetPreviewProps> = props => {
-  const { visible, onClose, nodeId, urls, initialIndex = 0 } = props;
+  const { visible, onClose, nodeId, urls, initialIndex = 0, psd } = props
   const audioNode = useFlowStore(state => state.nodes.some(node => node.id === nodeId && node.type === 'audio'));
-  const items = useMemo(() => createFilePreviewItemsFromUrls(urls, audioNode ? (Array.isArray(urls) ? urls : [urls]).map(() => 'audio') : undefined), [urls, audioNode]);
-  const itemsKey = useMemo(() => items.map(item => item.id).join('|'), [items]);
+  const items = useMemo<FilePreviewItem[]>(() => psd
+    ? [
+      ...(psd.coverUrl ? [{ id: 'cover', type: 'image' as const, url: psd.coverUrl, name: '合成封面' }] : []),
+      ...psd.previewLayers.map(({ slot, url }) => ({ id: `layer-${slot}`, type: 'image' as const, url, name: `图层 ${slot + 1}` })),
+    ]
+    : createFilePreviewItemsFromUrls(urls, audioNode ? (Array.isArray(urls) ? urls : [urls]).map(() => 'audio') : undefined), [urls, audioNode, psd])
+  const itemsKey = useMemo(() => JSON.stringify(items.map(item => [item.id, item.url])), [items])
   const preview = useFilePreviewController({
     items,
     initialIndex,
@@ -33,13 +40,14 @@ export const CanvasAssetPreview: React.FC<CanvasAssetPreviewProps> = props => {
     keyboardDirections: 'all',
   });
   const { detailData, detailLoading, sourceParam, fieldChoicesMap, fieldLabelsMap, expandedPromptIndices, onTogglePromptExpand } = useCanvasAssetPreviewState({
-    visible,
+    visible: visible && !psd,
     nodeId,
-    currentUrl: preview.activeItem?.url || '',
+    currentUrl: psd ? '' : preview.activeItem?.url || '',
   });
 
   const stageItem = useMemo<FilePreviewItem | undefined>(() => {
     if (!preview.activeItem) return undefined;
+    if (psd) return preview.activeItem
     if (!detailData) {
       // 详情返回前延续原有的图片兜底展示，但不把未知地址加入图片预请求队列，
       // 避免将无扩展名的视频等大文件误当图片下载。
@@ -57,7 +65,7 @@ export const CanvasAssetPreview: React.FC<CanvasAssetPreviewProps> = props => {
       name: detailData.assetName || preview.activeItem.name,
       text: detailData.text || preview.activeItem.text,
     };
-  }, [detailData, preview.activeItem]);
+  }, [detailData, preview.activeItem, psd])
 
   const navigate = useCallback(
     (direction: 'up' | 'down') => {
@@ -71,6 +79,37 @@ export const CanvasAssetPreview: React.FC<CanvasAssetPreviewProps> = props => {
   );
 
   if (!visible) return null;
+
+  if (psd) return (
+    <Dialog open onOpenChange={open => !open && onClose()}>
+      <DialogPortal>
+        <DialogContent className='w-screen h-screen max-w-[1920px] p-0' onKeyDown={(event) => {
+          event.stopPropagation()
+          if (event.altKey || event.ctrlKey || event.metaKey) return
+          if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+            event.preventDefault()
+            preview.goPrevious()
+          }
+          if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+            event.preventDefault()
+            preview.goNext()
+          }
+        }} onPaste={event => event.stopPropagation()}>
+          <DialogTitle className='hidden'>PSD 文件预览</DialogTitle>
+          <div className='flex h-full w-full flex-col overflow-hidden bg-[#050505]' aria-label='PSD 图层图集'>
+            <div className='relative flex min-h-0 flex-1 items-center justify-center'>
+              {stageItem ? <FilePreviewStage item={stageItem} onItemReady={preview.markActiveItemReady} onItemError={preview.markActiveItemFailed} /> : <span role='status' className='text-sm text-white/65'>PSD 封面暂不可用</span>}
+              {items.length > 1 && <NavButtons onNavigate={navigate} assetIndex={preview.activeIndex} totalCount={items.length} />}
+            </div>
+            <div className='flex flex-wrap items-center justify-center gap-2 p-4 text-white'>
+              {!psd.coverUrl && <span role='status' className='text-sm text-white/65'>PSD 封面暂不可用</span>}
+              {items.map((item, index) => <button key={item.id} type='button' onClick={() => preview.setActiveIndex(index)} aria-pressed={preview.activeIndex === index} className='rounded-md px-3 py-2 text-sm hover:bg-white/10 aria-pressed:bg-white/20'>{item.name}</button>)}
+            </div>
+          </div>
+        </DialogContent>
+      </DialogPortal>
+    </Dialog>
+  )
 
   const hasSourceParam = sourceParam != null;
   const isToolSource = isToolSourceParam(sourceParam);

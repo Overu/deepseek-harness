@@ -4,7 +4,7 @@ import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import type { CanvasViewBinding } from '../src/canvas-service-binding'
 
-const fixture = vi.hoisted(() => ({ binding: undefined as Pick<CanvasViewBinding, 'points' | 'onRelease'> | undefined }))
+const fixture = vi.hoisted(() => ({ binding: undefined as Pick<CanvasViewBinding, 'points' | 'onRelease' | 'members'> | undefined }))
 vi.mock('../src/canvas-service-binding', () => ({ getCanvasViewBinding: () => fixture.binding }))
 vi.mock('../legacy/src/api/workflow', () => ({ shareCanvas: vi.fn() }))
 vi.mock('../legacy/src/store/flowStore', () => ({ useFlowStore: { getState: vi.fn() } }))
@@ -87,4 +87,26 @@ it('removes the balance when the desktop account expires', async () => {
   await render()
   await act(async () => window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT)))
   expect(pointsButton()).toBeNull()
+})
+
+it('hides legacy sharing when the collaboration view cannot export a complete graph', async () => {
+  await act(async () => root.render(createElement(AuthProvider, { children: createElement(DesktopCanvasHeader, { id: '2873', name: '测试画布', thumbnailUrl: '', ready: true, allowShare: false }) })))
+  const share = [...container.querySelectorAll('button')].find(button => button.textContent === '分享')
+  expect(share).toBeUndefined()
+  const { shareCanvas } = await import('../legacy/src/api/workflow')
+  expect(shareCanvas).not.toHaveBeenCalled()
+})
+
+it('shows collaboration management only to the owner and does not create an invitation on render', async () => {
+  const points = createPointStoreApi(() => '2873', () => ({ silentError: true }))
+  const currentInvitation = vi.fn()
+  fixture.binding = { points, onRelease: () => () => {}, members: {
+    currentInvitation, invite: vi.fn(), list: vi.fn(), watch: vi.fn(),
+  } }
+  await render()
+  expect(container.querySelector('button[aria-label="协作"]')).not.toBeNull()
+  expect(currentInvitation).not.toHaveBeenCalled()
+  fixture.binding.members = undefined
+  await render()
+  expect(container.querySelector('button[aria-label="协作"]')).toBeNull()
 })

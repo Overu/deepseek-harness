@@ -75,6 +75,7 @@
     "@deepseek-ai/dsh-system-prompt": "workspace:*",
     "@deepseek-ai/dsh-user-questions": "workspace:*",
     "@types/node": "24.10.1",
+    "@types/ws": "^8.18.1",
     "esbuild": "0.25.12",
     "react": "^19.3.1",
     "tsx": "4.20.6",
@@ -96,6 +97,7 @@
   "dependencies": {
     "ali-oss": "6.20.0",
     "mediabunny": "1.51.0",
+    "ws": "^8.21.3",
     "zod": "4.6.6",
     "@deepseek-ai/dsh-util-crypto": "workspace:*",
     "@deepseek-ai/dsh-llm": "workspace:*",

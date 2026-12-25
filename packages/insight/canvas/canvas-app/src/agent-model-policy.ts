@@ -91,6 +91,7 @@ export function resolveAgentNodeConfiguration(state: AgentNodeState, node: Node,
     height: number }
 } {
   const configuration = parseNodeConfiguration(input)
+  if (node.data.modelParamsReadOnly === true) throw new CanvasAgentError('READ_ONLY', '模型参数只读')
   if (!state.nodes.some(current => current.id === node.id)) throw new CanvasAgentError('NODE_NOT_FOUND', '目标节点已不存在')
   if (node.type === 'audio') return resolveAgentAudioConfiguration(state, node, configuration)
   if (configuration.voiceId !== undefined || configuration.seniorParams !== undefined) throw new CanvasAgentError('INVALID_ARGUMENT', 'voiceId和seniorParams仅用于音频配置')

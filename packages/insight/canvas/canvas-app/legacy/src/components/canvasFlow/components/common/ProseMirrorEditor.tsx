@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
+import React, { useEffect, useRef, useState, useCallback, useMemo, useSyncExternalStore } from 'react'
 import { EditorState, Plugin, TextSelection, NodeSelection, Transaction } from 'prosemirror-state';
 import { EditorView, Decoration, DecorationSet } from 'prosemirror-view';
 import { history, undo, redo } from 'prosemirror-history';
@@ -11,6 +11,8 @@ import type { MentionPluginState, MentionItem } from '@/lib/mentionPlugin';
 import MentionDropdown, { type MentionDropdownHandle } from './MentionDropdown';
 import { usePreventWheelZoom } from '@/hooks/usePreventWheelZoom';
 import { useFlowStore } from '@/store/flowStore';
+import { getCanvasViewBinding } from '../../../../../../src/canvas-service-binding'
+import { canEditNativePrompt } from '../../../../../../src/collaboration/nativePromptPermission'
 
 /**
  * 尾随零宽字符插件：确保 mention 节点后面始终有文本节点，
@@ -66,6 +68,7 @@ const createPlaceholderPlugin = (getPlaceholderText: () => string): Plugin => {
 };
 
 interface Props {
+  nodeId?: string
   value: string; // 外部传入的值
   mentions: MentionItem[];
   onSearch?: (query: string) => void;
@@ -74,8 +77,14 @@ interface Props {
   placeholder?: string;
 }
 
-const ProseMirrorEditor: React.FC<Props> = ({ value, mentions, onSearch, onChange, autoFocus = false, placeholder }) => {
-  const readOnly = useFlowStore(state => state.readOnly);
+const subscribeEmpty = () => () => {}
+const emptyState = () => undefined
+
+const ProseMirrorEditor: React.FC<Props> = ({ nodeId, value, mentions, onSearch, onChange, autoFocus = false, placeholder }) => {
+  const storeReadOnly = useFlowStore(state => state.readOnly)
+  const collaboration = getCanvasViewBinding()?.collaboration
+  const state = useSyncExternalStore(collaboration?.subscribe ?? subscribeEmpty, collaboration?.getState ?? emptyState, emptyState)
+  const readOnly = collaboration ? !canEditNativePrompt(state, nodeId) : storeReadOnly
   const readOnlyRef = useRef(readOnly);
   const containerRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<HTMLDivElement>(null);

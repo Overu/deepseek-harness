@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
+import { toast } from 'sonner'
 import { ExtensionEngine, type ExtensionResult } from '../core/ExtensionEngine';
 
-export const useExtensionEngine = (imageUrl?: string) => {
+export const useExtensionEngine = (imageUrl?: string, initial?: ExtensionResult, onChange?: (result: ExtensionResult) => void) => {
+  const initialRef = useRef(initial)
+  const onChangeRef = useRef(onChange)
+  onChangeRef.current = onChange
   const engineRef = useRef<ExtensionEngine | null>(null);
   const [canvasEl, setCanvasEl] = useState<HTMLCanvasElement | null>(null);
   const canvasRef = useCallback((node: HTMLCanvasElement | null) => {
@@ -13,18 +17,24 @@ export const useExtensionEngine = (imageUrl?: string) => {
     if (node) setContainerEl(node);
   }, []);
 
+  const [loadFailed, setLoadFailed] = useState(false)
   const [isReady, setIsReady] = useState(false);
   const [maskSize, setMaskSize] = useState({ width: 0, height: 0 });
   const [tooltip, setTooltip] = useState({ visible: false, x: 0, y: 0, text: '' });
 
   useEffect(() => {
-    if (!canvasEl || !imageUrl) return;
+    if (!canvasEl || !containerEl || !imageUrl) return
+    setIsReady(false)
 
+    setLoadFailed(false)
     const engine = new ExtensionEngine();
+    let active = true
     engineRef.current = engine;
 
     engine.setOnMaskChange((width, height) => {
       setMaskSize({ width, height });
+      const result = engine.getResult()
+      if (result) onChangeRef.current?.(result)
     });
 
     engine.setOnTooltipChange(info => {
@@ -58,9 +68,12 @@ export const useExtensionEngine = (imageUrl?: string) => {
 
       try {
         await engine.loadImage(imageUrl);
+        if (!active) return () => observer.disconnect()
+        if (initialRef.current && !engine.restoreResult(initialRef.current)) toast.error('扩图草稿与当前图片不匹配，请重新调整选区')
         updateCanvasSize();
         setIsReady(true);
       } catch (err) {
+        if (active) setLoadFailed(true)
         console.error(err);
       }
 
@@ -72,6 +85,7 @@ export const useExtensionEngine = (imageUrl?: string) => {
     const cleanupResize = initEngine();
 
     return () => {
+      active = false
       cleanupResize.then(cleanup => cleanup?.());
       engine.dispose();
       engineRef.current = null;
@@ -105,6 +119,7 @@ export const useExtensionEngine = (imageUrl?: string) => {
     canvasRef,
     containerRef,
     isReady,
+    loadFailed,
     maskSize,
     tooltip,
     resizeMask,

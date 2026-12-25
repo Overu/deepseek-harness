@@ -207,7 +207,7 @@ export function createCanvasRunTracker(canvasId: string) {
         observedRunning: false,
       })
     },
-    beginMany(entries: Array<{ requestId: string; node: Node; generation: GenerationCounts }>) {
+    beginMany(entries: Array<{ requestId: string; node: Node; generation: GenerationCounts }>, source: 'personal' | 'shared' = 'personal') {
       if (disposed) throw new CanvasAgentError('CONTEXT_GONE', '生成任务上下文已释放')
       if (runs.size + entries.length > 1024) throw new CanvasAgentError('BRIDGE_OVERLOADED', '生成任务记录已达上限')
       const requestIds = new Set(entries.map(entry => entry.requestId))
@@ -219,12 +219,33 @@ export function createCanvasRunTracker(canvasId: string) {
       entries.forEach(({ requestId, node, generation }) =>
         runs.set(requestId, {
           nodeId: node.id,
+          external: source === 'shared',
           generation: { ...generation },
           baselineTaskId: taskId(node),
           baselineOutputs: outputs(node),
           observedRunning: false,
         }),
       )
+    },
+    restoreShared(requestId: string, nodeId: string, generation: GenerationCounts) {
+      if (disposed || runs.has(requestId)) return
+      runs.set(requestId, { nodeId, generation, baselineOutputs: [], observedRunning: false, external: true })
+    },
+    /** Shared workflows use the workflow ID itself on each node. A different task can never supply this Job's outputs. */
+    shared(requestId: string, version: string, phase: 'submitted' | 'running' | 'completed' | 'failed' | 'monitoring_unknown',
+      workflowTaskId?: string, node?: Node, message?: string) {
+      const entry = runs.get(requestId)
+      if (!entry || disposed || (entry.state && terminal(entry.state.phase))) return
+      if (entry.state?.workflowTaskId && entry.state.workflowTaskId !== workflowTaskId) return
+      if (entry.state?.version && !atLeast(version, entry.state.version)) return
+      entry.external = true
+      const matched = !!workflowTaskId && node?.id === entry.nodeId && taskId(node) === workflowTaskId
+      const result = matched && phase === 'completed' ? outputs(node) : []
+      if (phase === 'completed' && !result.length) phase = 'monitoring_unknown'
+      let error: Failure | undefined
+      if (phase === 'failed') error = { code: 'RUN_REJECTED', message: message || '生成未完成', retry: 'user_decision' }
+      if (phase === 'monitoring_unknown') error = { code: 'SUBMISSION_UNKNOWN', message: message || '没有可核对的本次产物，请查看原任务', retry: 'never_auto' }
+      emit(requestId, entry, { phase, version, workflowTaskId, nodeTaskId: matched ? workflowTaskId : undefined, outputs: result, error })
     },
     submitted(requestId: string, workflowTaskId: string, version: string) {
       const entry = runs.get(requestId)

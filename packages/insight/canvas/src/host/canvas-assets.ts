@@ -165,11 +165,21 @@ export function createCanvasAssetApi({ tokenProvider, transport = fetch,
       if (!userId) throw new CanvasAssetApiError('AUTH_REQUIRED', '无法确认当前桌面用户，请重新登录', 'not_sent')
       return { userId, token }
     },
-    async getUploadCredentials(fileName: string, identity: AssetIdentity, signal?: AbortSignal): Promise<Record<string, unknown>> {
+    async getUploadCredentials(
+      fileName: string,
+      identity: AssetIdentity,
+      signal?: AbortSignal,
+      canvasId?: string,
+    ): Promise<Record<string, unknown>> {
+      if (canvasId !== undefined && !longId(canvasId)) throw rejected()
       const envelope = await request('/game-ai-editor-center/upload/sts/token', identity,
-        jsonWithLongId({ fileName, libraryId: UPLOAD_LIBRARY_ID, type: UPLOAD_TYPE }, 'userId', identity.userId), signal)
+        jsonWithLongId({ fileName, libraryId: UPLOAD_LIBRARY_ID, type: UPLOAD_TYPE, ...(canvasId && { canvasId }) }, 'userId', identity.userId), signal)
       const data = object(envelope.data)
       if (!data || longId(data.userId) !== identity.userId) throw rejected()
+      if (canvasId !== undefined) {
+        const directory = typeof data.dir === 'string' ? /^([1-9][0-9]*)\/canvas\/([1-9][0-9]*)\/$/u.exec(data.dir) : null
+        if (!directory || !longId(directory[1]) || directory[2] !== canvasId) throw rejected()
+      }
       return { ...envelope, code: 'SUCCESS' }
     },
     async uploadMedia(stored: StoredImageAttachment | PreparedCanvasFile, identity: AssetIdentity,

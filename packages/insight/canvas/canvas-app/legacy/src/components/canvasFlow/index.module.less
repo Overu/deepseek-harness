@@ -96,3 +96,42 @@
   filter: brightness(1.25);
   z-index: 10 !important;
 }
+
+/* Keep ports and resize handles above the media read-only guard. */
+.collaborative :global(.react-flow__resize-control) {
+  z-index: 21;
+}
+
+.collaborative :global(.react-flow__handle) {
+  z-index: 22 !important;
+}
+
+/* The embedded canvas can be narrower than the baseline prompt's minimum width. */
+@media (max-width: 743px) {
+  .collaborative :global([data-native-prompt] > .grid) {
+    min-width: 0;
+    width: calc(100vw - 72px);
+    max-height: max(180px, 36dvh);
+    grid-auto-rows: max-content;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+}
+
+.collaborative :global([data-native-prompt] .nodrag.justify-between),
+.collaborative :global([data-native-prompt] .nodrag.justify-between > .flex:first-child) {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+.collaborative :global([data-native-actions]) {
+  max-width: calc(100vw - 24px);
+  overflow-x: auto;
+  scrollbar-width: thin;
+  overscroll-behavior-x: contain;
+}
+
+.collaborative :global([data-native-actions] > *) {
+  flex-shrink: 0;
+}

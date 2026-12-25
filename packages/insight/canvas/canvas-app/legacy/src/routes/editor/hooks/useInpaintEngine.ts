@@ -5,6 +5,7 @@ export const useInpaintEngine = (imageUrl?: string) => {
   const engineRef = useRef<InpaintEngine | null>(null);
   const [canvasEl, setCanvasEl] = useState<HTMLCanvasElement | null>(null);
   const [containerEl, setContainerEl] = useState<HTMLDivElement | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false)
   const [isReady, setIsReady] = useState(false);
   const [imageInfo, setImageInfo] = useState<InpaintImageInfo | null>(null);
   const resizeFrameRef = useRef<number | null>(null);
@@ -26,6 +27,7 @@ export const useInpaintEngine = (imageUrl?: string) => {
   useEffect(() => {
     if (!canvasEl || !containerEl || !imageUrl) return;
 
+    setLoadFailed(false)
     const engine = new InpaintEngine();
     engineRef.current = engine;
     setIsReady(false);
@@ -54,11 +56,14 @@ export const useInpaintEngine = (imageUrl?: string) => {
     engine
       .loadImage(imageUrl)
       .then(() => {
+        if (engineRef.current !== engine) return
         resizeNow();
         setIsReady(true);
         refreshImageInfo();
       })
       .catch(error => {
+        if (engineRef.current !== engine) return
+        setLoadFailed(true)
         console.error('[InpaintEngine] load image failed:', error);
       });
 
@@ -110,6 +115,7 @@ export const useInpaintEngine = (imageUrl?: string) => {
     canvasRef,
     containerRef,
     isReady,
+    loadFailed,
     imageInfo,
     recenter,
     zoomAt,

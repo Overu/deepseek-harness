@@ -58,7 +58,7 @@ test('build audit does not eagerly follow optional UI chunks, while preserving t
 })
 
 test('real Client apply owns the service effect independently of tabs/input slots and does not open a canvas', async () => {
-  const result = await build({ entryPoints: [new URL('../src/client/index.ts', import.meta.url).pathname], bundle: true, write: false, format: 'cjs', platform: 'browser', jsx: 'automatic', external: ['react', 'react/*', '@deepseek-ai/*'] })
+  const result = await build({ entryPoints: [new URL('../src/client/index.ts', import.meta.url).pathname], bundle: true, write: false, format: 'cjs', platform: 'browser', jsx: 'automatic', external: ['react', 'react/*', '@deepseek-ai/*', '@insight-ai/desktop-integration/client'] })
   const host = { location: { origin: 'http://127.0.0.1:3000' }, document: new EventTarget() }
   let opened = 0
   const effects = new Map()
@@ -94,7 +94,7 @@ test('existing authenticated page handler serves the fixed service script withou
 })
 
 test('real Client binds the on-screen session without input or canvas mounts, and releases only on session changes', async () => {
-  const result = await build({ entryPoints: [new URL('../src/client/index.ts', import.meta.url).pathname], bundle: true, write: false, format: 'cjs', platform: 'browser', jsx: 'automatic', external: ['react', 'react/*', '@deepseek-ai/*'] })
+  const result = await build({ entryPoints: [new URL('../src/client/index.ts', import.meta.url).pathname], bundle: true, write: false, format: 'cjs', platform: 'browser', jsx: 'automatic', external: ['react', 'react/*', '@deepseek-ai/*', '@insight-ai/desktop-integration/client'] })
   const effects = new Map(), entries = [], posts = [], mounted = mountedSession()
   let opened = 0, attaches = 0
   const host = { location: { origin: 'http://127.0.0.1:3000' }, document: new EventTarget() }
@@ -139,7 +139,7 @@ test('real Client binds the on-screen session without input or canvas mounts, an
 
 
 test('real Client opens assistant canvas links only from the active session and until unload', async () => {
-  const result = await build({ entryPoints: [new URL('../src/client/index.ts', import.meta.url).pathname], bundle: true, write: false, format: 'cjs', platform: 'browser', jsx: 'automatic', external: ['react', 'react/*', '@deepseek-ai/*'] })
+  const result = await build({ entryPoints: [new URL('../src/client/index.ts', import.meta.url).pathname], bundle: true, write: false, format: 'cjs', platform: 'browser', jsx: 'automatic', external: ['react', 'react/*', '@deepseek-ai/*', '@insight-ai/desktop-integration/client'] })
   const effects = new Map(), entries = [], navigations = [], definitions = []
   const host = { location: { origin: 'http://127.0.0.1:3000' }, document: new EventTarget() }
   let onScreen

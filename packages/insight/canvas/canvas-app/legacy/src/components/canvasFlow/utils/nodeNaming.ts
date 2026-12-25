@@ -5,7 +5,7 @@ const { nodeTitleMap } = setting;
 
 export type NodeTitleAssignMode = 'auto' | 'copy' | 'template' | 'none';
 
-export type NodeTitleValidationResult = { ok: true; title: string } | { ok: false; reason: 'empty' | 'duplicate' | 'missing' };
+export type NodeTitleValidationResult = { ok: true; title: string } | { ok: false; reason: 'empty' | 'duplicate' | 'missing' | 'protected' }
 
 type NodeWithTitleAssignment = Node & {
   titleAssignment?: 'preserve';

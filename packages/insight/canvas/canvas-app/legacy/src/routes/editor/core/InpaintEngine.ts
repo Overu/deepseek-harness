@@ -39,9 +39,10 @@ export class InpaintEngine {
   public async loadImage(url: string): Promise<void> {
     if (!this.canvas) return;
 
-    const img = await fabric.FabricImage.fromURL(url, {
-      crossOrigin: 'anonymous',
-    });
+    // The mask is drawn and exported on its own canvas, without reading background pixels.
+    const canvas = this.canvas
+    const img = await fabric.FabricImage.fromURL(url)
+    if (this.canvas !== canvas) { img.dispose(); return }
 
     const element = img.getElement() as HTMLImageElement;
     const naturalWidth = element.naturalWidth || img.width || 0;

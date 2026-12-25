@@ -1,7 +1,44 @@
-/**
- * Markdown 与 HTML 双向转换，支持 H1~H3、加粗、斜体、删除线、行内代码、代码块、引用、列表、分割线和正文段落。
- * 没有引入 @tiptap/markdown，是因为这里的需求相对简单，自定义更灵活。
- */
+/** 在解码单元格内容前分列，避免把转义竖线当成列分隔符。 */
+function tableCells(line: string): string[] {
+  const cells = line.trim().split(/(?<!\\)\|/)
+  if (cells.length < 2) return []
+  if (cells[0] === '') cells.shift()
+  if (cells[cells.length - 1] === '') cells.pop()
+  return cells.map(cell => cell.trim())
+}
+
+function tableDelimiters(header: string, nextLine: string): string[] | undefined {
+  if (!header.includes('|') || !nextLine.includes('-')) return
+  const delimiters = tableCells(nextLine)
+  if (
+    delimiters.length &&
+    delimiters.every(cell => /^:?-+:?$/.test(cell)) &&
+    tableCells(header).length === delimiters.length
+  )
+    return delimiters
+}
+
+function renderTableRow(cells: string[], delimiters: string[], tag: 'th' | 'td'): string {
+  const columns = delimiters.map((delimiter, index) => {
+    const left = delimiter.startsWith(':')
+    const right = delimiter.endsWith(':')
+    const align = left && right ? 'center' : left ? 'left' : right ? 'right' : ''
+    const cell = (cells[index] ?? '').replace(/\\\||&#124;/g, '|')
+    const content = formatInline(cell, true)
+    return `<${tag}${align ? ` align="${align}"` : ''}><p>${content}</p></${tag}>`
+  })
+  return `<tr>${columns.join('')}</tr>`
+}
+
+function isJsonDocument(text: string): boolean {
+  if (!/^\s*[[{]/.test(text)) return false
+  try {
+    JSON.parse(text)
+    return true
+  } catch {
+    return false
+  }
+}
 
 /**
  * 将 Markdown 字符串解析为语义化 HTML 字符串
@@ -12,6 +49,8 @@ export function markdownToHtml(markdown: string): string {
   // 统一换行符
   const rawLines = markdown.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
 
+  if (isJsonDocument(markdown)) return `<p>${rawLines.map(escapeHtml).join('<br>')}</p>`
+
   const htmlChunks: string[] = [];
   let inUl = false;
   let inOl = false;
@@ -19,6 +58,7 @@ export function markdownToHtml(markdown: string): string {
   let paragraphLines: string[] = [];
   let quoteLines: string[] = [];
   let codeLines: string[] = [];
+  let codeLanguage = ''
 
   const closeListIfOpen = () => {
     if (inUl) {
@@ -33,18 +73,19 @@ export function markdownToHtml(markdown: string): string {
 
   const flushParagraph = () => {
     if (!paragraphLines.length) return;
-    htmlChunks.push(`<p>${paragraphLines.map(formatInline).join('<br />')}</p>`);
+    htmlChunks.push(`<p>${paragraphLines.map(line => formatInline(line)).join('<br />')}</p>`)
     paragraphLines = [];
   };
 
   const flushQuote = () => {
     if (!quoteLines.length) return;
-    htmlChunks.push(`<blockquote><p>${quoteLines.map(formatInline).join('<br />')}</p></blockquote>`);
+    htmlChunks.push(`<blockquote><p>${quoteLines.map(line => formatInline(line)).join('<br />')}</p></blockquote>`)
     quoteLines = [];
   };
 
   const flushCodeBlock = () => {
-    htmlChunks.push(`<pre><code>${escapeHtml(codeLines.join('\n'))}</code></pre>`);
+    const languageClass = codeLanguage ? ` class="language-${codeLanguage}"` : ''
+    htmlChunks.push(`<pre><code${languageClass}>${escapeHtml(codeLines.join('\n'))}</code></pre>`)
     codeLines = [];
   };
 
@@ -62,7 +103,9 @@ export function markdownToHtml(markdown: string): string {
       continue;
     }
 
-    if (/^```(?:[\w-]+)?\s*$/.test(trimmed)) {
+    const fence = trimmed.match(/^```([\w-]*)$/)
+    if (fence) {
+      codeLanguage = fence[1]
       flushParagraph();
       flushQuote();
       closeListIfOpen();
@@ -75,6 +118,23 @@ export function markdownToHtml(markdown: string): string {
       flushParagraph();
       flushQuote();
       closeListIfOpen();
+      continue
+    }
+
+    const delimiters = tableDelimiters(line, rawLines[i + 1] ?? '')
+    if (delimiters) {
+      flushParagraph()
+      flushQuote()
+      closeListIfOpen()
+      htmlChunks.push('<table><thead>', renderTableRow(tableCells(line), delimiters, 'th'), '</thead><tbody>')
+      i++
+      while (i + 1 < rawLines.length) {
+        const cells = tableCells(rawLines[i + 1])
+        if (!cells.length || cells.length > delimiters.length) break
+        htmlChunks.push(renderTableRow(cells, delimiters, 'td'))
+        i++
+      }
+      htmlChunks.push('</tbody></table>')
       continue;
     }
 
@@ -176,7 +236,7 @@ export function markdownToHtml(markdown: string): string {
 /**
  * 格式化行内元素（加粗、斜体）
  */
-function formatInline(text: string): string {
+function formatInline(text: string, inTableCell = false): string {
   if (!text) return '';
 
   const inlineCode: string[] = [];
@@ -185,17 +245,22 @@ function formatInline(text: string): string {
     return `<codex-inline-code data-index="${index}"></codex-inline-code>`;
   });
 
+  if (inTableCell) formatted = formatted.replace(/&lt;br\s*\/?&gt;/gi, '<br>')
+
   // 删除线 (~~text~~)
   formatted = formatted.replace(/~~(.*?)~~/g, '<s>$1</s>');
 
   // 加粗+斜体 (***text*** 或 ___text___)
-  formatted = formatted.replace(/(\*\*\*|___)(.*?)\1/g, '<strong><em>$2</em></strong>');
+  formatted = formatted.replace(/\*\*\*(.+?)\*\*\*/g, '<strong><em>$1</em></strong>')
+  formatted = formatted.replace(/(?<!\w)___(.+?)___(?!\w)/g, '<strong><em>$1</em></strong>')
 
   // 加粗 (**text** 或 __text__)
-  formatted = formatted.replace(/(\*\*|__)(.*?)\1/g, '<strong>$2</strong>');
+  formatted = formatted.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+  formatted = formatted.replace(/(?<!\w)__(.+?)__(?!\w)/g, '<strong>$1</strong>')
 
   // 斜体 (*text* 或 _text_)
-  formatted = formatted.replace(/(\*|_)(.*?)\1/g, '<em>$2</em>');
+  formatted = formatted.replace(/\*(.+?)\*/g, '<em>$1</em>')
+  formatted = formatted.replace(/(?<!\w)_(.+?)_(?!\w)/g, '<em>$1</em>')
 
   return formatted.replace(/<codex-inline-code data-index="(\d+)"><\/codex-inline-code>/g, (_, index: string) => inlineCode[Number(index)]);
 }
@@ -250,6 +315,26 @@ function nodeToMarkdown(node: Node): string {
       const tagName = el.tagName.toLowerCase();
 
       switch (tagName) {
+        case 'table': {
+          const rows = Array.from((el as HTMLTableElement).rows)
+          if (!rows.length) break
+          const lines = rows.map((row) => {
+            const cells = Array.from(row.cells, (cell) => {
+              // Enter 创建段落，Shift+Enter 创建硬换行。两者都要留在同一个单元格。
+              const paragraphs = Array.from(cell.children)
+              const value = paragraphs.length && paragraphs.every(child => child.tagName === 'P') ? paragraphs.map(nodeToMarkdown).join('\n') : nodeToMarkdown(cell).trim()
+              return value.replace(/\n/g, '<br>').replace(/\|/g, '&#124;')
+            })
+            return `| ${cells.join(' | ')} |`
+          })
+          const delimiters = Array.from(rows[0].cells, (cell) => {
+            const align = cell.getAttribute('align')
+            return align === 'center' ? ':---:' : align === 'left' ? ':---' : align === 'right' ? '---:' : '---'
+          })
+          lines.splice(1, 0, `| ${delimiters.join(' | ')} |`)
+          output += lines.join('\n') + '\n\n'
+          break
+        }
         case 'h1':
           output += `# ${nodeToMarkdown(el).trim()}\n\n`;
           break;
@@ -319,9 +404,11 @@ function nodeToMarkdown(node: Node): string {
           output += href ? `[${text}](${href})` : text;
           break;
         }
-        case 'pre':
-          output += `\n\`\`\`\n${el.textContent || ''}\n\`\`\`\n\n`;
+        case 'pre': {
+          const language = el.querySelector('code')?.className.match(/(?:^|\s)language-([\w-]+)/)?.[1] ?? ''
+          output += `\n\`\`\`${language}\n${el.textContent || ''}\n\`\`\`\n\n`
           break;
+        }
         case 'hr':
           output += '---\n\n';
           break;
@@ -342,7 +429,7 @@ function nodeToMarkdown(node: Node): string {
  */
 export function hasSemanticHtml(html: string): boolean {
   if (!html) return false;
-  return /<(h[1-6]|ul|ol|li|strong|b|em|i|del|s|strike|code|hr|blockquote|pre)\b/i.test(html);
+  return /<(h[1-6]|ul|ol|li|strong|b|em|i|del|s|strike|code|hr|blockquote|pre|table)\b/i.test(html)
 }
 
 /**
@@ -350,7 +437,10 @@ export function hasSemanticHtml(html: string): boolean {
  */
 export function isMarkdownText(text: string): boolean {
   if (!text) return false;
+  const lines = text.split(/\r?\n/)
   return (
+    isJsonDocument(text) ||
+    lines.some((line, index) => tableDelimiters(line, lines[index + 1] ?? '')) ||
     /^#{1,6}\s+/m.test(text) || // 标题
     /\*\*([^*]+)\*\*/.test(text) || // 粗体
     /\*([^*]+)\*/.test(text) || // 斜体

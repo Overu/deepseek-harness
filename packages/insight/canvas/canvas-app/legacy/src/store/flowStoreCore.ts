@@ -1,4 +1,5 @@
 import { calculateSingleWorkflowCost } from '@/components/canvasFlow/utils/workflowCost';
+import { prepareDraftCreateRequest } from '@/lib/seedanceDraft'
 import { getAgentGenerationCounts, validateAgentRunInputs } from '../../../src/agent-node-policy';
 import { sameGenerationCounts } from '../../../../src/shared/canvas-generation-counts';
 import { agentAudioConfigurationKey } from '../../../src/agent-audio-policy';
@@ -6,6 +7,7 @@ import { createStore, type StoreApi } from 'zustand/vanilla';
 import { placeAgentNodes } from '../../../src/agent-node-placement';
 import { resolveAgentEdgeChange, type AgentEdgeChange } from '../../../src/agent-edge-policy';
 import { createAgentEditGuard, type AgentEditGuard } from '../../../src/agent-edit-guard';
+import { getNonDeletableNodeIds, isNodeEditProtected } from '../../../src/canvas-node-protection'
 import { isEqual, isPlainObject } from 'lodash-es';
 import { CanvasAgentError, type AgentWriteOptions, type AgentRunOptions, type Failure, type ErrorCode, type EdgeEditOperation } from '../../../../src/shared/canvas-agent-protocol';
 import { parseCanvasId } from '../../../../src/shared/protocol';
@@ -13,6 +15,7 @@ import type { Node, Edge } from '@xyflow/react';
 import { addEdge } from '@xyflow/react';
 import util from '@/components/canvasFlow/utils/util';
 import toolUtil from '@/components/canvasFlow/utils/toolUtil';
+import { classifyCanvasEdge, getCanvasExecutionGraph, restoreCanvasGraph } from '@/components/canvasFlow/utils/virtualGraph'
 import { getHandleLimit } from '@/components/canvasFlow/utils/multiConnect';
 import { layoutSelectedNodes, sortNodesParentFirst, type LayoutMode } from '@/components/canvasFlow/utils/autoLayout';
 import { assignNodeTitles, validateNodeTitle, type NodeTitleValidationResult } from '@/components/canvasFlow/utils/nodeNaming';
@@ -62,6 +65,8 @@ const {
 } = toolUtil;
 
 export const buildSingleWorkflowPayload = (canvasId: string, nodes: Node[], edges: Edge[], nodeId: string) => {
+  if (nodes.find(node => node.id === nodeId)?.data.virtual === true) throw agentError('UNSUPPORTED_NODE', '虚拟节点无法执行');
+  ({ nodes, edges } = getCanvasExecutionGraph(nodes, edges))
   const currentNodes = nodes.filter(item => item.id == nodeId);
   const allSourceNodeIds = getAllSourceNodeIds(edges, nodeId);
   const excuteNodes = getAllNodeByNodeIds(nodes, [nodeId, ...allSourceNodeIds]);
@@ -143,6 +148,7 @@ const capacityWarning = {
 export interface FlowState {
   nodes: Node[];
   edges: Edge[];
+  graphMetadata: Record<string, unknown>
   canvasId: string;
   versionNumber?: CanvasVersionNumber;
   versionConflict: boolean;
@@ -185,7 +191,13 @@ export interface FlowState {
     setStoryboardDropPreview: (preview: StoryboardDropPreview | null) => void;
     reset: () => void;
     init: (data: Data, migration?: ProcessNodesMigrationInput | null, options?: FlowInitializationOptions) => boolean;
-    partialUpdate: (canvasId: string, payload: ParamsContent, options?: AgentWriteOptions) => Promise<AgentMutationOutcome | void>;
+    partialUpdate: (
+      canvasId: string,
+      payload: ParamsContent,
+      options?: AgentWriteOptions,
+      actorUserId?: string,
+      actorEnvironment?: string,
+    ) => Promise<AgentMutationOutcome | void>
     applyAgentDelta: (build: (state: FlowState) => ParamsContent, options: AgentWriteOptions) => Promise<AgentMutationOutcome>;
     awaitMutationsIdle: () => Promise<void>;
     hasPendingMutations: () => boolean;
@@ -198,7 +210,7 @@ export interface FlowState {
     addTemplate: (nodes: Node[], edges: Edge[]) => Promise<void>;
     // 节点操作
     addNode: (nodes: AgentNodeCreate, options?: AgentWriteOptions) => Promise<AgentMutationOutcome | void>;
-    dragAddNode: (newNode: Node, newEdge: Edge, options?: { selectNewNode?: boolean }) => Promise<void>;
+    dragAddNode: (newNode: Node, newEdge: Edge, options?: { selectNewNode?: boolean; beforeCreate?: () => void }) => Promise<void>
     dragAddNodes: (newNodes: Node[], newEdges: Edge[], options?: { selectNewNode?: boolean }) => Promise<void>;
     deleteNodes: {
       (ids: string[]): void;
@@ -259,7 +271,13 @@ const rollbackAddedElements = (get: FlowStateGetter, set: FlowStateSetter, nodeI
 type FlowMediaDimensionCoordinator = ReturnType<typeof createFlowMediaDimensionCoordinator>;
 
 interface CanvasMutationHandlers {
-  partialUpdate: (canvasId: string, payload: ParamsContent, options?: AgentWriteOptions) => Promise<AgentMutationOutcome | void>;
+  partialUpdate: (
+    canvasId: string,
+    payload: ParamsContent,
+    options?: AgentWriteOptions,
+    actorUserId?: string,
+    actorEnvironment?: string,
+  ) => Promise<AgentMutationOutcome | void>
   awaitMutationsIdle: () => Promise<void>;
   hasPendingMutations: () => boolean;
   saveCanvas: (canvasId: string, nodes: Node[], edges: Edge[]) => Promise<void>;
@@ -361,7 +379,11 @@ const createFlowState = (
         assertAgentWrite(get(), canvasId, options);
         if (!ids.length || ids.some(id => !nodes.some(node => node.id === id))) throw agentError('NODE_NOT_FOUND', '删除目标不存在');
       }
-      const allDeleteIds = [...new Set([...ids, ...getEmptyGroupIdsAfterDelete(nodes, ids)])];
+      const protectedIds = getNonDeletableNodeIds(nodes, edges)
+      if (options && ids.some(id => protectedIds.has(id))) throw agentError('READ_ONLY', '目标节点受到保护')
+      const allowed = ids.filter(id => !protectedIds.has(id))
+      if (!allowed.length) return
+      const allDeleteIds = [...new Set([...allowed, ...getEmptyGroupIdsAfterDelete(nodes, allowed)])].filter(id => !protectedIds.has(id))
       if (options) assertAgentNodesIdle(nodes, allDeleteIds);
       const newEdges = edges.filter(e => !allDeleteIds.includes(e.source) && !allDeleteIds.includes(e.target));
       const removedEdges = edges.filter(edge => !newEdges.includes(edge));
@@ -478,6 +500,10 @@ const createFlowState = (
       if (options && !currentNode) throw agentError('NODE_NOT_FOUND', '目标节点不存在');
       if (options) assertAgentNodesIdle(nodes, [id]);
       if (!currentNode) return;
+      if (isNodeEditProtected(currentNode)) {
+        if (options) throw agentError('READ_ONLY', '目标节点受到保护')
+        return
+      }
       const update = typeof input === 'function' ? input(get(), currentNode) : input;
       if (Object.keys(update).length === 0 || (options && Object.entries(update).every(([key, value]) => isEqual((currentNode as any)[key], key === 'data' ? { ...currentNode.data, ...(value as any) } : value)))) {
         if (options) return Promise.resolve({ version: String(get().versionNumber), affectedNodeIds: [id], unchanged: true });
@@ -561,6 +587,7 @@ const createFlowState = (
   agentPersistenceIssue: null,
   nodes: [],
   edges: [],
+    graphMetadata: {},
   customToneList: [],
   canvasId: '',
   status: '',
@@ -579,9 +606,9 @@ const createFlowState = (
   pointList: [],
 
   actions: {
-    partialUpdate: (canvasId, payload, options) => options
-      ? guardAgentOperation(() => partialUpdate(canvasId, payload, options))
-      : partialUpdate(canvasId, payload),
+      partialUpdate: (canvasId, payload, options, actorUserId, actorEnvironment) => options
+        ? guardAgentOperation(() => partialUpdate(canvasId, payload, options, actorUserId, actorEnvironment))
+        : partialUpdate(canvasId, payload, undefined, actorUserId, actorEnvironment),
     awaitMutationsIdle,
     hasPendingMutations,
     saveFlow,
@@ -617,6 +644,7 @@ const createFlowState = (
       set({
         nodes: [],
         edges: [],
+          graphMetadata: {},
         customToneList: [],
         canvasId: '',
         versionNumber: undefined,
@@ -640,15 +668,22 @@ const createFlowState = (
       mediaDimensions.reset();
       const canvasData = JSON.parse(data.data);
       if (canvasData) {
-        const { nodes: migratedNodes, replacedSubscriptionModel } = processNodesWithMigration(canvasData.nodes, canvasData.edges, migration ?? undefined);
-        const edges = processEdges(canvasData.edges);
+          const restored = restoreCanvasGraph(canvasData)
+          const { nodes: migratedNodes, replacedSubscriptionModel } = processNodesWithMigration(
+            restored.nodes,
+            restored.edges,
+            migration ?? undefined,
+          )
+          const edges = processEdges(restored.edges)
+          const { nodes: _nodes, edges: _edges, virtualNodes: _virtualNodes, virtualEdges: _virtualEdges, ...graphMetadata } = canvasData
         const { canvasId, readOnly } = get();
         const persist = options?.persistMediaInitialization !== false && !readOnly;
         const prepared = mediaDimensions.prepareNodesForInitialization(migratedNodes, edges, persist);
         set({
           // 对连线进行旧数据兼容
           edges,
-          nodes: prepared.nodes,
+            nodes: sortNodesParentFirst(prepared.nodes),
+            graphMetadata,
           status: data.taskStatus,
           versionNumber: data.versionNumber,
           versionConflict: false,
@@ -738,7 +773,7 @@ const createFlowState = (
       const { newNodes, newEdges } = addTemplateNodesAndEdges(processedTemplateNodes, processEdges(templateEdges), originMaxX, originMinY, templateMinX, templateMinY);
 
       // 更新画布节点和连线
-      const allNewNodes = [...nodes, ...newNodes];
+        const allNewNodes = sortNodesParentFirst([...nodes, ...newNodes])
       const allNewEdges = [...edges, ...newEdges];
 
       set({
@@ -827,8 +862,9 @@ const createFlowState = (
     },
 
     // 拖拽连线
-    dragAddNode: async (newNode: Node, edge: Edge, options?: { selectNewNode?: boolean }) => {
+      dragAddNode: async (newNode: Node, edge: Edge, options?: { selectNewNode?: boolean; beforeCreate?: () => void }) => {
       const [preparedNode = newNode] = await mediaDimensions.prepareNodesForCreate([newNode]);
+        options?.beforeCreate?.()
       const { nodes, edges, canvasId } = get();
       const selectNewNode = options?.selectNewNode !== false;
       const newEdge = dealEdge(edge);
@@ -922,10 +958,18 @@ const createFlowState = (
     // 删除组节点
     deleteGroupNode: (id: string) => {
       const { nodes, edges, canvasId } = get();
-      const childNodes = nodes.filter(item => item.parentId == id);
-      const childNodeIds = childNodes.map(item => item.id);
-      const newEdges = edges.filter(e => !childNodeIds.includes(e.source) && !childNodeIds.includes(e.target));
-      const allDeleteIds = [...childNodeIds, id];
+        if (getNonDeletableNodeIds(nodes, edges).has(id)) return
+        const deletion = new Set([id])
+        let changed = true
+        while (changed) {
+          changed = false
+          for (const node of nodes) if (node.parentId && deletion.has(node.parentId) && !deletion.has(node.id)) {
+            deletion.add(node.id)
+            changed = true
+          }
+        }
+        const allDeleteIds = [...deletion]
+        const newEdges = edges.filter(e => !allDeleteIds.includes(e.source) && !allDeleteIds.includes(e.target))
       mediaDimensions.invalidate(allDeleteIds);
       set({
         nodes: nodes.filter(n => !allDeleteIds.includes(n.id)),
@@ -1030,6 +1074,7 @@ const createFlowState = (
     groupNodes: (selectedNodes: Node[]) => {
       const { nodes, canvasId } = get();
       if (!selectedNodes || selectedNodes.length < 2) return;
+        if (selectedNodes.some(node => isNodeEditProtected(nodes.find(item => item.id === node.id)))) return
       const selectedChild = selectedNodes.filter(node => node.parentId);
       // 区分原来是否存在已组合节点
       if (selectedChild.length) {
@@ -1037,6 +1082,7 @@ const createFlowState = (
         const uniqueNodes = uniqueByField(selectedChild, 'parentId');
         const groupIds = uniqueNodes.map(item => item.parentId || '');
         const groupNodes = nodes.filter(item => groupIds.includes(item.id));
+          if (groupNodes.some(node => node.data.ungroupable === false || getNonDeletableNodeIds(nodes, get().edges).has(node.id))) return
         // 解组的同时更新选中节点selectedNodes中各节点的位置
         const { newNodes, updateNodes: updateChild } = upgroupChild(nodes, groupNodes, selectedNodes);
         // 再打组
@@ -1045,6 +1091,7 @@ const createFlowState = (
         const { updatedNodes, needUpdateNodes } = updateGroupChild(newNodes, selectedNodes, groupNode);
         const lastNodes = [groupNode, ...updatedNodes];
         const lastUpdateNodes = updateChild.concat(needUpdateNodes);
+          if (lastUpdateNodes.some(update => isNodeEditProtected(nodes.find(node => node.id === update.id)))) return
         partialUpdate(canvasId, {
           deleteNodeIds: groupIds,
           addNodes: [groupNode],
@@ -1055,6 +1102,7 @@ const createFlowState = (
         const range = getNodesRange(selectedNodes);
         const groupNode = creatGroupNode(range);
         const { updatedNodes, needUpdateNodes } = updateGroupChild(nodes, selectedNodes, groupNode);
+          if (needUpdateNodes.some(update => isNodeEditProtected(nodes.find(node => node.id === update.id)))) return
         const newNodes = [groupNode, ...updatedNodes];
         partialUpdate(canvasId, {
           addNodes: [groupNode],
@@ -1072,6 +1120,7 @@ const createFlowState = (
 
       const latestSelected = selectedNodes.map(n => nodes.find(item => item.id === n.id) || n);
       const updates = layoutSelectedNodes(latestSelected, edges, nodes, mode);
+        if (updates.some(update => isNodeEditProtected(nodes.find(node => node.id === update.id)))) return
       if (updates.length === 0) return;
 
       const positionMap = new Map(updates.filter(item => item.position).map(item => [item.id, item.position!]));
@@ -1119,8 +1168,9 @@ const createFlowState = (
     ungroupNodes: (groupId: string) => {
       const { nodes, canvasId } = get();
       const groupNode = nodes.find(node => node.id === groupId);
-      if (!groupNode || groupNode.type !== 'group') return;
+        if (!groupNode || groupNode.type !== 'group' || groupNode.deletable === false || groupNode.data.ungroupable === false || getNonDeletableNodeIds(nodes, get().edges).has(groupId)) return
       const { newNodes, updateNodes } = upgroupChild(nodes, [groupNode]);
+        if (updateNodes.some(update => isNodeEditProtected(nodes.find(node => node.id === update.id)))) return
       partialUpdate(canvasId, {
         deleteNodeIds: [groupId],
         updateNodes: updateNodes,
@@ -1148,6 +1198,7 @@ const createFlowState = (
 
       if (!validation.ok) return validation;
       if (!currentNode) return { ok: false, reason: 'missing' };
+        if (isNodeEditProtected(currentNode)) return { ok: false, reason: 'protected' }
 
       get().actions.updateNodeData(id, {
         ...currentNode.data,
@@ -1259,6 +1310,8 @@ const createFlowState = (
       assertAgentWrite(before, canvasId, options);
       const delta = build(before);
       if (delta.updateNodes?.some(node => !before.nodes.some(n => n.id === node.id))) throw agentError('NODE_NOT_FOUND', '更新节点已不存在');
+        if (delta.updateNodes?.some(node => isNodeEditProtected(before.nodes.find(n => n.id === node.id))) ||
+          delta.deleteNodeIds?.some(id => getNonDeletableNodeIds(before.nodes, before.edges).has(id))) throw agentError('READ_ONLY', '目标节点受到保护')
       delta.updateNodes = delta.updateNodes?.filter(patch => {
         const node = before.nodes.find(n => n.id === patch.id)!;
         return Object.entries(patch).some(([key, value]) => key !== 'id' && !isEqual((node as any)[key], key === 'data' ? { ...node.data, ...(value as any) } : value));
@@ -1271,6 +1324,10 @@ const createFlowState = (
       if (added.some(node => before.nodes.some(n => n.id === node.id)) || new Set(added.map(n => n.id)).size !== added.length) throw agentError('INVALID_ARGUMENT', '新节点身份重复');
       const prepared = added.length ? await mediaDimensions.prepareNodesForCreate(added) : [];
       const payload = { ...delta, ...(added.length ? { addNodes: prepared } : {}) };
+        const current = get()
+        assertAgentWrite(current, canvasId, options)
+        if (payload.updateNodes?.some(node => isNodeEditProtected(current.nodes.find(n => n.id === node.id))) ||
+          payload.deleteNodeIds?.some(id => getNonDeletableNodeIds(current.nodes, current.edges).has(id))) throw agentError('READ_ONLY', '目标节点受到保护')
       try {
         const receipt = await partialUpdate(canvasId, payload, options) as AgentMutationOutcome;
         const patches = new Map((payload.updateNodes ?? []).map(n => [n.id, n]));
@@ -1285,7 +1342,7 @@ const createFlowState = (
     deleteEdges: (ids: string[]) => {
       if (!ids.length) return;
       const { canvasId, edges } = get();
-      const deleteIds = new Set(ids);
+        const deleteIds = new Set(ids.filter(id => edges.find(edge => edge.id === id)?.deletable !== false))
       const newEdges = edges.filter(item => !deleteIds.has(item.id));
       if (newEdges.length === edges.length) return;
       set({ edges: newEdges });
@@ -1399,8 +1456,10 @@ const createFlowState = (
 
     // 执行组
     excuteGroup: (id: string) => prepareNativeRun(async () => {
-      const { nodes, edges, canvasId, modelMaxPromptMap, modelNodePermission, modelsMap } = get();
+        const { canvasId, modelMaxPromptMap, modelNodePermission, modelsMap } = get()
+        const { nodes, edges } = getCanvasExecutionGraph(get().nodes, get().edges)
       const excuteNodes = getGroupAllChild(nodes, id);
+        if (!excuteNodes.length) return { type: 'warning', content: '当前工作流没有可执行节点' }
       const excuteEdges = getEdgesByNodes(excuteNodes, edges);
       const { isAllow, message } = await isAllowRun(excuteNodes, excuteEdges, modelMaxPromptMap, nodes, edges, 'total', modelNodePermission, '', modelsMap, () => isAllowCapacity(feedback.showCapacityLimit, requestOptions?.()));
       if (!isAllow) {
@@ -1427,7 +1486,11 @@ const createFlowState = (
 
     // 临时执行
     excuteTemp: (nodes: Node[]) => prepareNativeRun(async () => {
-      const { nodes: allNodes, edges, canvasId, modelMaxPromptMap, modelNodePermission, modelsMap } = get();
+        const { canvasId, modelMaxPromptMap, modelNodePermission, modelsMap } = get()
+        const { nodes: allNodes, edges } = getCanvasExecutionGraph(get().nodes, get().edges)
+        const realIds = new Set(allNodes.map(node => node.id))
+        nodes = nodes.filter(node => realIds.has(node.id))
+        if (!nodes.length) return { type: 'warning', content: '当前工作流没有可执行节点' }
       const excuteEdges = getEdgesByNodes(nodes, edges);
       const { isAllow, message } = await isAllowRun(nodes, excuteEdges, modelMaxPromptMap, allNodes, edges, 'total', modelNodePermission, '', modelsMap, () => isAllowCapacity(feedback.showCapacityLimit, requestOptions?.()));
       if (!isAllow) {
@@ -1517,13 +1580,14 @@ export interface FlowStoreOptions {
   feedback?: FlowStoreFeedback;
   onReadOnlyChange?: (readOnly: boolean) => void;
   isContextActive?: () => boolean;
+  beforeNativeWrite?: () => Promise<void>
   requireConfirmedNativeVersion?: boolean;
   requestOptions?: () => import('@/api/workflow').CanvasRequestOptions;
 }
 
 export function createFlowStoreApi({
   barrier = createCanvasVersionBarrier(), guard = createAgentEditGuard(),
-  feedback = {}, onReadOnlyChange, isContextActive, requestOptions, requireConfirmedNativeVersion,
+  feedback = {}, onReadOnlyChange, isContextActive, beforeNativeWrite, requestOptions, requireConfirmedNativeVersion,
 }: FlowStoreOptions = {}): FlowStoreApi {
   return createStore<FlowState>((set, get) => {
     let mutationQueue: Promise<void> = Promise.resolve();
@@ -1538,6 +1602,7 @@ export function createFlowStoreApi({
     const enqueueMutation = <T>(canvasId: string, mutation: () => Promise<T>, options?: AgentWriteOptions) => {
       pendingMutations++;
       const releasePollingBarrier = barrier.beginMutation();
+      let protocolChangedBeforeDispatch = false
       const result = mutationQueue
         .catch(() => undefined)
         .then(async () => {
@@ -1553,6 +1618,13 @@ export function createFlowStoreApi({
             throw new Error('Canvas version is uncertain after polling');
           }
 
+          if (beforeNativeWrite) {
+            try { await beforeNativeWrite() }
+            catch (error) {
+              if (error instanceof CanvasAgentError && error.code === 'READ_ONLY' && 'requestPhase' in error && error.requestPhase === 'not_sent') protocolChangedBeforeDispatch = true
+              throw error
+            }
+          }
           if (isContextActive && !isContextActive()) throw agentError('FRAME_GONE', '目标画布上下文已失效');
           if (options) { guard.assertOperationActive(); assertAgentWrite(get(), canvasId, options); }
 
@@ -1587,11 +1659,13 @@ export function createFlowStoreApi({
           if (options && !error?.requestPhase) {
             error = notSentError(error);
           }
-          if (get().canvasId === canvasId && (!options || isUnknownWrite(error))) {
+          if (get().canvasId === canvasId && ((!options && !protocolChangedBeforeDispatch) || isUnknownWrite(error))) {
             set({ agentPersistenceIssue: persistenceFailure(error) });
           }
           if (get().canvasId === canvasId && !isUnknownWrite(error) && isVersionConflict(error)) {
             set({ versionConflict: true });
+          } else if (!options && protocolChangedBeforeDispatch && get().canvasId === canvasId) {
+            feedback.error?.('画布已启用协同，个人修改未发送，请在协同画布中核对后重新编辑')
           } else if (!options && error?.raw?.msg) {
             feedback.error?.(error.message);
           }
@@ -1605,11 +1679,25 @@ export function createFlowStoreApi({
       return result;
     };
 
-    const partialUpdate = (canvasId: string, payload: ParamsContent, options?: AgentWriteOptions) =>
+    const partialUpdate = (
+      canvasId: string,
+      payload: ParamsContent,
+      options?: AgentWriteOptions,
+      actorUserId?: string,
+      actorEnvironment?: string,
+    ) =>
       enqueueMutation(canvasId, async () => {
+        if (actorUserId && get().canvasId !== canvasId) throw Object.assign(new Error('目标画布已切换'), { requestPhase: 'not_sent' })
         const currentVersion = get().canvasId === canvasId ? get().versionNumber : undefined;
         if (options) assertAgentNodesIdle(get().nodes, [...(payload.updateNodes ?? []).map(node => node.id), ...(payload.deleteNodeIds ?? []), ...(options.affectedNodeIds ?? [])], options.processCompletionId);
-        return partialUpdateRequest(canvasId, payload, currentVersion, { ...requestOptions?.(), ...(options ? { receiptMode: 'agent' as const, signal: options.signal } : {}) }, get().readOnly);
+        const allEdges = payload.allEdges?.map(edge => classifyCanvasEdge(edge, get().nodes, true))
+        const response = await partialUpdateRequest(canvasId, { ...payload, ...(allEdges ? { allEdges } : {}) }, currentVersion, { ...requestOptions?.(), ...(options || actorUserId ? { receiptMode: 'agent' as const, signal: options?.signal } : {}), ...(actorUserId ? { headers: { 'x-canvas-actor': actorUserId, ...(actorEnvironment ? { 'x-canvas-environment': actorEnvironment } : {}) } } : {}) }, get().readOnly)
+        if (actorUserId) {
+          const version = response?.data?.versionNumber
+          if (!((typeof version === 'string' && version.trim() && version.length <= 100) || (typeof version === 'number' && Number.isSafeInteger(version) && version >= 0)))
+            throw Object.assign(new Error('画布保存结果未确认，请重新读取'), { requestPhase: 'sent_unknown' })
+        }
+        return response
       }, options).then(response => options ? {
         version: String((response as any)?.versionNumber ?? (response as any)?.data?.versionNumber),
         affectedNodeIds: [...new Set([...(payload.addNodes ?? []).map(node => node.id), ...(payload.updateNodes ?? []).map(node => node.id), ...(payload.deleteNodeIds ?? [])])],
@@ -1618,7 +1706,7 @@ export function createFlowStoreApi({
     const saveCanvas = (canvasId: string, nodes: Node[], edges: Edge[]) => {
       return enqueueMutation(canvasId, () => {
         const versionNumber = get().canvasId === canvasId ? get().versionNumber : undefined;
-        return saveCanvasRequest(canvasId, nodes, edges, versionNumber, requestOptions?.(), get().readOnly);
+        return saveCanvasRequest(canvasId, nodes, edges, versionNumber, requestOptions?.(), get().readOnly, get().graphMetadata)
       }).then(() => undefined);
     };
 
@@ -1643,7 +1731,12 @@ export function createFlowStoreApi({
             || options.approvedAudioConfig !== undefined && (!target || agentAudioConfigurationKey(get(), target) !== options.approvedAudioConfig)) throw agentError('COUNT_CHANGED', '生成数量或参数已变化，请重新预检');
         }
         const currentPayload = options ? buildSingleWorkflowPayload(params.canvasId, get().nodes, get().edges, params.runningNodeIds![0]) : params;
-        return excute({ ...currentPayload, versionNumber: currentVersion }, { ...requestOptions?.(), ...(options ? { receiptMode: 'agent' as const, signal: options.signal } : {}) });
+        const request = {
+          ...currentPayload,
+          workflowData: getCanvasExecutionGraph(currentPayload.workflowData.nodes, currentPayload.workflowData.edges),
+          versionNumber: currentVersion,
+        }
+        return excute(prepareDraftCreateRequest(request, get().modelsMap.video), { ...requestOptions?.(), ...(options ? { receiptMode: 'agent' as const, signal: options.signal } : {}) })
       }, options);
 
     const mediaDimensions = createFlowMediaDimensionCoordinator({

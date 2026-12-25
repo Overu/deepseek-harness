@@ -15,6 +15,8 @@ import { isVersionConflict } from '@/lib/canvasVersionBarrier';
 import setting from '../settings/setting';
 import type { DownloadZipFileItem } from '@/utils';
 import { isCanvasReadOnly } from './canvasReadOnly';
+import { isVirtualNode, isVirtualEdge, serializeCanvasGraph, stripVirtualMarker } from './virtualGraph'
+import { stripImageNodeTempFile } from './imageNodePersistence'
 
 export type { MediaNodeMeasuredSize } from './mediaDimensions';
 
@@ -367,15 +369,20 @@ const getNodePosition = (reactFlowInstance: any, contextMenu?: any) => {
 };
 
 // 保存画布数据
-const saveCanvas = async (canvasId: string, nodes: Node[], edges: Edge[], versionNumber?: CanvasVersionNumber, options?: CanvasRequestOptions, readOnly = isCanvasReadOnly()) => {
+const saveCanvas = async (
+  canvasId: string,
+  nodes: Node[],
+  edges: Edge[],
+  versionNumber?: CanvasVersionNumber,
+  options?: CanvasRequestOptions,
+  readOnly = isCanvasReadOnly(),
+  metadata: Record<string, unknown> = {},
+) => {
   if (readOnly) {
     if (options?.receiptMode === 'agent') throw Object.assign(new Error('画布不可编辑'), { code: 'READ_ONLY', requestPhase: 'not_sent' });
     return Promise.resolve();
   }
-  const data = {
-    nodes,
-    edges,
-  };
+  const data = { ...metadata, ...serializeCanvasGraph(nodes.map(node => stripImageNodeTempFile(node)), edges) }
   if (canvasId) {
     const params = {
       id: canvasId,
@@ -396,12 +403,21 @@ const partialUpdate = (canvasId: string, { updateNodes, addNodes, deleteNodeIds,
   warnDuplicateTitlesInPartialBatch(updateNodes, addNodes);
   const params: any = {
     id: canvasId,
-    updateNodes: updateNodes ? updateNodes.map(node => JSON.stringify(node)) : [],
-    addNodes: addNodes ? addNodes.map(node => JSON.stringify(node)) : [],
+    updateNodes: updateNodes ? updateNodes.map(node => JSON.stringify(stripVirtualMarker(stripImageNodeTempFile(node)))) : [],
+    addNodes: addNodes
+      ? addNodes
+        .filter(node => !isVirtualNode(node))
+        .map(node => JSON.stringify(stripVirtualMarker(stripImageNodeTempFile(node))))
+      : [],
     deleteNodeIds: deleteNodeIds ? deleteNodeIds : [],
     versionNumber,
   };
-  if (allEdges) params.edges = allEdges;
+  const virtualAdds = addNodes?.filter(isVirtualNode) ?? []
+  if (virtualAdds.length) params.addVirtualNodes = virtualAdds.map(node => JSON.stringify(stripVirtualMarker(stripImageNodeTempFile(node))))
+  if (allEdges) {
+    params.edges = allEdges.filter(edge => !isVirtualEdge(edge)).map(stripVirtualMarker)
+    params.virtualEdges = allEdges.filter(isVirtualEdge).map(stripVirtualMarker)
+  }
   return updateCanvas(params, { silentError: true, ...options });
 };
 

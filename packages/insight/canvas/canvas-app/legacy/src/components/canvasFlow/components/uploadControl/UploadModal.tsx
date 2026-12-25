@@ -2,13 +2,14 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import MediaPreview from '@/components/common/MediaPreview';
 import HistoryUpload from './HistoryUpload';
-import LocalUpload from './LocalUpload';
+import LocalUpload, { CollaborativeLocalUpload } from './LocalUpload'
 import CustomTabs from '../common/CustomTabs';
 import { toast } from 'sonner';
 
 interface UploadModalProps {
   visible: boolean;
   allowLocal?: boolean;
+  onLocalFile?: (file: File) => Promise<void>
   nodeId?: string;
   onCancel: () => void;
   onOk: (url: string, meta?: { file: File; preview?: string }) => void;
@@ -19,7 +20,7 @@ interface UploadModalProps {
   maxDuration?: number | null;
 }
 
-const UploadModal: React.FC<UploadModalProps> = ({ visible, allowLocal = true, nodeId, onCancel, onOk, title = '文件上传', accept = '*', maxSize = 10, maxDuration }) => {
+const UploadModal: React.FC<UploadModalProps> = ({ visible, allowLocal = true, onLocalFile, nodeId, onCancel, onOk, title = '文件上传', accept = '*', maxSize = 10, maxDuration }) => {
   const [activeTab, setActiveTab] = useState('upload'); // 添加tab状态
   const [previewVisible, setPreviewVisible] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -66,7 +67,9 @@ const UploadModal: React.FC<UploadModalProps> = ({ visible, allowLocal = true, n
       key: 'upload',
       label: '本地上传',
       content: (
-        <LocalUpload
+        onLocalFile ? <CollaborativeLocalUpload accept={accept} maxSize={maxSize} uploading={uploading} onFile={(file) => {
+          setUploading(true); void onLocalFile(file).finally(() => setUploading(false))
+        }} /> : <LocalUpload
           uploading={uploading}
           accept={accept}
           maxSize={maxSize}

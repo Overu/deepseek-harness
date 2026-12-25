@@ -3,6 +3,7 @@ import type { CanvasContext } from './canvas-context'
 import { getAgentGenerationCounts, validateAgentRunInputs } from './agent-node-policy'
 import { canRunAgentGeneration } from './agent-generation-policy'
 import { verifyAgentAudioVoice } from './canvas-voices'
+import { checkCollaborativeRun } from './agent-collaboration-run'
 import util from '../legacy/src/components/canvasFlow/utils/util'
 import { buildSingleWorkflowPayload } from '../legacy/src/store/flowStoreCore'
 import { calculateSingleWorkflowCost } from '../legacy/src/components/canvasFlow/utils/workflowCost'
@@ -12,6 +13,8 @@ export async function preflightCanvasNode(
   context: CanvasContext,
   preflight: Extract<CanvasOperation, { action: 'node.preflight' }>,
   signal?: AbortSignal,
+  sessionId?: string,
+  requestId?: string,
 ): Promise<RunPreflightReceipt> {
   function fail(code: ErrorCode, message: string): never {
     throw Object.assign(new CanvasAgentError(code, message), { requestPhase: 'not_sent' })
@@ -50,12 +53,28 @@ export async function preflightCanvasNode(
     if (!allowed.isAllow) fail('RUN_REJECTED', allowed.message.content || '当前节点不能生成')
     let quote
     try {
-      quote = await calculateSingleWorkflowCost(payload, {
-        ...context.requestOptions(),
-        ...(signal ? { signal } : {}),
-        receiptMode: 'agent',
-        silentError: true,
-      })
+      if (context.collaboration) {
+        if (!sessionId || !requestId) fail('INVALID_ARGUMENT', '缺少生成调用标识')
+        const sharedQuote = await context.collaboration.generation.quoteAgent(
+          node.id,
+          preflight.expectedVersion,
+          sessionId,
+          requestId,
+          () => {
+            if (signal?.aborted) fail('CANCELLED_BEFORE_DISPATCH', '调用已取消，尚未生成')
+            checkCollaborativeRun(context, preflight.expectedVersion, [{ nodeId: node.id, generation }], signal)
+          })
+        if (sharedQuote.can_submit === false) fail('RUN_REJECTED', sharedQuote.block_reason || '当前画布无法生成')
+        quote = { points: sharedQuote.discounted_points, originalPoints: sharedQuote.original_points,
+          shared: true, remainingQuota: sharedQuote.remaining_quota_points ?? null }
+      } else {
+        quote = await calculateSingleWorkflowCost(payload, {
+          ...context.requestOptions(),
+          ...(signal ? { signal } : {}),
+          receiptMode: 'agent',
+          silentError: true,
+        })
+      }
     } catch (error) {
       throw Object.assign(error instanceof Error ? error : new Error('预估赛点消耗失败'), { requestPhase: 'not_sent' })
     }
@@ -64,10 +83,11 @@ export async function preflightCanvasNode(
     if (!ready.capabilities.run) fail(ready.reason?.code ?? 'CONTEXT_NOT_READY', ready.reason?.message ?? '画布生成服务暂不可用')
     if (signal?.aborted) fail('CANCELLED_BEFORE_DISPATCH', '调用已取消，尚未生成')
     const latest = context.store.getState()
+    if (context.collaboration) checkCollaborativeRun(context, preflight.expectedVersion, [{ nodeId: node.id, generation }], signal)
     if (
       version() !== preflight.expectedVersion ||
-      latest.nodes !== current.nodes ||
-      latest.edges !== current.edges ||
+      (!context.collaboration && latest.nodes !== current.nodes) ||
+      (!context.collaboration && latest.edges !== current.edges) ||
       latest.modelsMap !== current.modelsMap ||
       latest.modelNodePermission !== current.modelNodePermission
     )

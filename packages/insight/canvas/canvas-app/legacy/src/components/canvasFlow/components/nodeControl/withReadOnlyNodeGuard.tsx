@@ -1,5 +1,13 @@
-import { memo, useEffect, useRef, type ComponentType } from 'react'
+import { memo, useEffect, useRef, useSyncExternalStore, type ComponentType } from 'react'
 import { useFlowStore } from '@/store/flowStore'
+import { getCanvasViewBinding } from '../../../../../../src/canvas-service-binding'
+import { NodeOccupancy } from '../../../../../../src/collaboration/CollaborationPresence'
+import { memberColor } from '../../../../../../src/collaboration/people'
+import { isCanvasToolType } from '../../../../../../src/collaboration/nativeMedia'
+import { AdvancedToolNode } from '../../../../../../src/collaboration/AdvancedToolNode'
+
+const subscribeEmpty = () => () => {}
+const emptyState = () => undefined
 
 function isOverPlayOnHoverRoot(host: HTMLElement, clientX: number, clientY: number) {
   const media = host.querySelector('[data-play-on-hover-root]')
@@ -15,10 +23,17 @@ function isOverPlayOnHoverRoot(host: HTMLElement, clientX: number, clientY: numb
  * 指针落在 [data-play-on-hover-root]（如 VideoPlayer）上时关闭遮罩命中，
  * 以支持悬浮播放与暂停/拖进度等控制条操作；移出后恢复拦截。
  */
-function withReadOnlyNodeGuard<P extends object>(NodeComponent: ComponentType<P>) {
+function withReadOnlyNodeGuard<P extends { id?: string }>(NodeComponent: ComponentType<P>, nativeBody = false) {
   const GuardedNode = (props: P) => {
-    const readOnly = useFlowStore(state => state.readOnly)
+    const collaboration = getCanvasViewBinding()?.collaboration
+    // Native bodies gate each write separately so locked media can still be previewed.
+    const preview = useFlowStore(state => state.readOnly)
+    const type = 'type' in props && typeof props.type === 'string' ? props.type : undefined
+    const safeTool = collaboration && isCanvasToolType(type)
+    const readOnly = preview && !safeTool && !(nativeBody && collaboration)
     const overlayRef = useRef<HTMLDivElement>(null)
+    const occupant = () => props.id ? collaboration?.getState().occupancy?.get(props.id) : undefined
+    const lease = useSyncExternalStore(collaboration?.subscribe ?? subscribeEmpty, occupant, emptyState)
 
     useEffect(() => {
       if (!readOnly) return
@@ -47,7 +62,12 @@ function withReadOnlyNodeGuard<P extends object>(NodeComponent: ComponentType<P>
 
     return (
       <>
-        <NodeComponent {...props} />
+        {safeTool ? <AdvancedToolNode id={props.id} type={type} selected={'selected' in props && !!props.selected} data={'data' in props && props.data && typeof props.data === 'object' ? props.data as Record<string, unknown> : {}} />
+          : <NodeComponent {...props} />}
+        {lease && <>
+          <div aria-hidden className='pointer-events-none absolute inset-0 z-10 rounded-2xl border-2' style={{ borderColor: memberColor(lease.userId) }} />
+          <NodeOccupancy userId={lease.userId} displayName={lease.displayName} owned={lease.owned} />
+        </>}
         {readOnly ? <div ref={overlayRef} className='absolute inset-0 z-[20] rounded-2xl' aria-hidden data-readonly-node-guard /> : null}
       </>
     )

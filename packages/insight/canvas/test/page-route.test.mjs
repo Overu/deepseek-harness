@@ -60,9 +60,11 @@ test('page route serves Vite HTML and asset types with a restrictive CSP', async
   assert.match(res.headers['content-security-policy'], /style-src 'self'/)
   assert.match(res.headers['content-security-policy'], /font-src 'self'/)
   const directives = res.headers['content-security-policy'].split(';').map(value => value.trim())
-  assert.equal(directives.find(value => value.startsWith('connect-src ')), "connect-src 'self' blob: data: https://*.aliyuncs.com")
+  assert.equal(directives.find(value => value.startsWith('connect-src ')), "connect-src 'self' blob: data: https://*.aliyuncs.com https://web-gpt-assets-cdn.idealead.com/static-assets-tool/glb/")
   assert.equal(directives.find(value => value.startsWith('media-src ')), "media-src 'self' blob: data: https:")
-  assert.ok(directives.includes("script-src 'self'"))
+  assert.ok(directives.includes("script-src 'self' 'wasm-unsafe-eval'"))
+  assert.ok(directives.includes("worker-src 'self' blob:"))
+  assert.ok(!directives.some(value => value.includes("'unsafe-eval'")))
   assert.ok(directives.includes("default-src 'none'"))
 })
 

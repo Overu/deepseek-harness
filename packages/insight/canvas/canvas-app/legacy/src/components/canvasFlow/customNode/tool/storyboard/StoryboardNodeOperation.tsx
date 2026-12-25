@@ -9,6 +9,9 @@ import AspectRatioHint from '../../../components/common/AspectRatioHint';
 import { MAX_TABLE_COLS, MAX_TABLE_ROWS, STORYBOARD_ASPECT_RATIOS, STORYBOARD_DEFAULT_ASPECT_RATIO, getStoryboardAspectRatioLabel, type StoryboardAspectRatio } from './types';
 
 interface StoryboardNodeOperationProps {
+  /** Hide personal-canvas actions when shared controls own them. */
+  collaborative?: boolean
+  showCompose?: boolean
   rowsCount: number;
   colsCount: number;
   editing: boolean;
@@ -28,6 +31,8 @@ interface StoryboardNodeOperationProps {
   /** 生成按钮禁用原因；有值时按钮上方常驻 tooltip */
   generateDisabledReason?: string | null;
   generateParamBar?: ReactNode;
+  /** Shared tasks own the estimate and confirmation dialog. */
+  generateAction?: ReactNode
   onEnterGenerateMode?: () => void;
   onCancelGenerateMode?: () => void;
   onSubmitGenerate?: () => void;
@@ -54,6 +59,8 @@ const numericClamp = (value: number, max: number) => {
 };
 
 const StoryboardNodeOperation = ({
+  collaborative = false,
+  showCompose = false,
   rowsCount,
   colsCount,
   editing,
@@ -69,6 +76,7 @@ const StoryboardNodeOperation = ({
   canSubmitGenerate = false,
   generateDisabledReason = null,
   generateParamBar,
+  generateAction,
   onEnterGenerateMode,
   onCancelGenerateMode,
   onSubmitGenerate,
@@ -171,7 +179,7 @@ const StoryboardNodeOperation = ({
         <TooltipContent>下载</TooltipContent>
       </Tooltip>
 
-      <Tooltip>
+      {!collaborative && <Tooltip>
         <TooltipTrigger asChild>
           <div
             onClick={e => {
@@ -184,7 +192,7 @@ const StoryboardNodeOperation = ({
           </div>
         </TooltipTrigger>
         <TooltipContent>复制</TooltipContent>
-      </Tooltip>
+      </Tooltip>}
 
       <Tooltip>
         <TooltipTrigger asChild>
@@ -201,9 +209,9 @@ const StoryboardNodeOperation = ({
         <TooltipContent>{expanded ? '收起' : '展开'}</TooltipContent>
       </Tooltip>
 
-      <Separator className='mx-1 bg-white/65 h-4 shrink-0' orientation='vertical' />
+      {!collaborative && <Separator className='mx-1 bg-white/65 h-4 shrink-0' orientation='vertical' />}
 
-      <Tooltip>
+      {!collaborative && <Tooltip>
         <TooltipTrigger asChild>
           <div
             onClick={e => {
@@ -216,7 +224,7 @@ const StoryboardNodeOperation = ({
           </div>
         </TooltipTrigger>
         <TooltipContent>删除</TooltipContent>
-      </Tooltip>
+      </Tooltip>}
     </TooltipProvider>
   );
 
@@ -263,7 +271,7 @@ const StoryboardNodeOperation = ({
           取消
         </button>
 
-        {generateDisabledReason && !generateLoading ? (
+        {generateAction ?? (generateDisabledReason && !generateLoading ? (
           <TooltipProvider>
             <Tooltip open>
               <TooltipTrigger asChild>{generateButton}</TooltipTrigger>
@@ -274,7 +282,7 @@ const StoryboardNodeOperation = ({
           </TooltipProvider>
         ) : (
           generateButton
-        )}
+        ))}
 
         <Separator className='mx-1 bg-white/65 h-4 shrink-0' orientation='vertical' />
 
@@ -377,7 +385,7 @@ const StoryboardNodeOperation = ({
 
       <Separator className='mx-1 bg-white/65 h-4 shrink-0' orientation='vertical' />
 
-      {!canCompose && !composing ? (
+      {(!collaborative || showCompose) && (!canCompose && !composing ? (
         <TooltipProvider delayDuration={0}>
           <Tooltip>
             <TooltipTrigger asChild>
@@ -390,9 +398,9 @@ const StoryboardNodeOperation = ({
         </TooltipProvider>
       ) : (
         composeButton
-      )}
+      ))}
 
-      <button
+      {(!collaborative || onEnterGenerateMode) && <button
         type='button'
         disabled={generateLoading}
         onClick={e => {
@@ -404,7 +412,7 @@ const StoryboardNodeOperation = ({
       >
         {generateLoading ? <Loader2 size={16} className='animate-spin' /> : <Images size={16} />}
         生成分镜
-      </button>
+      </button>}
 
       <Separator className='mx-1 bg-white/65 h-4 shrink-0' orientation='vertical' />
 
