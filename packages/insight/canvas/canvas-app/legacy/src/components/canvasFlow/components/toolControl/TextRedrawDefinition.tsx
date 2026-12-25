@@ -22,6 +22,8 @@ interface TextRedrawDefinitionProps {
   onEditTextsChange: (editTexts: string[]) => void;
   onHoverIndex: (index: number | null) => void;
   onGenerate: () => void;
+  hideSend?: boolean
+  renderSend?: (allowed: boolean) => React.ReactNode
   permissionDisabled?: boolean;
 }
 
@@ -36,6 +38,8 @@ const TextRedrawDefinition: React.FC<TextRedrawDefinitionProps> = ({
   onEditTextsChange,
   onHoverIndex,
   onGenerate,
+  hideSend = false,
+  renderSend,
   permissionDisabled = false,
 }) => {
   const [selectValue, setSelectValue] = useState<string>(resolution);
@@ -181,7 +185,14 @@ const TextRedrawDefinition: React.FC<TextRedrawDefinitionProps> = ({
                   </TooltipContent>
                 </Tooltip>
               </TooltipProvider>
-              <SendButton isExcute={execute} allowSend={allowSend} caculatePoint={caculatePoint} onClick={onGenerate} />
+              {renderSend
+                ? renderSend(allowSend)
+                : !hideSend && <SendButton
+                  isExcute={execute}
+                  allowSend={allowSend}
+                  caculatePoint={caculatePoint}
+                  onClick={onGenerate}
+                />}
             </div>
           )}
         </div>

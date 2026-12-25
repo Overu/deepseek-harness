@@ -25,6 +25,9 @@ interface PoseTransferPromptModelProps {
   onSend: () => void;
   caculatePoint: number;
   pointLoading?: boolean;
+  collaborative?: boolean
+  renderSend?: (allowed: boolean, flush?: () => void) => React.ReactNode
+  onMediaOrderChange?: (order: MediaInputItem[]) => void
 }
 
 const PoseTransferPromptModel = ({
@@ -39,6 +42,9 @@ const PoseTransferPromptModel = ({
   onSend,
   caculatePoint,
   pointLoading = false,
+  collaborative = false,
+  renderSend,
+  onMediaOrderChange,
 }: PoseTransferPromptModelProps) => {
   const toolPermissionDisabled = useToolPermissionDisabled('poseTransVideoTool');
   const { edgeOrderChange } = useFlowStore(state => state.actions);
@@ -149,9 +155,10 @@ const PoseTransferPromptModel = ({
 
   const handleEdgeOrderChange = useCallback(
     (order: MediaInputItem[]) => {
-      edgeOrderChange(order);
+      if (collaborative) onMediaOrderChange?.(order)
+      else edgeOrderChange(order)
     },
-    [edgeOrderChange]
+    [edgeOrderChange, collaborative, onMediaOrderChange],
   );
 
   return (
@@ -166,7 +173,8 @@ const PoseTransferPromptModel = ({
           onKeyDown={e => e.stopPropagation()}
           onChange={e => {
             setPrompt(e.target.value);
-            debouncedUpdateValue(e.target.value);
+            if (collaborative) onChangePrompt(e.target.value)
+            else debouncedUpdateValue(e.target.value)
           }}
           rows={4}
           placeholder='请输入提示词...'
@@ -199,7 +207,7 @@ const PoseTransferPromptModel = ({
             </>
           ) : null}
         </div>
-        <SendButton
+        {renderSend ? renderSend(allowSend && !isExcute && !disabledReason, flushPrompt) : !collaborative && <SendButton
           isExcute={isExcute}
           allowSend={allowSend}
           caculatePoint={caculatePoint}
@@ -211,7 +219,7 @@ const PoseTransferPromptModel = ({
             }
           }}
           disabledReason={disabledReason}
-        />
+        />}
       </div>
     </div>
   );

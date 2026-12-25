@@ -1,0 +1,9 @@
+.collab-node-owner {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.25rem 0.5rem;
+  border-radius: 0.375rem;
+  color: hsl(var(--sidebar-primary-foreground));
+  white-space: nowrap;
+}

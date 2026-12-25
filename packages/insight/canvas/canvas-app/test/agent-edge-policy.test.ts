@@ -12,6 +12,15 @@ const edge = (id: string, source: string, target: string, type = 'image'): Edge 
 const add = (sourceNodeId: string, targetNodeId: string, handles = {}) => ({ action: 'edge.add' as const, expectedVersion: '18', connection: { sourceNodeId, targetNodeId, ...handles } });
 
 describe('native Agent edge policy', () => {
+  it('rejects deleting or reconnecting protected edges without changing the graph', () => {
+    const original = { ...edge('protected', 'a', 'target'), deletable: false }
+    const state = { nodes: [node('a'), node('b'), node('target')], edges: [original] }
+    expect(() => resolveAgentEdgeChange(state, { action: 'edge.delete', expectedVersion: '18', edgeIds: ['protected'] }))
+      .toThrow('受保护')
+    expect(() => resolveAgentEdgeChange(state, { action: 'edge.reconnect', expectedVersion: '18', edgeId: 'protected',
+      connection: { sourceNodeId: 'b', targetNodeId: 'target' } })).toThrow('受保护')
+    expect(state.edges).toEqual([original])
+  })
   it('reads registered ordinary/upload ports and native capacities without model guesses', () => {
     expect(getAgentNodePorts(node('i', 'image', { type: 'upload' }))).toEqual([
       { id: 'text_target', type: 'target', mediaType: 'text', limit: null },

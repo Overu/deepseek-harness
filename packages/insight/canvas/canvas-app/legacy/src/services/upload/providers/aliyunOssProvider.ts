@@ -40,8 +40,13 @@ export async function uploadToAliyunOss(file: File, credentials: UploadCredentia
     stsToken: credentials.securityToken,
     secure: true,
     refreshSTSToken: async () => {
-      const refreshed = await getUploadCredentials(file.name);
-      if (refreshed.userId !== credentials.userId) {
+      const refreshed = await getUploadCredentials(file.name, options.actorUserId, options.canvasId, options.canvasOwnerId)
+      if (
+        refreshed.userId !== credentials.userId ||
+        refreshed.dir !== credentials.dir ||
+        refreshed.bucket !== credentials.bucket ||
+        refreshed.region !== credentials.region
+      ) {
         throw new UploadError('INVALID_STS_RESPONSE', '上传期间用户已切换，请重新上传');
       }
       return {

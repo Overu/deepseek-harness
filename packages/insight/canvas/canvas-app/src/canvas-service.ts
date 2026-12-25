@@ -23,7 +23,7 @@ interface ViewEntry {
 }
 
 /** One registry and native point cache per Client lifetime. No canvas DOM is created here. */
-export function createCanvasServiceRuntime(): CanvasServiceRuntimeBase<CanvasViewBinding> {
+export function createCanvasServiceRuntime(connector?: import('./collaboration/runtime').CanvasConnector): CanvasServiceRuntimeBase<CanvasViewBinding> {
   const contexts = new Map<string, CanvasContext>();
   const views = new Map<string, ViewEntry>();
   const ownerKey = crypto.randomUUID();
@@ -41,7 +41,7 @@ export function createCanvasServiceRuntime(): CanvasServiceRuntimeBase<CanvasVie
   };
   const contextFor = (id: string) => {
     let context = contexts.get(id);
-    if (!context) { context = createCanvasContext(id, points); contexts.set(id, context); }
+    if (!context) { context = createCanvasContext(id, points, connector); contexts.set(id, context) }
     return context;
   };
   const detachView = (viewId: string) => {
@@ -60,7 +60,7 @@ export function createCanvasServiceRuntime(): CanvasServiceRuntimeBase<CanvasVie
       if (input.expectedContextId !== undefined && contexts.get(id)?.contextId !== input.expectedContextId) reject('CONTEXT_GONE', '目标画布上下文已被替换或释放');
       const context = contextFor(id);
       await context.acquireOwnership();
-      return createCanvasAgentAdapter(context).execute(input.operation, input.signal, input.requestId);
+      return createCanvasAgentAdapter(context).execute(input.operation, input.signal, input.requestId, input.sessionId)
     },
     registerView: input => {
       const id = validId(input.canvasId);
@@ -91,7 +91,11 @@ export function createCanvasServiceRuntime(): CanvasServiceRuntimeBase<CanvasVie
         verify();
         if (entry!.generation !== generation) reject('FRAME_GONE', '画布视图已被替换');
         context.setFeedback(undefined);
-        views.forEach(other => { if (other !== entry && other.input.canvasId === id && other.active) { other.active = false; other.publish?.(); } });
+        views.forEach((other) => {
+          if (other !== entry && other.input.canvasId === id && other.active) {
+            other.active = false; context.collaboration?.releaseView(); other.publish?.()
+          }
+        })
         entry!.active = true; entry!.document = input.viewDocument;
         const listeners = new Set<Parameters<CanvasViewBinding['subscribeReadiness']>[0]>();
         const cleanups = new Set<() => void>();
@@ -105,7 +109,69 @@ export function createCanvasServiceRuntime(): CanvasServiceRuntimeBase<CanvasVie
         entry!.publish = publish;
         const unsubscribe = context.subscribeReadiness(publish);
         let released = false;
+        function active<T>(capability: T | undefined): T {
+          if (!capability || released || !entry!.active) reject('FRAME_INACTIVE', '画布视图已释放或不再活跃')
+          verify()
+          return capability
+        }
+        const usage: NonNullable<CanvasViewBinding['usage']> = async (subject, cursor) => active(context.usage)(subject, cursor)
+        const owner: NonNullable<CanvasViewBinding['members']> = {
+          currentInvitation: async () => active(context.members).currentInvitation(),
+          invite: async input => active(context.members).invite(input),
+          list: async cursor => active(context.members).list(cursor),
+          remove: async userId => active(context.members).remove!(userId),
+          quota: async (userId, preview) => active(context.members).quota!(userId, preview),
+          updateQuota: async (member, mode, limit, version) => active(context.members).updateQuota!(member, mode, limit, version),
+          usage: async (subject, cursor) => active(context.members).usage!(subject, cursor),
+          watch: () => active(context.members).watch(),
+        }
+        // React can still read the outgoing view during cleanup. Its actions cannot target a later session.
+        function bindCollaboration(runtime: NonNullable<CanvasContext['collaboration']>): NonNullable<CanvasViewBinding['collaboration']> {
+          const activeView = () => active(context.collaboration === runtime ? runtime.view : undefined)
+          const assertView = () => { activeView() }
+          const backup: NonNullable<NonNullable<CanvasViewBinding['collaboration']>['backup']> = {
+            current: () => activeView().backup!.current(),
+            prepare: name => activeView().backup!.prepare(name),
+            resolve: async (record, retry, submitIfAbsent) => activeView().backup!.resolve(record, retry, submitIfAbsent),
+            dismiss: record => activeView().backup!.dismiss(record),
+          }
+          return {
+            backup: runtime.view.backup ? backup : undefined,
+            graph: runtime.graphFor(assertView),
+            editors: runtime.editorsFor(assertView),
+            groupRuns: runtime.groupsFor(assertView),
+            generation: runtime.generationFor(assertView),
+            history: runtime.historyFor(assertView),
+            prepareImport: async version => activeView().prepareImport!(version),
+            getState: runtime.view.getState,
+            subscribe: runtime.view.subscribe,
+            select: async id => activeView().select(id),
+            material: async (id, resolveUrl) => activeView().material!(id, resolveUrl),
+            change: (id, value) => activeView().change(id, value),
+            save: async (id, value) => activeView().save(id, value),
+            discard: id => activeView().discard(id),
+            release: async id => activeView().release(id),
+            share: async thumbnail => activeView().share!(thumbnail),
+            rename: async (previous, name) => activeView().rename!(previous, name),
+            takeOver: async () => activeView().takeOver!(),
+            leave: async () => activeView().leave!(),
+            resolveLeave: async () => activeView().resolveLeave!(),
+            retry: async () => activeView().retry(),
+            quota: async () => activeView().quota(),
+          }
+        }
+        let graphOwner = context.collaboration
+        let shared = graphOwner && bindCollaboration(graphOwner)
         const binding: CanvasViewBinding = {
+          get members() { return context.members ? owner : undefined },
+          get usage() { return context.usage ? usage : undefined },
+          get collaboration() {
+            if (graphOwner !== context.collaboration) {
+              graphOwner = context.collaboration
+              shared = graphOwner && bindCollaboration(graphOwner)
+            }
+            return shared
+          },
           canvasId: id, contextId: context.contextId, viewId: input.viewId, store: context.store,
           guard: { ...context.guard,
           subscribeBusy: listener => {
@@ -145,7 +211,10 @@ export function createCanvasServiceRuntime(): CanvasServiceRuntimeBase<CanvasVie
             if (released) return; released = true;
             cleanups.forEach(cleanup => { try { cleanup(); } catch (error) { console.error('Canvas view cleanup failed:', error); } }); cleanups.clear();
             markers.forEach(marker => context.guard.markEditorBusy(marker, false)); markers.clear();
-            if (entry!.active) context.setFeedback(undefined);
+            if (entry!.active) {
+              context.setFeedback(undefined)
+              context.collaboration?.releaseView()
+            }
             unsubscribe(); listeners.clear(); entry!.binding = undefined; entry!.document = undefined;
             entry!.active = false; entry!.publish = undefined; entry!.releaseBinding = undefined;
           },

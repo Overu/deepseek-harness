@@ -8,6 +8,7 @@ import { DialogCancelError } from '@/components/globalDialog/dialogService';
 import type { OpenDialogInjectedProps } from '@/components/globalDialog/types';
 import { useFlowStore } from '@/store/flowStore';
 import WorkflowPreviewCanvas, { type WorkflowPreviewData } from '../WorkflowPreviewCanvas';
+import { restoreCanvasGraph } from '../../utils/virtualGraph'
 
 export interface PersonalWorkflowPreviewDialogProps {
   id: string;
@@ -35,8 +36,8 @@ export default function PersonalWorkflowPreviewDialog({ id, name, resolve, rejec
         const rawData = response?.data?.data ?? response?.body?.data;
         if (!rawData) throw new Error('工作流数据为空');
         const parsed = typeof rawData === 'string' ? JSON.parse(rawData) : rawData;
-        const nodes = Array.isArray(parsed?.nodes) ? parsed.nodes : [];
-        const edges = Array.isArray(parsed?.edges) ? parsed.edges : [];
+        if (!Array.isArray(parsed?.nodes) || !Array.isArray(parsed?.edges)) throw new Error('工作流图数据无效')
+        const { nodes, edges } = restoreCanvasGraph(parsed)
         if (!nodes.length) throw new Error('工作流节点数据为空');
         setWorkflowData({ nodes, edges });
       })

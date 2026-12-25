@@ -40,6 +40,17 @@ describe('Host-owned manual upload identity', () => {
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
+  it('pins collaborative credentials and refreshes to the original actor', async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.json({ code: 'SUCCESS', data: credentials(103) }))
+      .mockResolvedValueOnce(Response.json({ code: 'SUCCESS', data: credentials(104) }))
+    vi.stubGlobal('fetch', fetch)
+    const initial = await getUploadCredentials('voice.wav', '103')
+    await expect(uploadToAliyunOss(new File(['audio'], 'voice.wav', { type: 'audio/wav' }), initial, 'stored.wav', { actorUserId: '103' }))
+      .rejects.toMatchObject({ code: 'INVALID_STS_RESPONSE' })
+    expect(fetch.mock.calls.map(([, init]) => init.headers.get('x-canvas-actor'))).toEqual(['103', '103'])
+  })
+
   it.each([103, 104])('only refreshes an active upload for its original user (refreshed user %i)', async userId => {
     vi.stubGlobal('fetch', vi.fn()
       .mockResolvedValueOnce(Response.json({ code: 'SUCCESS', data: credentials(103) }))
@@ -48,6 +59,38 @@ describe('Host-owned manual upload identity', () => {
     const upload = uploadToAliyunOss(new File(['audio'], 'voice.wav', { type: 'audio/wav' }), initial, 'stored.wav', {});
     if (userId === 103) await expect(upload).resolves.toMatchObject({ storedFileName: 'stored.wav' });
     else await expect(upload).rejects.toMatchObject({ code: 'INVALID_STS_RESPONSE' });
+  })
+
+  it('binds canvas upload credentials to the acting user and canvas owner directory', async () => {
+    const fetch = vi.fn().mockResolvedValue(Response.json({ code: 'SUCCESS', data: { ...credentials('103'), dir: '42/canvas/102395/' } }))
+    vi.stubGlobal('fetch', fetch)
+    await expect(getUploadCredentials('voice.wav', '103', '102395', '42')).resolves.toMatchObject({ userId: '103', dir: '42/canvas/102395/' })
+    const [, init] = fetch.mock.calls[0]
+    expect(JSON.parse(init.body)).toEqual({ fileName: 'voice.wav', libraryId: '1001', type: 1, canvasId: '102395' })
+    expect(init.headers.get('x-canvas-actor')).toBe('103')
+  })
+
+  it.each(['43/canvas/102395/', '42/canvas/44/', '42/', '/42/canvas/102395/'])('rejects a mismatched canvas directory %s', async (dir) => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ code: 'SUCCESS', data: { ...credentials('103'), dir } })))
+    await expect(getUploadCredentials('voice.wav', '103', '102395', '42')).rejects.toMatchObject({ code: 'INVALID_STS_RESPONSE' })
+  })
+
+  it('checks the same canvas directory on a credential refresh', async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.json({ code: 'SUCCESS', data: { ...credentials('103'), dir: '42/canvas/102395/' } }))
+      .mockResolvedValueOnce(Response.json({ code: 'SUCCESS', data: { ...credentials('103'), dir: '43/canvas/102395/' } }))
+    vi.stubGlobal('fetch', fetch)
+    const initial = await getUploadCredentials('voice.wav', '103', '102395', '42')
+    await expect(uploadToAliyunOss(new File(['audio'], 'voice.wav', { type: 'audio/wav' }), initial, 'stored.wav', {
+      actorUserId: '103', canvasId: '102395', canvasOwnerId: '42',
+    })).rejects.toMatchObject({ code: 'INVALID_STS_RESPONSE' })
+    expect(fetch.mock.calls.map(([, init]) => JSON.parse(init.body).canvasId)).toEqual(['102395', '102395'])
+  })
+
+  it('rejects canvas credentials without the original actor before making a request', async () => {
+    const fetch = vi.fn(); vi.stubGlobal('fetch', fetch)
+    await expect(getUploadCredentials('voice.wav', undefined, '102395', '42')).rejects.toMatchObject({ code: 'INVALID_STS_RESPONSE' })
+    expect(fetch).not.toHaveBeenCalled()
   });
 
   it.each([

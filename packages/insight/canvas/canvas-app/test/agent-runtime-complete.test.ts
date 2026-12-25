@@ -67,6 +67,10 @@ import { usePointStore } from '../legacy/src/store/pointStore'
 import { createWorkflowTabOwnership } from '../legacy/src/hooks/workflowTabOwnership'
 import { audioNode, musicModel } from './audio-fixture'
 const services: ReturnType<typeof createCanvasServiceRuntime>[] = []
+const unusedCanvasTools = {
+  createCanvas: async () => { throw new Error('unexpected canvas creation') },
+  getCanvas: async () => { throw new Error('unexpected summary read') },
+}
 const success = (data: unknown) => ({ code: 'SUCCESS', data })
 const deferred = <T>() => {
   let resolve!: (value: T) => void
@@ -143,6 +147,7 @@ const toolResult = (value: string) => {
       : result
 }
 beforeEach(() => {
+  vi.stubEnv('DSH_INSIGHT_SERVICE_ENVIRONMENT', 'test')
   vi.resetAllMocks()
   api.contexts.clear()
   vi.stubGlobal('BroadcastChannel', undefined)
@@ -182,6 +187,7 @@ afterEach(() => {
   document.body.innerHTML = ''
   vi.useRealTimers()
   vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
 })
 
 function register(rt: ReturnType<typeof service>, viewId = 'view1') {
@@ -307,6 +313,43 @@ describe('complete no-view native canvas service', () => {
       affectedNodeIds: ['n1', 'g'],
     })
     expect(api.update).toHaveBeenCalledTimes(1)
+  })
+  it('rejects protected node edits and deletes before sending a request', async () => {
+    const protectedNode = { ...node(), editable: false, deletable: false }
+    const rt = await prepare([protectedNode])
+    const ctx = api.contexts.get('2873')!
+    const original = structuredClone(ctx.store.getState().nodes)
+    expect(await execute(rt, { action: 'node.update', expectedVersion: '18', nodeId: 'n1', changes: { text: 'change' } }))
+      .toMatchObject({ status: 'rejected', error: { code: 'READ_ONLY' } })
+    expect(await execute(rt, { action: 'node.delete', expectedVersion: '18', nodeIds: ['n1'] }))
+      .toMatchObject({ status: 'rejected', error: { code: 'READ_ONLY' } })
+    expect(api.update).not.toHaveBeenCalled()
+    expect(ctx.store.getState().nodes).toEqual(original)
+  })
+  it('rejects deleting a protected edge endpoint without cascading any edge or group changes', async () => {
+    const group = node('group', 'g')
+    const child = { ...node(), parentId: 'g' }
+    const other = node('image', 'other')
+    const rt = await prepare([group, child, other])
+    const ctx = api.contexts.get('2873')!
+    const edge = { id: 'protected-edge', source: 'n1', target: 'other', deletable: false }
+    ctx.store.setState({ edges: [edge] })
+    expect(await execute(rt, { action: 'node.delete', expectedVersion: '18', nodeIds: ['n1'] }))
+      .toMatchObject({ status: 'rejected', error: { code: 'READ_ONLY' } })
+    expect(api.update).not.toHaveBeenCalled()
+    expect(ctx.store.getState().nodes.map(item => item.id)).toEqual(['g', 'n1', 'other'])
+    expect(ctx.store.getState().edges).toEqual([edge])
+  })
+  it('rejects a protected edge deletion through the Agent without sending a request', async () => {
+    const rt = await prepare([node('image', 'a'), node('image', 'b')])
+    const ctx = api.contexts.get('2873')!
+    const edge = { id: 'protected-edge', source: 'a', target: 'b', sourceHandle: 'image_source',
+      targetHandle: 'image_target', deletable: false }
+    ctx.store.setState({ edges: [edge] })
+    expect(await execute(rt, { action: 'edge.delete', expectedVersion: '18', edgeIds: ['protected-edge'] }))
+      .toMatchObject({ status: 'rejected', error: { code: 'READ_ONLY' } })
+    expect(api.update).not.toHaveBeenCalled()
+    expect(ctx.store.getState().edges).toEqual([edge])
   })
   it('a failed model permission stage cannot authorize media parameter editing or media creation', async () => {
     api.permission.mockRejectedValueOnce(new Error('offline'))
@@ -1109,6 +1152,7 @@ it('registered dialogue tools create, read, add once and reload through the nati
     } as any,
     host,
     {
+      getCanvas: unusedCanvasTools.getCanvas,
       createCanvas: (name, signal) =>
         createEmptyCanvas(name, signal, {
           tokenProvider: async () => 'fixture-token',
@@ -1208,7 +1252,7 @@ it('registered add tool preserves native unknown receipts and does not repeat th
         if (typeof cleanup === 'function') cleanups.push(cleanup)
       },
     } as any,
-    host,
+    host, unusedCanvasTools,
   )
   const run = async (callId: string) =>
     toolResult(
@@ -1339,7 +1383,7 @@ it('four workspace media types cross Host/Client, save native nodes, and survive
     get: () => fs,
     attachments: { saveImage: async () => ({ width: 1, height: 1 }) },
   }
-  registerCanvasTools(ctx as any, host)
+  registerCanvasTools(ctx as any, host, unusedCanvasTools)
   registerCanvasGraphTools(ctx as any, host)
   registerCanvasAssetTools(ctx as any, host, assets)
   const agent = { id: 'four-media', session: { header: { cwd: '/workspace' }, deriveMessages: () => [] } }
@@ -1472,7 +1516,7 @@ it('registered asset tools cold-read, save and reuse native images during model 
     },
     attachments: { readImage },
   }
-  registerCanvasTools(ctx as any, host)
+  registerCanvasTools(ctx as any, host, unusedCanvasTools)
   registerCanvasGraphTools(ctx as any, host)
   registerCanvasAssetTools(ctx as any, host, assets)
   const agent = {
@@ -1514,7 +1558,7 @@ it('registered asset tools cold-read, save and reuse native images during model 
       type: 'image',
       data: { type: 'upload', title: '商品实拍图', value: saved.asset.url, product: [], tempFile: null },
     })
-    expect(requests.filter(request => request.path === '/user-server/getUserDetail')).toHaveLength(3)
+    expect(requests.filter(request => request.path === '/user-server/getUserDetail')).toHaveLength(4)
     expect(requests.find(request => request.path === '/game-ai-editor-center/upload/sts/token')).toMatchObject({
       method: 'POST',
       body: { fileName: 'image.png', libraryId: '1001', type: 1, userId: 123 },
@@ -2144,7 +2188,7 @@ describe('agent graph editing delivery through the existing service', () => {
         if (typeof cleanup === 'function') cleanups.push(cleanup)
       },
     }
-    registerCanvasTools(toolContext as any, host)
+    registerCanvasTools(toolContext as any, host, unusedCanvasTools)
     registerCanvasGraphTools(toolContext as any, host)
     const run = async (name: string, args: any, callId: string) =>
       toolResult(
@@ -2555,7 +2599,7 @@ describe('TTS native configuration and protected generation', () => {
         if (cleanup) cleanups.push(cleanup)
       },
     }
-    registerCanvasTools(toolContext as any, host)
+    registerCanvasTools(toolContext as any, host, unusedCanvasTools)
     registerCanvasGraphTools(toolContext as any, host)
     let version = 18
     api.update.mockImplementation(async () => success({ versionNumber: String(++version) }))

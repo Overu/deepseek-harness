@@ -1,3 +1,4 @@
+import { collaborationMessage } from '../../../../src/collaboration/error-message'
 import { getCanvasViewBinding } from '../../../../src/canvas-service-binding';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -13,6 +14,7 @@ import {
   useOnViewportChange,
   useStoreApi,
   type Node,
+  type NodeProps,
   type Edge,
   type FinalConnectionState,
   type Connection,
@@ -74,7 +76,16 @@ import { getMediaDimensionMeta, getMediaDimensionPolicy, getMediaNodeValue, type
 import { useHelperLines } from './hooks/useHelperLines';
 import { useMultiConnect } from './hooks/useMultiConnect';
 import { prepareMultiConnectEdges } from './utils/multiConnect';
+import CanvasCard from './customNode/card'
 import withReadOnlyNodeGuard from './components/nodeControl/withReadOnlyNodeGuard';
+import { CollaborationResizeContext, useCollaborationGraph, withCollaborationResize } from './useCollaborationGraph'
+import { isVirtualNode } from './utils/virtualGraph'
+import { CollaborationGraphActions } from './CollaborationGraphActions'
+import { isCanvasToolType } from '../../../../src/collaboration/nativeMedia'
+import VideoProcessTool from './customNode/tool/videoProcess'
+import PersonalLocalEditor from './customNode/tool/PersonalLocalEditor'
+import { filterProtectedEdgeChanges, filterProtectedNodeChanges } from '../../../../src/canvas-node-protection'
+import type { GraphAction } from '../../../../src/collaboration/graphActions'
 
 const {
   createNode,
@@ -120,6 +131,8 @@ interface CanavsFlowProps {
   sideOperationsPosition?: SideOperationsPosition;
   sidePosition?: SideOperationsPosition;
   onReferenceSelection?: () => void;
+  onCollaborationNodeSelection?: (nodeId: string | null) => void
+  ownedReadOnly?: boolean
 }
 
 export type CanvasFlowProps = CanavsFlowProps;
@@ -147,11 +160,14 @@ export const resolveSideOperationsPosition = (
   return setting.sideOperationsPosition || 'right';
 };
 
+const guardedCard = withReadOnlyNodeGuard(CanvasCard, true)
 const CANVAS_NODE_TYPES = {
-  video: withReadOnlyNodeGuard(Video),
-  text: withReadOnlyNodeGuard(Text),
-  image: withReadOnlyNodeGuard(Image),
-  audio: withReadOnlyNodeGuard(Audio),
+  card: guardedCard,
+  readOnlyForm: guardedCard,
+  video: withCollaborationResize(withReadOnlyNodeGuard(Video, true), true),
+  text: withCollaborationResize(withReadOnlyNodeGuard(Text, true)),
+  image: withCollaborationResize(withReadOnlyNodeGuard(Image, true), true),
+  audio: withReadOnlyNodeGuard(Audio, true),
   group: withReadOnlyNodeGuard(Group),
   poseTool: withReadOnlyNodeGuard(PoseTool),
   highDefinitionTool: withReadOnlyNodeGuard(HighDefinitionTool),
@@ -168,6 +184,9 @@ const CANVAS_NODE_TYPES = {
   imageInpaintTool: withReadOnlyNodeGuard(ImageInpaintTool),
   storyboardTool: withReadOnlyNodeGuard(StoryboardTool),
   panoramaTool: withReadOnlyNodeGuard(PanoramaTool),
+  videoProcessTool: withReadOnlyNodeGuard<NodeProps>(VideoProcessTool),
+  videoEditorTool: withReadOnlyNodeGuard<NodeProps>(PersonalLocalEditor),
+  directorDeskTool: withReadOnlyNodeGuard<NodeProps>(PersonalLocalEditor),
 };
 
 // 控制台启用：sessionStorage.setItem('canvas-node-debug', '1')
@@ -186,6 +205,8 @@ const CanvasFlow = ({
   sideOperationsPosition,
   sidePosition,
   onReferenceSelection,
+  onCollaborationNodeSelection,
+  ownedReadOnly = false,
 }: CanavsFlowProps) => {
   const resolvedSideOperationsPosition = resolveSideOperationsPosition(sideOperationsPosition, sidePosition);
   const nodes = useFlowStore(state => state.nodes);
@@ -247,6 +268,9 @@ const CanvasFlow = ({
     edges: Edge[];
     allNodes: Node[];
   } | null>();
+  const collaboration = ownedReadOnly ? getCanvasViewBinding()?.collaboration : undefined
+  const collaborativeGraph = !!collaboration?.graph
+  const graphSurface = useCollaborationGraph(collaboration, nodes, edges, setNodes, onCollaborationNodeSelection)
   const { helperLines, helperLinesHighlighted, snapPulse, applyHelperLineSnap } = useHelperLines();
   // TODO: 因未能按期获取到必要的素材资源，暂时隐藏新手引导的功能
   // const canvasOnboarding = useCanvasOnboarding({
@@ -256,7 +280,7 @@ const CanvasFlow = ({
   //   readOnly,
   // });
   const redirectToLoginForReadOnly = useCallback(() => {
-    if (!readOnly || authStatus.status === 'logged_in') {
+    if (!readOnly || ownedReadOnly || authStatus.status === 'logged_in') {
       return false;
     }
 
@@ -264,15 +288,16 @@ const CanvasFlow = ({
     sessionStorage.setItem('redirectPath', location.pathname + searchStr);
     navigator({ to: '/login' });
     return true;
-  }, [readOnly, authStatus.status, location.pathname, location.searchStr, navigator]);
+  }, [readOnly, ownedReadOnly, authStatus.status, location.pathname, location.searchStr, navigator])
   const flowEdges = useMemo(() => {
-    let displayEdges = edges;
+    const sourceEdges = collaborativeGraph ? graphSurface.edges : edges
+    let displayEdges = sourceEdges
     if (selectedMap?.nodes?.length === 1) {
-      const relativeEdgeIds = new Set(getRelativeEdgesByNodes(selectedMap.nodes, edges).map(item => item.id));
-      displayEdges = edges.map(item => (relativeEdgeIds.has(item.id) ? { ...item, style: { ...item.style, stroke: '#fff' } } : item));
+      const relativeEdgeIds = new Set(getRelativeEdgesByNodes(selectedMap.nodes, sourceEdges).map(item => item.id))
+      displayEdges = sourceEdges.map(item => (relativeEdgeIds.has(item.id) ? { ...item, style: { ...item.style, stroke: '#fff' } } : item))
     }
     return syncIntraGroupEdgeZIndex(displayEdges, nodes);
-  }, [selectedMap, edges, nodes]);
+  }, [selectedMap, edges, nodes, collaborativeGraph, graphSurface.edges])
 
   const syncViewportZoom = useCallback(
     (viewport: Viewport) => {
@@ -312,8 +337,13 @@ const CanvasFlow = ({
     isCtrlPressed,
     confirmDialog: deleteConfirmDialog,
     closeConfirmDialog: closeDeleteConfirmDialog,
-  } = useKeyboardShortcuts(reactFlowInstance, selectedMap, modelsMap, handleGroup, readOnly, redirectToLoginForReadOnly);
-  const { handleDragOver, handleDragEnter, handleDragLeave, handleDrop } = useDragAndDrop(modelsMap, reactFlowInstance, readOnly, redirectToLoginForReadOnly);
+  } = useKeyboardShortcuts(reactFlowInstance, selectedMap, modelsMap, handleGroup, readOnly, redirectToLoginForReadOnly, collaboration)
+  const { handleDragOver, handleDragEnter, handleDragLeave, handleDrop } = useDragAndDrop(
+    modelsMap,
+    reactFlowInstance,
+    readOnly,
+    redirectToLoginForReadOnly,
+    collaboration)
 
   const selectedNodeIds = useMemo(() => {
     if (selectedMap) {
@@ -343,7 +373,7 @@ const CanvasFlow = ({
   }, [shouldConfirmBeforeUnload]);
 
   // Owned views consume the Client's native initialization and never reset its Store.
-  const ownedBinding = !readOnly && !embeddedPreview ? getCanvasViewBinding() : undefined;
+  const ownedBinding = (!readOnly || ownedReadOnly) && !embeddedPreview ? getCanvasViewBinding() : undefined
   useEffect(() => {
     if (!ownedBinding) return;
     const syncMetadata = () => {
@@ -559,6 +589,24 @@ const CanvasFlow = ({
 
       const canvasPosition = getNodePosition(reactFlowInstance, contextMenu);
 
+      if (ownedReadOnly) {
+        const graph = collaboration?.graph
+        if (!graph || !collaboration.getState().canEdit) return
+        let action: GraphAction
+        if (type === 'text' || type === 'image' || type === 'video' || type === 'audio') action = { type: 'create', nodeType: type, position: canvasPosition }
+        else if (isCanvasToolType(type)) action = { type: 'createTool', nodeType: type, position: canvasPosition }
+        else return
+        void graph.apply(action, graph.version()).then(([id]) => {
+          if (!id || !reactFlowInstance.current || getCanvasViewBinding()?.collaboration !== collaboration) return
+          const current = useFlowStore.getState()
+          if (!current.nodes.some(node => node.id === id)) return
+          current.actions.setEdges(current.edges.map(stripEdgeTransientUiState))
+          current.actions.setNodes(current.nodes.map(node => ({ ...node, selected: node.id === id })))
+          onReferenceSelection?.()
+          onCollaborationNodeSelection?.(id)
+        }).catch(error => toast.error(collaborationMessage(error)))
+        return
+      }
       const basic = {
         position: canvasPosition,
         type,
@@ -586,7 +634,23 @@ const CanvasFlow = ({
         addNode([newNode]);
       }
     },
-    [reactFlowInstance, modelsMap, modelNodePermission, redirectToLoginForReadOnly, nodes, edges, dragAddNode, dragAddNodes, addNode, storeApi, setEdges, setSeletion]
+    [
+      ownedReadOnly,
+      collaboration,
+      onReferenceSelection,
+      onCollaborationNodeSelection,
+      reactFlowInstance,
+      modelsMap,
+      modelNodePermission,
+      redirectToLoginForReadOnly,
+      nodes,
+      edges,
+      dragAddNode,
+      dragAddNodes,
+      addNode,
+      storeApi,
+      setEdges,
+      setSeletion],
   );
 
   const handleMultiConnectMenu = useCallback((payload: { x: number; y: number; sourceNodeIds: string[] }) => {
@@ -635,6 +699,20 @@ const CanvasFlow = ({
         return { item, position };
       });
 
+      if (ownedReadOnly) {
+        const graph = collaboration?.graph
+        if (!graph || !collaboration.getState().canEdit) return void toast.error('当前画布无法添加素材')
+        const media = positionedItems.flatMap(({ item, position }) => {
+          const type = item.type
+          if (type !== 'image' && type !== 'video' && type !== 'audio') return []
+          return [{ type: 'create', nodeType: type, position, content: { type: 'media', url: item.value } } as const]
+        })
+        if (media.length !== items.length) return void toast.error('仅支持图片、视频和音频素材')
+        try { await graph.apply({ type: 'createBatch', items: media }, graph.version()) }
+        catch (error) { toast.error(collaborationMessage(error)) }
+        return
+      }
+
       const newNodes: Node[] = [];
       for (const { item, position } of positionedItems) {
         const providedMeasured = item.measured || (item.width && item.height ? { width: item.width, height: item.height } : null);
@@ -651,12 +729,18 @@ const CanvasFlow = ({
       }
       addNode(newNodes);
     },
-    [reactFlowInstance, modelsMap, modelNodePermission, redirectToLoginForReadOnly]
+    [reactFlowInstance, modelsMap, modelNodePermission, redirectToLoginForReadOnly, ownedReadOnly, collaboration, storeApi, addNode],
   );
 
   // 监听节点变化
   const onNodesChange = useCallback(
     (changes: any) => {
+      if (ownedReadOnly) {
+        const viewChanges = changes.filter((change: { type: string }) => change.type === 'select' || change.type === 'dimensions')
+        if (viewChanges.length) setNodes(applyNodeChanges(viewChanges, nodes))
+        return
+      }
+      changes = filterProtectedNodeChanges(changes, nodes, edges)
       // 单节点拖拽：对齐吸附 + 辅助线（多选拖动跳过）
       applyHelperLineSnap(changes, nodes);
 
@@ -708,7 +792,18 @@ const CanvasFlow = ({
         recordSnapshot();
       }
     },
-    [nodes, embeddedPreview, redirectToLoginForReadOnly, setNodes, invalidateMediaDimensionRequests, persistNodeChanges, recordSnapshot, selectedMap, applyHelperLineSnap]
+    [
+      nodes,
+      edges,
+      embeddedPreview,
+      ownedReadOnly,
+      redirectToLoginForReadOnly,
+      setNodes,
+      invalidateMediaDimensionRequests,
+      persistNodeChanges,
+      recordSnapshot,
+      selectedMap,
+      applyHelperLineSnap],
   );
 
   // 监听连线变化
@@ -716,7 +811,7 @@ const CanvasFlow = ({
     (changes: any) => {
       if (embeddedPreview || readOnly) return;
       if (redirectToLoginForReadOnly()) return;
-      const newEdges = applyEdgeChanges(changes, edges);
+      const newEdges = applyEdgeChanges(filterProtectedEdgeChanges(changes, edges), edges)
       setEdges(newEdges);
     },
     [edges, embeddedPreview, redirectToLoginForReadOnly, readOnly]
@@ -725,11 +820,11 @@ const CanvasFlow = ({
   // 监听连接操作
   const onConnect = useCallback(
     (params: any) => {
-      if (embeddedPreview) return;
+      if (embeddedPreview || readOnly) return
       if (redirectToLoginForReadOnly()) return;
       connect(params);
     },
-    [edges, embeddedPreview, redirectToLoginForReadOnly]
+    [edges, embeddedPreview, readOnly, redirectToLoginForReadOnly],
   );
 
   const isValidConnection = useCallback(
@@ -748,7 +843,7 @@ const CanvasFlow = ({
   // 监听连接结束事件
   const onConnectEnd = useCallback(
     (event: any, connectionState: FinalConnectionState) => {
-      if (embeddedPreview) return;
+      if (embeddedPreview || readOnly) return
       if (redirectToLoginForReadOnly()) return;
       // 如果没有连接到节点，则显示上下文菜单
       if (!connectionState.isValid) {
@@ -770,13 +865,13 @@ const CanvasFlow = ({
         }, 200);
       }
     },
-    [embeddedPreview, redirectToLoginForReadOnly]
+    [embeddedPreview, readOnly, redirectToLoginForReadOnly],
   );
 
   // 监听选中变化
   const handleSelectionChange = useCallback(
     (params: any) => {
-      if (readOnly) return;
+      if (readOnly && !collaborativeGraph) return
       // 打印节点日志用于测试
       if (import.meta.env.MODE !== 'production') {
         console.log('select', params.nodes);
@@ -794,7 +889,7 @@ const CanvasFlow = ({
       // 过滤掉type为'group'的节点，只保留非group类型的节点用于多选
       const nonGroupNodes = params.nodes.filter((node: Node) => node.type !== 'group');
 
-      if (nonGroupNodes.length > 1) {
+      if ((collaborativeGraph ? params.nodes : nonGroupNodes).length > 1) {
         setSeletion(true);
       } else {
         setSeletion(false);
@@ -805,12 +900,12 @@ const CanvasFlow = ({
         allNodes: params.nodes, // 用于单选删除组节点操作
       });
     },
-    [readOnly]
+    [readOnly, collaborativeGraph],
   );
 
   const handleDoubleClick = useCallback(
     (event: React.MouseEvent) => {
-      if (readOnly) return;
+      if (readOnly && !graphSurface.canInteract) return
       if (redirectToLoginForReadOnly()) return;
       const el = event.target as HTMLElement;
       // 仅允许在画布空白 pane 上触发；节点内部/弹层(Portal)等双击不触发
@@ -818,10 +913,14 @@ const CanvasFlow = ({
       if (el.closest('.react-flow__node, .react-flow__panel, .react-flow__minimap')) return;
       setContextMenu({ x: event.clientX, y: event.clientY, show: true });
     },
-    [readOnly, redirectToLoginForReadOnly]
+    [readOnly, graphSurface.canInteract, redirectToLoginForReadOnly],
   );
 
   const onSelectionEnd = () => {
+    if (collaborativeGraph) {
+      onReferenceSelection?.()
+      return
+    }
     setNodes(
       nodes.map((item: Node) => {
         if (item.type == 'group') {
@@ -857,68 +956,85 @@ const CanvasFlow = ({
     >
       {/* TODO: 因未能按期获取到必要的素材资源，暂时隐藏新手引导的功能 */}
       {/* <div data-onboarding-target={CANVAS_ONBOARDING_TARGETS.center} className='absolute top-0 left-0 w-full h-full flex items-center justify-center'></div> */}
-      <ReactFlow
-        nodes={nodes}
-        edges={flowEdges}
-        nodeTypes={CANVAS_NODE_TYPES}
-        edgeTypes={CANVAS_EDGE_TYPES}
-        onNodesChange={onNodesChange}
-        onEdgesChange={onEdgesChange}
-        onConnect={onConnect}
-        isValidConnection={isValidConnection}
-        onNodeDragStart={handleStoryboardNodeDragStart}
-        onNodeDrag={handleStoryboardNodeDrag}
-        onNodeDragStop={handleStoryboardNodeDragStop}
-        onConnectEnd={onConnectEnd}
-        onNodeClick={() => onReferenceSelection?.()}
-        onSelectionEnd={onSelectionEnd}
-        selectionOnDrag={!readOnly}
-        // 可写：中键/右键平移；只读：左键拖拽改为平移画布（不再框选）
-        panOnDrag={readOnly ? [0, 1, 2] : [1, 2]}
-        panOnScroll={true}
-        panOnScrollMode={PanOnScrollMode.Free}
-        onSelectionChange={handleSelectionChange}
-        onInit={onInit}
-        onDoubleClick={handleDoubleClick}
-        connectionLineComponent={ConnectionLine}
-        zoomOnDoubleClick={false}
-        zoomOnScroll={false}
-        deleteKeyCode={[]}
-        nodesDraggable={!readOnly}
-        nodesConnectable={!readOnly}
-        elementsSelectable
-        nodesFocusable
-        edgesFocusable={!readOnly}
-        connectionRadius={100}
-        selectionMode={isCtrlPressed ? SelectionMode.Full : SelectionMode.Partial}
-        fitView
-        fitViewOptions={{
-          padding: 0.5,
-          duration: 500,
-        }}
-        minZoom={0.1}
-        defaultViewport={{ x: 0, y: 0, zoom: 1 }}
-      >
-        <Background style={{ background: '#000000' }} color='#999999' variant={BackgroundVariant.Dots} />
-        <HelperLines lines={helperLines} highlighted={helperLinesHighlighted} />
-        {/* 框选操作栏 */}
-        <NodeToolbar isVisible={!readOnly && selectedNodeIds && selectedNodeIds.length > 1} position={Position.Top} nodeId={selectedNodeIds} align='center'>
-          <SelectionOperation selectedNodes={selectedMap?.nodes} onGroup={handleGroup} onExcuteSuccess={() => setSelectedMap(null)}></SelectionOperation>
-        </NodeToolbar>
-        {/* 多选右侧加号：批量拖拽连线（拖拽中隐藏，由预览层跟随鼠标） */}
-        <NodeToolbar
-          isVisible={!readOnly && !!selectedNodeIds && selectedNodeIds.length > 1 && !multiConnectActive}
-          position={Position.Right}
-          nodeId={selectedNodeIds}
-          align='center'
+      <CollaborationResizeContext.Provider value={collaborativeGraph ? graphSurface.resize : null}>
+        <ReactFlow
+          className={collaborativeGraph ? styles.collaborative : undefined}
+          nodes={collaborativeGraph ? graphSurface.nodes : nodes}
+          edges={flowEdges}
+          nodeTypes={CANVAS_NODE_TYPES}
+          edgeTypes={CANVAS_EDGE_TYPES}
+          onNodesChange={collaborativeGraph ? graphSurface.onNodesChange : onNodesChange}
+          onEdgesChange={collaborativeGraph ? graphSurface.onEdgesChange : onEdgesChange}
+          onConnect={collaborativeGraph ? graphSurface.onConnect : onConnect}
+          isValidConnection={isValidConnection}
+          onNodeDragStart={collaborativeGraph ? graphSurface.startDrag : handleStoryboardNodeDragStart}
+          onNodeDrag={collaborativeGraph ? undefined : handleStoryboardNodeDrag}
+          onNodeDragStop={collaborativeGraph ? graphSurface.stopDrag : handleStoryboardNodeDragStop}
+          onSelectionDragStart={collaborativeGraph ? graphSurface.startSelectionDrag : undefined}
+          onSelectionDragStop={collaborativeGraph ? graphSurface.stopSelectionDrag : undefined}
+          onConnectEnd={onConnectEnd}
+          onNodeClick={(_, node) => { onReferenceSelection?.(); const task = node.data.taskInfo
+            const running = task && typeof task === 'object' && 'status' in task && task.status === 'running'
+            const editable = (isCanvasToolType(node.type) || ['text', 'image', 'video', 'audio'].includes(node.type ?? '')) && node.data.type !== 'tool' &&
+            !running && !('editable' in node && node.editable === false) && !isVirtualNode(node)
+            onCollaborationNodeSelection?.(editable ? node.id : null) }}
+          onPaneClick={() => onCollaborationNodeSelection?.(null)}
+          onEdgeClick={() => onCollaborationNodeSelection?.(null)}
+          onSelectionEnd={onSelectionEnd}
+          selectionOnDrag={!readOnly || collaborativeGraph}
+          // 可写：中键/右键平移；只读：左键拖拽改为平移画布（不再框选）
+          panOnDrag={readOnly && !collaborativeGraph ? [0, 1, 2] : [1, 2]}
+          panOnScroll={true}
+          panOnScrollMode={PanOnScrollMode.Free}
+          onSelectionChange={handleSelectionChange}
+          onInit={onInit}
+          onDoubleClick={handleDoubleClick}
+          connectionLineComponent={ConnectionLine}
+          zoomOnDoubleClick={false}
+          zoomOnScroll={false}
+          deleteKeyCode={[]}
+          nodesDraggable={!readOnly || (collaborativeGraph && (graphSurface.canInteract || graphSurface.gestureActive))}
+          nodesConnectable={!readOnly || (collaborativeGraph && graphSurface.canInteract)}
+          elementsSelectable
+          nodesFocusable
+          edgesFocusable={!readOnly || collaborativeGraph}
+          connectionRadius={100}
+          selectionMode={isCtrlPressed ? SelectionMode.Full : SelectionMode.Partial}
+          fitView
+          fitViewOptions={{
+            padding: 0.5,
+            duration: 500,
+          }}
+          minZoom={0.1}
+          defaultViewport={{ x: 0, y: 0, zoom: 1 }}
         >
-          <SelectionConnectHandle onPointerDown={e => startMultiConnect(e, selectedMap?.nodes)} />
-        </NodeToolbar>
-        <CanvasOperation instance={reactFlowInstance}></CanvasOperation>
-      </ReactFlow>
+          <Background style={{ background: '#000000' }} color='#999999' variant={BackgroundVariant.Dots} />
+          {collaborativeGraph && <CollaborationGraphActions
+            onReferenceSelection={onReferenceSelection}
+            onGraphSelection={onCollaborationNodeSelection}
+          />}
+          <HelperLines lines={helperLines} highlighted={helperLinesHighlighted} />
+          {/* 框选操作栏 */}
+          <NodeToolbar isVisible={!readOnly && selectedNodeIds && selectedNodeIds.length > 1} position={Position.Top} nodeId={selectedNodeIds} align='center'>
+            <SelectionOperation selectedNodes={selectedMap?.nodes}
+              onGroup={handleGroup} onExcuteSuccess={() => setSelectedMap(null)}></SelectionOperation>
+          </NodeToolbar>
+          {/* 多选右侧加号：批量拖拽连线（拖拽中隐藏，由预览层跟随鼠标） */}
+          <NodeToolbar
+            isVisible={!readOnly && !!selectedNodeIds && selectedNodeIds.length > 1 && !multiConnectActive}
+            position={Position.Right}
+            nodeId={selectedNodeIds}
+            align='center'
+          >
+            <SelectionConnectHandle onPointerDown={e => startMultiConnect(e, selectedMap?.nodes)} />
+          </NodeToolbar>
+          <CanvasOperation instance={reactFlowInstance} readOnly={ownedReadOnly} collaboration={collaboration}></CanvasOperation>
+        </ReactFlow>
+      </CollaborationResizeContext.Provider>
       <MultiConnectionPreview active={multiConnectActive} anchors={multiConnectAnchors} toX={multiConnectToX} toY={multiConnectToY} />
-      {!embeddedPreview && (
+      {!embeddedPreview && (!ownedReadOnly || graphSurface.canInteract) && (
         <SideOperations
+          basicOnly={ownedReadOnly}
           position={resolvedSideOperationsPosition}
           className={`absolute top-1/2 ${resolvedSideOperationsPosition === 'left' ? 'left-4' : 'right-4'} transform -translate-y-1/2 z-[9]`}
           onAddContent={handleAddContent}
@@ -926,7 +1042,7 @@ const CanvasFlow = ({
         />
       )}
       {hideHeader
-        ? <DesktopCanvasHeader id={routeParams.id} name={name} thumbnailUrl={thumbnailUrl} ready={!loading && status !== ''} />
+        ? <DesktopCanvasHeader id={routeParams.id} name={name} thumbnailUrl={thumbnailUrl} ready={!loading && (ownedReadOnly || status !== '')} allowShare={!ownedReadOnly} />
         : <Header name={name} temp={temp} id={routeParams.id} thumbnailUrl={thumbnailUrl} templateId={templateId}></Header>}
       {versionConflict ? (
         <div className='fixed top-8 left-1/2 z-[9999] flex -translate-x-1/2 items-center gap-3 rounded-xl border border-white/10 bg-neutral-800 px-4 py-3 text-white shadow-2xl'>
@@ -943,7 +1059,7 @@ const CanvasFlow = ({
         </div>
       ) : null}
       {/* 右键菜单 */}
-      <ContextMenu contextMenu={contextMenu} handleAddContent={handleAddContent} />
+      {(!ownedReadOnly || graphSurface.canInteract) && <ContextMenu contextMenu={contextMenu} handleAddContent={handleAddContent} />}
       <Dialog confirmDialog={confirmDialog} closeConfirmDialog={closeConfirmDialog}></Dialog>
       <Dialog confirmDialog={deleteConfirmDialog} closeConfirmDialog={closeDeleteConfirmDialog}></Dialog>
       {/* 空白提示 */}

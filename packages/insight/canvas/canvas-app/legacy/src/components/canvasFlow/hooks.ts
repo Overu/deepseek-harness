@@ -1,4 +1,11 @@
 import { parseChildNodeInfoFromPollData } from '../../../../src/tool-output-info';
+import type { CollaborationView } from '../../../../src/collaboration/view'
+import { useNativePending } from '../../../../src/collaboration/nativeEdits'
+import type { NativeParameterEdit } from '../../../../src/collaboration/nativeParameters'
+import { collaborationMessage } from '../../../../src/collaboration/error-message'
+import { deferCanvasInput, nodeClipboardMarker } from '../../../../src/collaboration/historyControls'
+import { importCanvasFiles } from '../../../../src/collaboration/importMedia'
+import { importCanvasDocument, isCanvasDocument } from '../../../../src/collaboration/documentImport'
 import { getCanvasViewBinding } from '../../../../src/canvas-service-binding';
 import { createCanvasGenerationMonitor } from '../../../../src/canvas-generation-monitor';
 import { defaultCanvasVersionBarrier } from '@/lib/canvasVersionBarrier';
@@ -11,6 +18,7 @@ import type { MediaInputItem, TextInputItem } from './utils/util';
 import toolUtil from './utils/toolUtil';
 import type { MediaNodeMeasuredSize } from './utils/toolUtil';
 import { calculateWorkflowCost } from '@/api/order';
+import { getCanvasExecutionGraph, isVirtualNode } from './utils/virtualGraph'
 import { calculateSingleWorkflowCost } from './utils/workflowCost';
 import { useFlowStore, buildSingleWorkflowPayload, type StoryboardDropPreview } from '@/store/flowStore';
 import { type titleStyleData } from './components/nodeControl/NodeTitle';
@@ -253,7 +261,8 @@ const useKeyboardShortcuts = (
   modelsMap: any,
   group: () => void,
   readOnly = false,
-  onReadonlyAction?: () => void
+  onReadonlyAction?: () => void,
+  collaboration?: CollaborationView,
 ) => {
   // 添加Shift键状态管理
   const [isShiftPressed, setIsShiftPressed] = useState(false);
@@ -316,6 +325,27 @@ const useKeyboardShortcuts = (
   // 监听粘贴事件
   const handlePasteEvent = useCallback(
     async (e: ClipboardEvent) => {
+      if (e.defaultPrevented || deferCanvasInput(e.target)) return
+      if (collaboration) {
+        e.preventDefault()
+        const data = e.clipboardData
+        const graph = collaboration.graph
+        if (!data || !reactFlowInstance.current || !graph || !collaboration.getState().canEdit) return
+        const pointer = mousePositionRef.current
+        const position = toolUtil.getNodePosition(reactFlowInstance, pointer.x || pointer.y ? pointer : undefined)
+        if (data.files.length) {
+          const selection = selectedMap?.allNodes ?? selectedMap?.nodes ?? []
+          await importCanvasFiles(collaboration, Array.from(data.files), position, kind =>
+            selection.length === 1 && selection[0].type === kind ? selection[0] : undefined)
+          return
+        }
+        const value = data.getData('text/plain')
+        if (!value.trim() || value === nodeClipboardMarker) return
+        try {
+          await graph.apply({ type: 'create', nodeType: 'text', position, content: { type: 'text', value } }, graph.version())
+        } catch (error) { toast.error(collaborationMessage(error)) }
+        return
+      }
       if (readOnly) {
         e.preventDefault();
         onReadonlyAction?.();
@@ -360,7 +390,7 @@ const useKeyboardShortcuts = (
         }
       }
     },
-    [handleMediaFilePaste, copyNodes, isAllowPaste, readOnly, onReadonlyAction]
+    [handleMediaFilePaste, copyNodes, isAllowPaste, readOnly, onReadonlyAction, collaboration, reactFlowInstance, selectedMap],
   );
 
   // 粘贴节点
@@ -378,7 +408,9 @@ const useKeyboardShortcuts = (
 
   const handleKeyDown = useCallback(
     (event: KeyboardEvent) => {
+      if (event.defaultPrevented || deferCanvasInput(event.target)) return
       if (readOnly) {
+        if (collaboration && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'v') return
         const isMutationKey = event.key === 'Delete' || event.key === 'Backspace' || ((event.ctrlKey || event.metaKey) && ['d', 'v', 'x'].includes(event.key.toLowerCase()));
 
         if (isMutationKey) {
@@ -513,7 +545,21 @@ const useKeyboardShortcuts = (
         }
       }
     },
-    [copyNodes, selectedMap, reactFlowInstance, shortCutLock, isAllowPaste, modelsMap, readOnly, onReadonlyAction, deleteSelection, group, pasteNode, undo, redo]
+    [
+      copyNodes,
+      selectedMap,
+      reactFlowInstance,
+      shortCutLock,
+      isAllowPaste,
+      modelsMap,
+      readOnly,
+      collaboration,
+      onReadonlyAction,
+      deleteSelection,
+      group,
+      pasteNode,
+      undo,
+      redo],
   );
 
   const handleKeyUp = useCallback((event: KeyboardEvent) => {
@@ -536,7 +582,7 @@ const useKeyboardShortcuts = (
       document.removeEventListener('keyup', handleKeyUp);
       document.removeEventListener('paste', handlePasteEvent);
     };
-  }, [handleKeyDown, handleKeyUp]);
+  }, [handleKeyDown, handleKeyUp, handlePasteEvent, handleMouseMove])
 
   return { isShiftPressed, isCtrlPressed, confirmDialog, closeConfirmDialog };
 };
@@ -710,24 +756,44 @@ const useNodeOperations = (id: string, data: any) => {
   const modelNodePermission = useFlowStore(state => state.modelNodePermission);
   const { copyNode, deleteNodes, renameNode, updateNodeData, dragAddNode, dragAddNodes } = useFlowStore(state => state.actions);
 
+  const shared = useFlowStore.nodeOperations()
+  const report = (error: unknown) => { toast.error(collaborationMessage(error)) }
+  const view = getCanvasViewBinding()?.collaboration
+  const change = (edit: NativeParameterEdit) => {
+    try { shared?.change(id, edit); return true }
+    catch (error) { report(error); return false }
+  }
+  const handleNativeSelectChange = (key: string, value: unknown) => { change({ key, value }) }
   const handleCopy = () => {
-    copyNode(id);
+    if (shared) return void shared.copyNode(id).then(async (ids) => {
+      if (!view || getCanvasViewBinding()?.collaboration !== view || ids.length !== 1) return
+      const current = useFlowStore.getState()
+      if (!current.nodes.some(node => node.id === id && node.selected)) return
+      current.actions.setNodes(current.nodes.map(node => ({ ...node, selected: node.id === ids[0] })))
+      await view.select(ids[0])
+    }).catch(report)
+    void copyNode(id)
   };
 
   const handleDelete = () => {
+    if (shared) return void shared.deleteNodes([id]).then(async () => {
+      if (view?.getState().selectedId === id) await view.release(id)
+    }).catch(report)
     deleteNodes([id]);
   };
 
   const handleEdit = (title: string) => {
+    if (shared) return change({ title })
     const result = renameNode(id, title);
     if (!result.ok) {
-      toast.error(result.reason === 'duplicate' ? '命名已存在' : '命名不能为空');
+      toast.error(result.reason === 'protected' ? '节点受到保护，无法修改' : result.reason === 'duplicate' ? '命名已存在' : '命名不能为空')
       return false;
     }
     return true;
   };
 
   const handleChangePrompt = (prompt: string) => {
+    if (shared) return void change({ prompt })
     const currentData = useFlowStore.getState().nodes.find(node => node.id === id)?.data;
     if (!currentData) return;
     updateNodeData(
@@ -744,6 +810,7 @@ const useNodeOperations = (id: string, data: any) => {
   };
 
   const handleChangeTitleStyle = (titleStyle: titleStyleData) => {
+    if (shared) return void change({ titleStyle })
     updateNodeData(id, {
       ...data,
       titleStyle,
@@ -752,6 +819,8 @@ const useNodeOperations = (id: string, data: any) => {
 
   // 监听级联选项变化
   const handleCascadeChange = (changeParams: Params) => {
+    if (data.modelParamsReadOnly === true) return
+    if (shared) return void change({ cascade: changeParams })
     const newParams = {
       ...data.params,
       ...changeParams,
@@ -769,6 +838,10 @@ const useNodeOperations = (id: string, data: any) => {
    */
   const handleAddNextNode = (currentNodeType: 'image' | 'video' | 'text' | 'audio', nextToolType: string, currentPosition: { x: number; y: number }) => {
     const offset = createRandomOffset();
+    if (shared) return void shared.addNext(id, nextToolType, {
+      x: currentPosition.x + defaultWidth + 50 + offset.x,
+      y: currentPosition.y + offset.y,
+    }).catch(report)
     const newNode = createNode(
       modelsMap,
       {
@@ -805,6 +878,7 @@ const useNodeOperations = (id: string, data: any) => {
    * - 对口型等多输入工具仅补连缺失的类型
    */
   const handleAddPrevNode = (toolType: string, currentPosition: { x: number; y: number }) => {
+    if (shared) return
     const { readOnly, edges } = useFlowStore.getState();
     if (readOnly) return;
 
@@ -858,6 +932,8 @@ const useNodeOperations = (id: string, data: any) => {
   };
 
   return {
+    handleNativeSelectChange,
+    beginNodeEdit: shared && (() => shared.edit(id)),
     handleCopy,
     handleDelete,
     handleEdit,
@@ -1040,7 +1116,13 @@ const useToolOutputChildNodes = (options: UseToolOutputChildNodesOptions) => {
 };
 
 // 添加拖拽功能hook
-const useDragAndDrop = (modelsMap: any, reactFlowInstance: React.RefObject<any>, readOnly = false, onReadonlyAction?: () => void) => {
+const useDragAndDrop = (
+  modelsMap: any,
+  reactFlowInstance: React.RefObject<any>,
+  readOnly = false,
+  onReadonlyAction?: () => void,
+  collaboration?: CollaborationView,
+) => {
   const { addNode } = useFlowStore(state => state.actions);
   const modelNodePermission = useFlowStore(state => state.modelNodePermission);
 
@@ -1080,6 +1162,26 @@ const useDragAndDrop = (modelsMap: any, reactFlowInstance: React.RefObject<any>,
 
   const handleDrop = useCallback(
     async (e: React.DragEvent) => {
+      if (isFromUploadDialog(e)) return
+      if (collaboration) {
+        e.preventDefault()
+        e.stopPropagation()
+        if (!reactFlowInstance.current || deferCanvasInput(e.target) || !e.dataTransfer.files.length) return
+        const position = reactFlowInstance.current.screenToFlowPosition({ x: e.clientX, y: e.clientY })
+        const files = Array.from(e.dataTransfer.files)
+        if (files.length === 1 && isCanvasDocument(files[0])) {
+          if (e.target instanceof Element && e.target.closest('.react-flow__node')) {
+            toast.error('请将文档拖到画布空白处')
+            return
+          }
+          try { await importCanvasDocument(collaboration, files[0], position) }
+          catch (error) { toast.error(collaborationMessage(error)) }
+          return
+        }
+        await importCanvasFiles(collaboration, files, position, kind =>
+          findMediaNodeAtDropPoint(reactFlowInstance, e.clientX, e.clientY, kind) ?? undefined)
+        return
+      }
       if (readOnly) {
         e.preventDefault();
         e.stopPropagation();
@@ -1087,7 +1189,6 @@ const useDragAndDrop = (modelsMap: any, reactFlowInstance: React.RefObject<any>,
         return;
       }
 
-      if (isFromUploadDialog(e)) return;
       e.preventDefault();
       e.stopPropagation();
 
@@ -1139,7 +1240,7 @@ const useDragAndDrop = (modelsMap: any, reactFlowInstance: React.RefObject<any>,
         addNode(newNodes);
       }
     },
-    [reactFlowInstance, modelsMap, modelNodePermission, isFromUploadDialog, readOnly, onReadonlyAction, addNode]
+    [reactFlowInstance, modelsMap, modelNodePermission, isFromUploadDialog, readOnly, onReadonlyAction, addNode, collaboration],
   );
 
   return {
@@ -1495,7 +1596,7 @@ export const useNodeCostQuery = (nodeId: string, params: any, enabled: boolean, 
         throw new Error('预估赛点消耗失败，请稍后重试');
       }
     },
-    enabled: enabled,
+    enabled: enabled && !getCanvasViewBinding()?.collaboration && !isVirtualNode(nodes.find(node => node.id === nodeId)),
     staleTime: 0,
     gcTime: 0,
     retry: 1,
@@ -1537,6 +1638,11 @@ const usePromptModelCommon = ({
   debounceMs = 1500,
 }: UsePromptModelCommonOptions) => {
   const [prompt, setPrompt] = useState(nodePrompt || '');
+  const shared = getCanvasViewBinding()?.collaboration
+  const pending = useNativePending(shared, nodeId ?? '')
+  useEffect(() => {
+    if (shared && !pending) setPrompt(nodePrompt || '')
+  }, [shared, nodePrompt, pending])
   const nodePromptRef = useRef(nodePrompt);
   nodePromptRef.current = nodePrompt;
   const modelMaxPromptMap = useFlowStore(state => state.modelMaxPromptMap);
@@ -1595,7 +1701,7 @@ const usePromptModelCommon = ({
 
   useEffect(() => {
     const binding = getCanvasViewBinding();
-    if (!binding) return;
+    if (!binding || binding.collaboration) return
     const sync = () => {
       const active = document.hasFocus() && document.activeElement?.closest('input, textarea, [contenteditable]');
       if (!debouncedUpdateValue.isPending() && !binding.guard.isEditorBusy() && !active) setPrompt(nodePromptRef.current || '');
@@ -1603,7 +1709,9 @@ const usePromptModelCommon = ({
     sync(); return binding.guard.subscribeEditors(sync);
   }, [nodePrompt, debouncedUpdateValue]);
 
-  const flushPrompt = useCallback(() => debouncedUpdateValue.flush(prompt), [debouncedUpdateValue, prompt]);
+  const flushPrompt = useCallback(() => {
+    if (!shared) debouncedUpdateValue.flush(prompt)
+  }, [shared, debouncedUpdateValue, prompt])
 
   return {
     prompt,
@@ -1611,16 +1719,21 @@ const usePromptModelCommon = ({
     allowSend,
     disabledReason,
     updateValue,
-    debouncedUpdateValue,
+    debouncedUpdateValue: shared ? onChangePrompt : debouncedUpdateValue,
     flushPrompt,
   };
 };
 
 const GROUP_COST_DEBOUNCE_MS = 400;
-const useGroupPointCaculate = (nodes: Node[], runningNodeId?: string): PointCaculateResult => {
+const useGroupPointCaculate = (selection: Node[], runningNodeId?: string): PointCaculateResult => {
   const queryClient = useQueryClient();
-  const edges = useFlowStore(state => state.edges);
-  const allNodes = useFlowStore(state => state.nodes);
+  const storedEdges = useFlowStore(state => state.edges)
+  const storedNodes = useFlowStore(state => state.nodes)
+  const { nodes: allNodes, edges } = useMemo(() => getCanvasExecutionGraph(storedNodes, storedEdges), [storedNodes, storedEdges])
+  const nodes = useMemo(() => {
+    if (runningNodeId && isVirtualNode(storedNodes.find(node => node.id === runningNodeId))) return []
+    return selection.filter(node => !isVirtualNode(node))
+  }, [selection, runningNodeId, storedNodes])
   const canvasId = useFlowStore(state => state.canvasId);
   const abortControllerRef = useRef<AbortController | null>(null);
 
@@ -1762,6 +1875,7 @@ const useHandleSend = (id: string, setIsSingleExcute?: (singleExcute: boolean) =
   const { updateUserPoint, setNeedPoint } = usePointStore(state => state.actions);
 
   const handleSend = async (serverPoint?: number) => {
+    if (getCanvasViewBinding()?.collaboration || useFlowStore.getState().readOnly) return
     setIsExcute(true);
     setIsSingleExcute?.(true);
     try {
@@ -1828,9 +1942,9 @@ const useCanvasReadOnly = () => {
 };
 
 /** 顶部 NodeOperation / 组工具栏显隐：只读预览时不展示 */
-const useTopNodeToolbarVisible = (baseVisible: boolean) => {
+const useTopNodeToolbarVisible = (baseVisible: boolean, nativeNodeId?: string) => {
   const readOnly = useFlowStore(state => state.readOnly);
-  return !readOnly && baseVisible;
+  return baseVisible && (!readOnly || !!(nativeNodeId && getCanvasViewBinding()?.collaboration))
 };
 
 export default {

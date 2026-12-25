@@ -2,7 +2,7 @@ import { DndContext, closestCenter } from '@dnd-kit/core';
 import { arrayMove, SortableContext, rectSortingStrategy, useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { Eye, Music4, Play, X } from 'lucide-react';
-import { useMemo, useState, useRef, memo, useCallback, useEffect } from 'react';
+import { useMemo, useState, useRef, memo, useCallback, useEffect, useSyncExternalStore } from 'react'
 import type { FilePreviewItem } from '@/components/common/filePreview';
 import { compressImage, formatDuration } from '@/utils';
 import type { MediaInputItem, TextInputItem } from '../../utils/util';
@@ -12,6 +12,10 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/comp
 import { getVideoDurationFromUrl } from '@/utils/mediaDuration';
 import { getAudioDuration } from '../toolControl/AudioClip';
 import { InputParamsPreview } from './InputParamsPreview';
+import { getCanvasViewBinding } from '../../../../../../src/canvas-service-binding'
+import { collaborationMessage } from '../../../../../../src/collaboration/error-message'
+import type { NodeEdit } from '../../../../../../src/collaboration/view'
+import { toast } from 'sonner'
 
 interface ImageMapItem {
   edgeId: string;
@@ -19,6 +23,7 @@ interface ImageMapItem {
 }
 
 interface InputParamsProp {
+  nodeId?: string
   textMap: TextInputItem[];
   imageMap: ImageMapItem[];
   /** 传入时展示图/视频/音频统一条（竖线分隔）；不传则仅展示 imageMap */
@@ -62,6 +67,7 @@ const SortableMediaItem = memo(
     onPreview,
     onDelete,
     showInvalidOverlay,
+    editable,
   }: {
     id: string;
     kind: MediaInputItem['kind'];
@@ -72,8 +78,9 @@ const SortableMediaItem = memo(
     onPreview: (kind: MediaInputItem['kind'], src: string, previewIndex: number) => void;
     onDelete: (edgeId: string) => void;
     showInvalidOverlay?: boolean;
+    editable: boolean
   }) => {
-    const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id });
+    const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id, disabled: !editable })
 
     const [isHovered, setIsHovered] = useState(false);
     const [isTrashHovered, setIsTrashHovered] = useState(false);
@@ -198,7 +205,7 @@ const SortableMediaItem = memo(
             <span className='absolute z-10 -top-1 -right-1 bg-black text-white rounded-full w-4 h-4 border border-white flex items-center justify-center text-[10px]'>
               {displayIndex + 1}
             </span>
-            <span
+            {editable && <span
               onMouseEnter={() => setIsTrashHovered(true)}
               onMouseLeave={() => setIsTrashHovered(false)}
               onPointerDown={handleTrashStart}
@@ -209,7 +216,7 @@ const SortableMediaItem = memo(
               className='absolute z-10 -bottom-1 -right-1 bg-white text-red-700 rounded-full w-4 h-4 flex items-center justify-center hover:scale-125'
             >
               <X size={12} />
-            </span>
+            </span>}
           </div>
         </div>
         {!isDragging && isHovered && !isTrashHovered && (
@@ -245,6 +252,7 @@ const SortableImageItem = memo(
     index,
     onPreview,
     onDelete,
+    editable,
   }: {
     id: string;
     edgeId: string;
@@ -252,8 +260,9 @@ const SortableImageItem = memo(
     index: number;
     onPreview: (index: number) => void;
     onDelete: (edgeId: string) => void;
+    editable: boolean
   }) => {
-    const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id });
+    const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id, disabled: !editable })
 
     const [isHovered, setIsHovered] = useState(false);
     const [isTrashHovered, setIsTrashHovered] = useState(false);
@@ -321,7 +330,7 @@ const SortableImageItem = memo(
           <span className='absolute z-10 -top-1 -right-1 bg-black text-white rounded-full w-4 h-4 border border-white flex items-center justify-center text-[10px]'>
             {index + 1}
           </span>
-          <span
+          {editable && <span
             onMouseEnter={() => setIsTrashHovered(true)}
             onMouseLeave={() => setIsTrashHovered(false)}
             onPointerDown={handleTrashStart}
@@ -332,7 +341,7 @@ const SortableImageItem = memo(
             className='absolute z-10 -bottom-1 -right-1 bg-white text-red-700 rounded-full w-4 h-4 flex items-center justify-center hover:scale-125'
           >
             <X size={12} />
-          </span>
+          </span>}
         </div>
         {!isDragging && isHovered && !isTrashHovered && (
           <div className='absolute z-[1] inset-0 bg-black/45 rounded-lg flex items-center justify-center pointer-events-none'>
@@ -344,7 +353,49 @@ const SortableImageItem = memo(
   }
 );
 
-const InputParams = ({ textMap, imageMap, mediaMap, invalidVideoOverlay, onImageOrderChange, onMediaOrderChange }: InputParamsProp) => {
+const subscribeEmpty = () => () => {}
+const emptyState = () => undefined
+
+const InputParams = ({
+  nodeId,
+  textMap,
+  imageMap,
+  mediaMap,
+  invalidVideoOverlay,
+  onImageOrderChange,
+  onMediaOrderChange,
+}: InputParamsProp) => {
+  const view = getCanvasViewBinding()?.collaboration
+  const state = useSyncExternalStore(view?.subscribe ?? subscribeEmpty, view?.getState ?? emptyState, emptyState)
+  const editable =
+    !view ||
+    !!(
+      nodeId &&
+      state?.selectedId === nodeId &&
+      state.locked &&
+      state.connected &&
+      state.synchronized &&
+      state.canEdit &&
+      mediaMap !== undefined
+    )
+  const dragEdit = useRef<NodeEdit | undefined>(undefined)
+  const startDrag = () => {
+    dragEdit.current = undefined
+    if (!editable || !view?.graph || !nodeId) return
+    try { dragEdit.current = view.graph.edit(nodeId) }
+    catch (error) { toast.error(collaborationMessage(error)) }
+  }
+  const cancelDrag = () => { dragEdit.current = undefined }
+  const reorder = (order: MediaInputItem[]) => {
+    if (!view) { onMediaOrderChange?.(order); return }
+    const edit = dragEdit.current
+    dragEdit.current = undefined
+    if (!nodeId || !edit || !editable || !view.graph || view.graph.version() !== edit.version) {
+      toast.error('画布或节点编辑权已变化，请重新排序')
+      return
+    }
+    void edit.save({ type: 'reorderInputs', id: nodeId, edgeIds: order.map(item => item.edgeId) }).catch(error => toast.error(collaborationMessage(error)))
+  }
   const [previewState, setPreviewState] = useState<PreviewState | null>(null);
   const edges = useFlowStore(state => state.edges);
   const deleteEdge = useFlowStore(state => state.actions.deleteEdges);
@@ -449,9 +500,12 @@ const InputParams = ({ textMap, imageMap, mediaMap, invalidVideoOverlay, onImage
     (edgeId: string) => {
       const edge = edges.find(item => item.id === edgeId || getReactFlowGeneratedEdgeId(item) === edgeId);
       if (!edge) return;
-      deleteEdge([edge.id]);
+      if (view) {
+        if (!editable || !view.graph) return
+        void view.graph.apply({ type: 'delete', ids: [], edgeIds: [edge.id] }, view.graph.version()).catch(error => toast.error(collaborationMessage(error)))
+      } else deleteEdge([edge.id])
     },
-    [deleteEdge, edges]
+    [deleteEdge, edges, editable, view],
   );
 
   const handleImageDragEnd = (event: any) => {
@@ -479,9 +533,9 @@ const InputParams = ({ textMap, imageMap, mediaMap, invalidVideoOverlay, onImage
         if (result[i].kind !== kind) continue;
         result[i] = movedSubset[cursor++];
       }
-      onMediaOrderChange?.(result);
+      reorder(result)
     },
-    [mediaMap, onMediaOrderChange]
+    [mediaMap, onMediaOrderChange, editable, view, nodeId],
   );
 
   const hasMediaRow = unifiedMode ? (mediaMap?.length ?? 0) > 0 : imageMap.length > 0;
@@ -522,7 +576,12 @@ const InputParams = ({ textMap, imageMap, mediaMap, invalidVideoOverlay, onImage
             };
 
             return (
-              <DndContext collisionDetection={closestCenter} onDragEnd={handleKindDragEnd}>
+              <DndContext
+                collisionDetection={closestCenter}
+                onDragStart={startDrag}
+                onDragCancel={cancelDrag}
+                onDragEnd={handleKindDragEnd}
+              >
                 <SortableContext items={subset.map(item => item.edgeId)} strategy={rectSortingStrategy}>
                   <div className='flex flex-wrap items-center gap-x-2 gap-y-2'>
                     {subset.map((item, displayIndex) => (
@@ -536,6 +595,7 @@ const InputParams = ({ textMap, imageMap, mediaMap, invalidVideoOverlay, onImage
                         title={item.title}
                         onPreview={handleMediaPreview}
                         onDelete={handleDeleteInput}
+                        editable={editable}
                         showInvalidOverlay={kind === 'video' && invalidVideoOverlay}
                       />
                     ))}
@@ -556,7 +616,7 @@ const InputParams = ({ textMap, imageMap, mediaMap, invalidVideoOverlay, onImage
           );
         })()
       ) : (
-        <DndContext collisionDetection={closestCenter} onDragEnd={handleImageDragEnd}>
+        <DndContext collisionDetection={closestCenter} onDragStart={startDrag} onDragCancel={cancelDrag} onDragEnd={handleImageDragEnd}>
           <SortableContext items={imageMap.map((item, index) => `${item.value}-${index}`)} strategy={rectSortingStrategy}>
             <div className={`flex flex-wrap gap-2 ${imageMap.length ? 'mb-2' : ''}`}>
               {imageMap.map((item, index) => (
@@ -568,6 +628,7 @@ const InputParams = ({ textMap, imageMap, mediaMap, invalidVideoOverlay, onImage
                   index={index}
                   onPreview={handleImagePreview}
                   onDelete={handleDeleteInput}
+                  editable={editable}
                 />
               ))}
             </div>

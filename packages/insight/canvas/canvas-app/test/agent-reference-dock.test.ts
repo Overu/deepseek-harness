@@ -9,7 +9,7 @@ import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import * as referenceData from '../../src/shared/canvas-node-references';
 import * as protocol from '../../src/shared/protocol';
-import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots';
+import { SlotCore } from '../../../../client/ui-slots/src/client/index'
 import { CanvasNodeReferences } from '../../src/client/canvas-node-references';
 
 // Render the Client component with the test renderer's React. Production Client/iframe use separate React versions.
@@ -24,7 +24,7 @@ const loaded = { exports: {} as Record<string, any> };
 runInNewContext(code, { exports: loaded.exports, module: loaded, require: (name: string) => {
   if (name === 'react') return React;
   if (name === 'react/jsx-runtime') return jsxRuntime;
-  if (name === '@deepseek-ai/dsh-client-ui-primitives') return { HoverCard };
+  if (name === '@deepseek-ai/dsh-client-ui-primitives/client') return { HoverCard }
   if (name === '../shared/canvas-node-references.ts') return referenceData;
   throw new Error(`Unexpected Client dependency: ${name}`);
 } });

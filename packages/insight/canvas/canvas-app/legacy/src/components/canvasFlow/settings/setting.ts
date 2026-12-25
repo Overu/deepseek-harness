@@ -321,6 +321,87 @@ const handlersMap = {
       },
     },
   ],
+  videoProcessTool: [
+    {
+      type: 'target' as HandleType,
+      position: Position.Left,
+      id: 'video_target',
+      limit: 1,
+      style: {
+        ...unionStyle,
+        ...videoStyle,
+        top: marginTop,
+        animation: 'im-pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite',
+      },
+    },
+    {
+      type: 'source' as HandleType,
+      position: Position.Right,
+      id: 'video_source',
+      style: {
+        ...unionStyle,
+        ...videoStyle,
+      },
+    },
+  ],
+  videoEditorTool: [
+    {
+      type: 'target' as HandleType,
+      position: Position.Left,
+      id: 'image_target',
+      limit: 8,
+      style: {
+        ...unionStyle,
+        ...imageStyle,
+        top: marginTop,
+      },
+    },
+    {
+      type: 'target' as HandleType,
+      position: Position.Left,
+      id: 'video_target',
+      limit: 8,
+      style: {
+        ...unionStyle,
+        ...videoStyle,
+        top: marginTop + nodeMargin,
+      },
+    },
+    {
+      type: 'target' as HandleType,
+      position: Position.Left,
+      id: 'audio_target',
+      limit: 8,
+      style: {
+        ...unionStyle,
+        ...audioStyle,
+        top: marginTop + nodeMargin * 2,
+      },
+    },
+    {
+      type: 'source' as HandleType,
+      position: Position.Right,
+      id: 'video_source',
+      style: {
+        ...unionStyle,
+        ...videoStyle,
+      },
+    },
+    {
+      type: 'source' as HandleType,
+      position: Position.Right,
+      id: 'audio_source',
+      style: {
+        ...unionStyle,
+        ...audioStyle,
+        top: '64%',
+      },
+    },
+  ],
+  directorDeskTool: [
+    { type: 'source' as HandleType, position: Position.Right, id: 'image_source', style: { ...unionStyle, ...imageStyle, top: '42%' } },
+    { type: 'source' as HandleType, position: Position.Right, id: 'video_source', style: { ...unionStyle, ...videoStyle, top: '58%' } },
+  ],
   multiViewTool: [
     {
       type: 'target' as HandleType,
@@ -628,6 +709,9 @@ const targetTypeMap = {
   imageInpaintTool: ['image'],
   storyboardTool: ['text', 'image', 'video'],
   panoramaTool: ['text', 'image'],
+  videoProcessTool: ['video'],
+  videoEditorTool: ['image', 'video', 'audio'],
+  directorDeskTool: [],
 };
 
 // 源节点输出口支持
@@ -651,6 +735,9 @@ const sourceTypeMap = {
   imageInpaintTool: ['image'],
   storyboardTool: ['image'],
   panoramaTool: ['image'],
+  videoProcessTool: ['video'],
+  videoEditorTool: ['video'],
+  directorDeskTool: ['image', 'video'],
 };
 
 // 节点名称
@@ -675,6 +762,9 @@ const nodeTitleMap = {
   imageInpaintTool: '局部重绘',
   storyboardTool: '智能分镜脚本',
   panoramaTool: '全景图',
+  videoProcessTool: '视频处理',
+  videoEditorTool: '音视频剪辑',
+  directorDeskTool: '3D 导演台',
 };
 
 // 工具节点默认参数
@@ -739,6 +829,19 @@ const toolParamsMap = {
     prompt: '',
     resolution: '2K',
   },
+  videoProcessTool: {
+    algorithmTaskType: 'async_video_editing_create',
+    modelId: 'seedance-2.5',
+    prompt: '',
+    resolution: '720p',
+    duration: -1,
+    aspectRatio: 'adaptive',
+  },
+  videoEditorTool: {
+    lastExportUrl: '',
+    lastExportAt: '',
+  },
+  directorDeskTool: {},
 };
 
 // 智能分镜脚本节点默认表格协议

@@ -25,9 +25,19 @@ interface ImageLayoutProps {
   execute: boolean; // 执行状态
   onLayerClick: (imageList: string[] | undefined, params: ImageLayoutParams) => void; // 点击回调
   permissionDisabled?: boolean;
+  hideSend?: boolean
 }
 
-const ImageLayoutDefinition: React.FC<ImageLayoutProps> = ({ imageList, status, params = {}, onParamsChange, execute, onLayerClick, permissionDisabled = false }) => {
+const ImageLayoutDefinition: React.FC<ImageLayoutProps> = ({
+  imageList,
+  status,
+  params = {},
+  onParamsChange,
+  execute,
+  onLayerClick,
+  permissionDisabled = false,
+  hideSend = false,
+}) => {
   const { modelsMap, modelNodePermission } = useFlowStore(state => state);
   const { setNeedPoint } = usePointStore(state => state.actions);
   const models = (modelsMap?.[nodeType as keyof typeof modelsMap] as ModelItem[] | undefined) || [];
@@ -75,7 +85,7 @@ const ImageLayoutDefinition: React.FC<ImageLayoutProps> = ({ imageList, status, 
   }, [imageList, status, execute, permissionDisabled]);
 
   // 赛点计算（React Query 缓存与去重，参考标准模型节点设计）
-  const queryEnabled = Boolean(allowSend && effectiveParams.model && numLayers && resolution);
+  const queryEnabled = Boolean(!hideSend && allowSend && effectiveParams.model && numLayers && resolution)
 
   const { data: caculatePoint = 0, isFetching: pointLoading } = useQuery({
     queryKey: ['externalTaskCost', 'IMAGE_LAYERING', effectiveParams.model, numLayers, resolution],
@@ -100,8 +110,8 @@ const ImageLayoutDefinition: React.FC<ImageLayoutProps> = ({ imageList, status, 
 
   // 同步赛点到 pointStore
   useEffect(() => {
-    setNeedPoint(caculatePoint);
-  }, [caculatePoint, setNeedPoint]);
+    if (!hideSend) setNeedPoint(caculatePoint)
+  }, [caculatePoint, hideSend, setNeedPoint])
 
   // 选项变化
   const handleChange = (key: string, value: string | any) => {
@@ -163,10 +173,10 @@ const ImageLayoutDefinition: React.FC<ImageLayoutProps> = ({ imageList, status, 
           );
         })}
       </div>
-      <div className='flex items-center gap-2 flex-shrink-0'>
+      {!hideSend && <div className='flex items-center gap-2 flex-shrink-0'>
         <Separator className='mx-1 bg-white/20 h-4' orientation='vertical' />
         <SendButton isExcute={execute} allowSend={allowSend} caculatePoint={caculatePoint} onClick={handleSend} pointLoading={pointLoading} />
-      </div>
+      </div>}
     </div>
   );
 };

@@ -105,8 +105,8 @@ export const composeStoryboardGridToFile = async (table: TableProtocol): Promise
     for (let colIndex = 0; colIndex < table.columns.length; colIndex++) {
       const cellW = Math.round(colWidths[colIndex] * pixelScale);
       const field = table.columns[colIndex].field;
-      const url = table.data[rowIndex][field].value;
-      const img = imageMap.get(url);
+      const url = table.data[rowIndex][field]?.value
+      const img = url ? imageMap.get(url) : undefined
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(x, y, cellW, cellH);
       if (img) drawImageContain(ctx, img, x, y, cellW, cellH);
