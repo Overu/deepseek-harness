@@ -5,6 +5,7 @@
         gatewayDefaultModel: true
         modelSelection: {}
         requestTimeoutMs: 10000
+        modelCatalogRefreshSeconds: 300
         imageOffloadCountQuantum: 10
         skillProxyMaxActiveRequests: 8
         skillProxyMaxBufferedRequestBytes: 16777216

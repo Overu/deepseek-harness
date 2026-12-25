@@ -34,6 +34,8 @@
       "@insight-ai/product-analytics/types": ["./packages/insight/product-analytics/src/types.ts"],
       "@insight-ai/skill-center": ["./packages/insight/skill-center/src/index.ts"],
       "@insight-ai/skill-center/client": ["./packages/insight/skill-center/src/client/index.ts"],
+      "@insight-ai/plugin-center": ["./packages/insight/plugin-center/src/index.ts"],
+      "@insight-ai/plugin-center/client": ["./packages/insight/plugin-center/src/client/index.ts"],
       "@insight-ai/desktop-integration": ["./packages/insight/desktop-integration/src/index.ts"],
       "@insight-ai/desktop-integration/desktop": ["./packages/insight/desktop-integration/src/desktop.ts"],
       "@insight-ai/desktop-integration/host": ["./packages/insight/desktop-integration/src/host.ts"],

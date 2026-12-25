@@ -65,6 +65,7 @@
     "@insight-ai/product-analytics": "workspace:~"
   },
   "dependencies": {
+    "@insight-ai/plugin-center": "workspace:~",
     "@earendil-works/pi-ai": "^1.9.0",
     "@deepseek-ai/dsh-brand": "workspace:*",
     "@deepseek-ai/schemastery": "workspace:~",

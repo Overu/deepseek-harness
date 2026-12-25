@@ -12,8 +12,8 @@
   en: 6c86958caad61220
   zh: e7a06124d0e26021
 /insight-ai-desktop-integration/table-of-contents:
-  en: 8d1af09ff4706cbe
-  zh: 3b0fe0959dc20cd1
+  en: 285b0384ed83e8a5
+  zh: 9b0b971ddf07b774
 /insight-ai-desktop-integration/use-this-package:
   en: bbff250eba0f1b89
   zh: 0a618f05cc88ee2b
@@ -24,14 +24,20 @@
   en: 6ffe523fb704841e
   zh: 21a161776cc44369
 /insight-ai-desktop-integration/understand-the-implementation:
-  en: 95ca92bc514f7f42
-  zh: b95400c696f8e0cd
+  en: f950a28577550ca3
+  zh: 25fd4c6d844335d7
 /insight-ai-desktop-integration/understand-the-implementation/source-map:
   en: 5ed4713b1461e346
-  zh: 7813b44f7b1fbfa2
+  zh: b25b36ab3ad5b897
 /insight-ai-desktop-integration/business-services:
-  en: 7fc78708b8916ce0
-  zh: 0617dc5f66c66a86
+  en: a7df7e1ee054f246
+  zh: 2439db010b68b462
+/insight-ai-desktop-integration/business-services/model-permission-checks-for-dsh-upgrades:
+  en: c6ee6dc658b1cecb
+  zh: 07c66345c6ad30e3
+/insight-ai-desktop-integration/business-services/enterprise-search-and-skill-proxy:
+  en: 7e6ee8a27eb94e15
+  zh: d7ea31e40119448a
 /insight-ai-desktop-integration/desktop-updates:
   en: f92adc60a8cef95d
   zh: 2628bfbf6344ae45

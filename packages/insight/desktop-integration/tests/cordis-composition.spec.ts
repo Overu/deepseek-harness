@@ -86,11 +86,30 @@ describe('Insight Desktop profile composition', () => {
     },
   )
 
-  it('uses the bundle image limit step for saved profiles and respects explicit overrides', () => {
-    const saved = {
-      requestTimeoutMs: 10_000, serviceEnvironment: 'test' as const,
-      skillProxyMaxActiveRequests: 8, skillProxyMaxBufferedRequestBytes: 16_777_216, skillProxyRequestTimeoutMs: 1_250_000,
+  const saved = {
+    requestTimeoutMs: 10_000, serviceEnvironment: 'test' as const,
+    skillProxyMaxActiveRequests: 8, skillProxyMaxBufferedRequestBytes: 16_777_216, skillProxyRequestTimeoutMs: 1_250_000,
+  }
+
+  it('reads the model refresh interval in seconds and ignores the retired millisecond field', () => {
+    expect(Integration.Config(saved).modelCatalogRefreshSeconds).toBe(300)
+    for (const modelCatalogRefreshMs of [60_000, 300_000]) {
+      const legacy = { ...saved, modelCatalogRefreshMs }
+      expect(Integration.Config(legacy).modelCatalogRefreshSeconds).toBe(300)
+      expect(Integration.Config({ ...legacy, modelCatalogRefreshSeconds: 60 }).modelCatalogRefreshSeconds).toBe(60)
     }
+  })
+
+  it('accepts only whole seconds that fit the Host timer', () => {
+    for (const modelCatalogRefreshSeconds of [1, 2_147_483]) {
+      expect(Integration.Config({ ...saved, modelCatalogRefreshSeconds }).modelCatalogRefreshSeconds).toBe(modelCatalogRefreshSeconds)
+    }
+    for (const modelCatalogRefreshSeconds of [0, -1, 1.5, 2_147_484]) {
+      expect(() => Integration.Config({ ...saved, modelCatalogRefreshSeconds })).toThrow()
+    }
+  })
+
+  it('uses the bundle image limit step for saved profiles and respects explicit overrides', () => {
     expect(Integration.Config(saved).imageOffloadCountQuantum).toBe(10)
     expect(Integration.Config({ ...saved, imageOffloadCountQuantum: 4 }).imageOffloadCountQuantum).toBe(4)
     expect(() => Integration.Config({ ...saved, imageOffloadCountQuantum: 0 })).toThrow()
@@ -143,6 +162,7 @@ describe('Insight Desktop profile composition', () => {
         gatewayDefaultModel: true,
         modelSelection: {},
         requestTimeoutMs: 10_000,
+        modelCatalogRefreshSeconds: 300,
         imageOffloadCountQuantum: 10,
         skillProxyMaxActiveRequests: 8,
         skillProxyMaxBufferedRequestBytes: 16_777_216,

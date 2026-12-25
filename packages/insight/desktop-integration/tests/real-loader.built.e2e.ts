@@ -61,6 +61,7 @@ interface CompositionObservation {
   readonly builtinSkillExtensions: string | undefined
   readonly attachmentNormalization: { readonly maxPixels: number; readonly maxDimension: number; readonly maxBytes: number }
   readonly remoteConfigMounted: boolean
+  readonly centerUpdateMounted: boolean
   readonly visibleSessions: number
   readonly installedSkills: number
   readonly customSkills: number
@@ -78,7 +79,7 @@ afterEach(async () => {
 })
 
 /** Start a built real `dsh` Web profile with every required Insight bundle and an IPC observer profile patch. */
-async function launch() {
+async function launch(catalog: 'standard' | 'qwen-default') {
   const root = await mkdtemp(join(tmpdir(), 'dsh-insight-real-loader-'))
   roots.push(root)
   const profile = join(root, 'home', 'profiles', 'insight-loader')
@@ -98,11 +99,11 @@ async function launch() {
     insert: [{ id: 'insight-loader-observer', name: observer }],
   }]) + '\n')
 
-  return { ...startProfile(root), profile, root }
+  return { ...startProfile(root, catalog), profile, root }
 }
 
 /** Start a fresh Host process against a new or previously used fixture home. */
-function startProfile(root: string) {
+function startProfile(root: string, catalog: 'standard' | 'qwen-default' = 'standard') {
   const launch = resolveExampleLaunch({
     srcBin: cliSource,
     mode: 'lib',
@@ -111,6 +112,7 @@ function startProfile(root: string) {
     ],
     env: childEnvironment({
       NODE_OPTIONS: `--import=${catalogPreload}`,
+      DSH_TEST_MODEL_CATALOG: catalog,
       DSH_HOME: join(root, 'home'),
       DSH_AGENTS_HOME: join(root, 'agents'),
       DSH_TELEMETRY_DISABLED: '1',
@@ -158,6 +160,10 @@ function startProfile(root: string) {
       modelSelection.reject(error)
       toolArgumentRetry.reject(error)
       recordedCanvasFailure.reject(error)
+    }
+    if (message.kind === 'insight-account-request' && typeof message.requestId === 'string' && message.operation === 'profile') {
+      const profile = { userId: '1001', environment: 'test', productVersion: '1.0.0', platform: process.platform }
+      child.send({ kind: 'insight-account-response', requestId: message.requestId, result: { ok: true, profile } })
     }
     if (message.kind === 'insight-account-request' && typeof message.requestId === 'string' && message.operation === 'access-token') {
       request.resolve(message.requestId)
@@ -235,7 +241,7 @@ it.skipIf(process.env.DSH_EXAMPLE_MODE !== 'lib' || !builtArtifactsAvailable)(
   'loads the built Insight composition and retries malformed tool arguments once',
   async () => {
     expect(requiredBundleNames).toEqual(INSIGHT_REQUIRED_BUNDLES)
-    const loader = await launch()
+    const loader = await launch('standard')
     await expect(loader.active).resolves.toBeUndefined()
     loader.child.send('observe-insight-composition')
     const observation = await loader.composition
@@ -263,6 +269,7 @@ it.skipIf(process.env.DSH_EXAMPLE_MODE !== 'lib' || !builtArtifactsAvailable)(
     expect(observation.uploadToolRegistered).toBe(true)
     expect(observation.officeToolsRegistered).toBe(true)
     expect(observation.remoteConfigMounted).toBe(false)
+    expect(observation.centerUpdateMounted).toBe(true)
     expect(observation.attachmentNormalization).toEqual({
       maxPixels: 16_777_216, maxDimension: 8192, maxBytes: 52_428_800,
     })
@@ -389,7 +396,7 @@ it.skipIf(process.env.DSH_EXAMPLE_MODE !== 'lib' || !builtArtifactsAvailable)(
 it.skipIf(process.env.DSH_EXAMPLE_MODE !== 'lib' || !builtArtifactsAvailable)(
   'streams a Qwen tool conversation and lists it with both skill inventories after restarting with a legacy profile',
   async () => {
-    const loader = await launch()
+    const loader = await launch('qwen-default')
     await loader.active
     loader.child.send('observe-model-selection')
     const selected = { provider: 'yinsai-gateway', model: 'qwen38-flash-next' }

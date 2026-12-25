@@ -81,6 +81,7 @@ async function observeComposition(ctx) {
     clientEntries,
     builtinSkillExtensions: prompt.contexts.find(context => context.name === 'insight-builtin-skill-extensions')?.text,
     remoteConfigMounted: ctx.get('remoteConfig') !== undefined,
+    centerUpdateMounted: ctx.get('insightCenterUpdate') !== undefined,
     attachmentNormalization: ctx.attachments.normalizationPolicy,
   }
 }

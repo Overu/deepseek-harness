@@ -27,6 +27,7 @@ The components belong to one Insight product distribution.
 | Package | Role |
 | --- | --- |
 | [desktop-integration](desktop-integration/README.md) | Login, account-isolated Home, managed models, product settings, and workspace branding |
+| [plugin-center](plugin-center/README.md) | Private library for installing, updating, and repairing the separately distributed Insight plugin center |
 | [canvas](canvas/README.md) | Canvas tools, result presentation, and its embedded business page |
 | [media-upload](media-upload/README.md) | Approved attachment uploads to OSS and authenticated image-layer generation tools |
 | [session-share](session-share/README.md) | Session sharing confirmation, encrypted snapshots and a standalone viewer |

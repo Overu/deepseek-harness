@@ -3,9 +3,11 @@ import { FiberState, type Context, type Volatile } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent'
 import type { Session } from '@deepseek-ai/dsh-session'
 import Schema from '@deepseek-ai/schemastery'
+import { mountCenterUpdate } from '@insight-ai/plugin-center'
 import { InsightAccount } from '../host.ts'
 import { installInsightDefaultModel, type SavedModelSelection } from '../default-model.ts'
 import type { AuthEnvironment } from '../shared/auth-contracts.ts'
+import { skillProxyServiceBaseUrl } from '../shared/service-environment.ts'
 import { toolArgumentFailure } from '../shared/tool-argument-failure.ts'
 import { installNotificationTransport } from './notifications.ts'
 import { installTaskNotifications } from './task-notifications.ts'
@@ -26,6 +28,8 @@ export interface Config {
   readonly modelSelection: Volatile<SavedModelSelection>
   /** Maximum wait for Desktop Main to return an access token. */
   readonly requestTimeoutMs: number
+  /** Whole seconds between model catalog refreshes for the signed-in account. */
+  readonly modelCatalogRefreshSeconds: number
   /** Number of oldest images offloaded on overflow. Saved profiles without this field use 10. */
   readonly imageOffloadCountQuantum: number
   /** Fixed paired account and model service environment selected by the product build. */
@@ -45,6 +49,8 @@ export const Config = Schema.object({
     provider: Schema.string(), model: Schema.string(), reasoningEffort: Schema.string(),
   }).volatile(),
   requestTimeoutMs: Schema.number().min(1).max(2_147_483_647).required(),
+  // Keep the converted delay within Node's signed 32-bit millisecond timer limit.
+  modelCatalogRefreshSeconds: Schema.number().min(1).max(2_147_483).step(1).default(300),
   imageOffloadCountQuantum: Schema.number().min(1).max(50).step(1).default(10),
   serviceEnvironment: Schema.union(['test', 'production'] as const).required(),
   skillProxyMaxActiveRequests: Schema.number().min(1).max(64).step(1).required(),
@@ -96,6 +102,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       })
       if (config.gatewayDefaultModel) await installInsightDefaultModel(gatewayCtx, ctx, adapter, config.modelSelection)
       if (ctx.fiber.uid === null) throw new Error('Insight integration stopped during model discovery')
+      adapter.startCatalogRefresh(config.modelCatalogRefreshSeconds * 1_000)
       gatewayCtx.inject(['systemPrompt'], function toolArgumentRecovery(retryCtx) {
         const retrying = new WeakMap<Session, string>()
         const diagnostics = new WeakMap<Session, ReturnType<typeof toolArgumentFailure>>()
@@ -135,6 +142,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       businessCtx.effect(() => () => services.dispose(), 'insight-desktop: authenticated business services')
     })
     yield businessFiber.dispose
+
+    const center = ctx.inject(['appReady', 'insightAccount', 'profileContext', 'pluginManager', 'webServer'], scope =>
+      mountCenterUpdate(scope, {
+        account: scope.insightAccount,
+        serviceBaseUrls: { test: skillProxyServiceBaseUrl('test'), production: skillProxyServiceBaseUrl('production') },
+      }))
+    yield center.dispose
   }, 'insight-desktop: account and business consumers')
   try {
     await taskFiber
