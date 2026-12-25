@@ -10,6 +10,7 @@ import { toolArgumentFailure } from '../shared/tool-argument-failure.ts'
 import { installNotificationTransport } from './notifications.ts'
 import { installTaskNotifications } from './task-notifications.ts'
 import { startInsightBusinessServices } from './business-services.ts'
+import { mountCenterUpdate } from './center-routes.ts'
 import { createInsightModelGatewayAdapter, INSIGHT_MODEL_PROVIDER, type InsightGatewayAdapter } from './model-gateway.ts'
 
 /** Stable Cordis plugin identity used by the Insight desktop profile. */
@@ -140,6 +141,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       businessCtx.effect(() => () => services.dispose(), 'insight-desktop: authenticated business services')
     })
     yield businessFiber.dispose
+
+    const center = ctx.inject(['appReady', 'insightAccount', 'profileContext', 'pluginManager', 'webServer'], mountCenterUpdate)
+    yield center.dispose
   }, 'insight-desktop: account and business consumers')
   try {
     await taskFiber

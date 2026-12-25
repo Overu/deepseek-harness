@@ -12,6 +12,9 @@ const catalog = { ...fixture, data: fixture.data.map(model => ({
 const originalFetch = globalThis.fetch
 globalThis.fetch = (input, init) => {
   const url = input instanceof Request ? input.url : String(input)
+  if (url.startsWith('https://gapi-test.insight-aigc.com/insight-harness-service/api/desktop/plugins/')) {
+    return Promise.resolve(Response.json({ code: 404 }))
+  }
   if (url === 'https://gapi-test.insight-aigc.com/insight-harness-llm-gateway/v1/models') {
     return Promise.resolve(Response.json(catalog))
   }

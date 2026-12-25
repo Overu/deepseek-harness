@@ -2,6 +2,7 @@
 import type { InjectFace, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { InsightAccountSnapshot } from './account-source.ts'
 import css from './AccountSettings.module.css'
+import { CenterRecovery } from './CenterRecovery.tsx'
 
 /** Main-owned product facts supplied to the settings section. */
 export interface InsightAccountSettingsInjected {
@@ -23,6 +24,7 @@ export function InsightAccountSettings({ useAccount }: InsightAccountSettingsPro
       <div><dt>客户端版本</dt><dd>{info?.productVersion ?? '—'}</dd></div>
       <div><dt>服务环境</dt><dd>{info?.environment === 'test' ? '测试环境' : info?.environment === 'production' ? '生产环境' : '—'}</dd></div>
       <div><dt>平台</dt><dd>{info?.platform ?? '—'}</dd></div>
+      <CenterRecovery />
     </dl>
     <p>客户端更新将在后续版本提供</p>
   </section>

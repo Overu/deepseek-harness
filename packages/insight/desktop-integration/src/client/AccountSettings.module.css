@@ -4,4 +4,7 @@
 .root dl > div { display: grid; grid-template-columns: minmax(96px, 0.35fr) 1fr; gap: 16px; padding: 12px 0; border-bottom: var(--dsw-hairline-width, 1px) solid var(--dsw-alias-border-l2); }
 .root dt { color: var(--dsw-alias-label-secondary); }
 .root dd { margin: 0; overflow-wrap: anywhere; }
+.center { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.retry { padding: 4px 10px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 6px; font: inherit; color: inherit; background: transparent; cursor: pointer; }
+.retry:hover { background: var(--dsw-alias-interactive-hover, color-mix(in srgb, currentColor 8%, transparent)); }
 .root p { margin: 0; color: var(--dsw-alias-label-secondary); font: var(--dsw-font-caption, 13px/18px system-ui); }

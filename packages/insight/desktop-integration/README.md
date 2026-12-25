@@ -107,6 +107,10 @@ The Insight client registers `conversation.hero.headline` with eight localized h
 <a id="business-services"></a>
 ## Business services
 
+After the account Host is ready, the [center updater](src/host/center-update.ts) installs the Harness recommendation for the active kernel if `dsh-insight-plugin-center` is missing or has failed to load. A disabled center stays disabled. Two failures for the same account, kernel, version and digest pause automatic repair until a new package is recommended or the user retries in Insight settings. The updater keeps verified archives and the restart journal under the account Home's `plugin-data/insight-center-update` directory.
+
+The center checks for upgrades on demand. The [owner routes](src/host/center-routes.ts) keep the operation alive across a page close or bundle replacement. The [Host download client](src/host/plugin-center-api.ts) rechecks distribution rights and the release identity before installing a local TGZ. A network outage leaves the installed version in place. The updater requires a running Host.
+
 [`InsightHttpClient`](src/shared/http-client.ts) binds each service to its HTTPS base URL. It reads the current account token for each request. Insight requests omit `X-insight-Biz-Line`. Login can proceed without a token. A service can adapt the default `token` header through `prepareHeaders`. The model SDK handles its own authentication with the same token source. Direct OSS transfers and CDN downloads omit these headers.
 
 The client rejects redirects and never retries a request. `InsightRequestNotSentError` identifies failures before dispatch. After dispatch, each service determines whether the operation succeeded, failed or has an unknown outcome.

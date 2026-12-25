@@ -107,6 +107,10 @@ Insight Client 注册 `conversation.hero.headline`，提供八种语言的欢迎
 <a id="business-services"></a>
 ## 业务服务
 
+账号 Host 就绪后，[插件中心更新服务](src/host/center-update.ts) 在 `dsh-insight-plugin-center` 未安装或加载失败时安装当前内核的 Harness 推荐包。已停用的中心保持停用。同一账号、内核、版本和摘要连续失败两次后暂停自动修复，直到后台推荐新包或用户在「设置 → 因赛AI」手动重试。已验证的安装包和重启记录保存在账号 Home 的 `plugin-data/insight-center-update` 目录。
+
+中心页面按需检查更新。关闭页面或替换插件后，[本机账号接口](src/host/center-routes.ts) 接受的任务继续执行。[Host 下载客户端](src/host/plugin-center-api.ts) 再次核对分发权限和版本身份后才安装本地 TGZ。网络中断时保留当前安装。整个 Host 无法启动时，更新服务也无法运行。
+
 [`InsightHttpClient`](src/shared/http-client.ts) 为每个服务绑定固定的 HTTPS 基础地址。客户端为每次请求读取当前账号的令牌。Insight 请求不携带 `X-insight-Biz-Line`。登录时可以没有令牌。服务可通过 `prepareHeaders` 改写默认的 `token` 请求头。模型 SDK 使用同一令牌来源，自行处理鉴权。OSS 直传和 CDN 下载不携带这些请求头。
 
 客户端拒绝重定向，且不自动重试。`InsightRequestNotSentError` 表示请求在发送前失败。请求发出后，由各服务判断操作成功、失败或结果未知。

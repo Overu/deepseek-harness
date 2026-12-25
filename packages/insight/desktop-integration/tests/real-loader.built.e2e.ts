@@ -61,6 +61,7 @@ interface CompositionObservation {
   readonly builtinSkillExtensions: string | undefined
   readonly attachmentNormalization: { readonly maxPixels: number; readonly maxDimension: number; readonly maxBytes: number }
   readonly remoteConfigMounted: boolean
+  readonly centerUpdateMounted: boolean
   readonly visibleSessions: number
   readonly installedSkills: number
   readonly customSkills: number
@@ -159,6 +160,10 @@ function startProfile(root: string, catalog: 'standard' | 'qwen-default' = 'stan
       modelSelection.reject(error)
       toolArgumentRetry.reject(error)
       recordedCanvasFailure.reject(error)
+    }
+    if (message.kind === 'insight-account-request' && typeof message.requestId === 'string' && message.operation === 'profile') {
+      const profile = { userId: '1001', environment: 'test', productVersion: '1.0.0', platform: process.platform }
+      child.send({ kind: 'insight-account-response', requestId: message.requestId, result: { ok: true, profile } })
     }
     if (message.kind === 'insight-account-request' && typeof message.requestId === 'string' && message.operation === 'access-token') {
       request.resolve(message.requestId)
@@ -264,6 +269,7 @@ it.skipIf(process.env.DSH_EXAMPLE_MODE !== 'lib' || !builtArtifactsAvailable)(
     expect(observation.uploadToolRegistered).toBe(true)
     expect(observation.officeToolsRegistered).toBe(true)
     expect(observation.remoteConfigMounted).toBe(false)
+    expect(observation.centerUpdateMounted).toBe(true)
     expect(observation.attachmentNormalization).toEqual({
       maxPixels: 16_777_216, maxDimension: 8192, maxBytes: 52_428_800,
     })
