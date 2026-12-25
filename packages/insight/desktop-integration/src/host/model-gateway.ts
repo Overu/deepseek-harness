@@ -1,5 +1,6 @@
 /** Managed Insight Gateway models backed by the Desktop Main-owned account token. */
 import { randomUUID } from 'node:crypto'
+import { Readable } from 'node:stream'
 import { isDeepStrictEqual } from 'node:util'
 import z from 'zod'
 import { InMemoryCredentialStore } from '@earendil-works/pi-ai'
@@ -40,6 +41,7 @@ export const INSIGHT_MODEL_PROVIDER = 'yinsai-gateway'
 const accessDenied = {
   code: 'MODEL_ACCESS_DENIED', status: 403, message: '当前模型已无使用权限，请重新选择模型',
 } as const
+const deniedFinish = { type: 'finish', reason: { kind: 'error', failure: accessDenied } } as const satisfies StreamChunk
 const accessResponse = z.object({ allowed: z.literal(true), model: z.string().min(1) })
 
 const reasoningEffortSchema = z.enum(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
@@ -321,15 +323,15 @@ export class InsightGatewayAdapter extends LlmAdapter {
   startCatalogRefresh(intervalMs: number): void {
     this.assertOpen()
     if (this.refreshTimer !== undefined) return
-    this.refreshTimer = setInterval(() => this.refreshInBackground(false), intervalMs)
+    this.refreshTimer = setInterval(() => { this.refreshInBackground(false) }, intervalMs)
     this.refreshTimer.unref()
   }
 
   /**
-   * Distinguish a hidden alias or a service outage from a confirmed permission denial.
-   * @param model - Session model ID or alias missing from the selector.
-   * @param signal - Cancellation when the active selection changes.
-   * @returns A display hint only. The Gateway checks each actual request.
+   * Check a model during Host resolution without treating a missing route as a denial.
+   * @param model - Session model ID or alias.
+   * @param signal - Cancellation of the resolution request.
+   * @returns The known access state, or unknown if the Gateway could not confirm it.
    */
   async selectionAccess(model: string, signal: AbortSignal): Promise<'allowed' | 'denied' | 'unknown'> {
     this.assertOpen()
@@ -411,7 +413,7 @@ export class InsightGatewayAdapter extends LlmAdapter {
   private refreshCatalog(afterDenial: boolean): Promise<GatewayCatalog> {
     if (this.refresh && (!afterDenial || this.refresh.afterDenial)) return this.refresh.promise
     const before = this.catalog
-    const promise = this.track(this.loadCatalog(this.lifetime.signal)).then(catalog => {
+    const promise = this.track(this.loadCatalog(this.lifetime.signal)).then((catalog) => {
       if (this.refresh?.promise === promise && !isDeepStrictEqual(before?.models, catalog.models)) {
         this.notifyAccessChange()
       }
@@ -500,7 +502,7 @@ export class InsightGatewayAdapter extends LlmAdapter {
           model: { provider, id: model, name: model, reasoning: {
             efforts: reasoningEffortSchema.options.map(name => ({ id: ReasoningEffortId(name), name })),
           } },
-          async * stream() { yield { type: 'finish', reason: { kind: 'error', failure: accessDenied } } },
+          stream: () => Readable.from([deniedFinish]),
         }
       }
       catalog = await this.catalogFor(signal)
@@ -558,7 +560,7 @@ export class InsightGatewayAdapter extends LlmAdapter {
         if (!signal.aborted && chunk.type === 'finish' && chunk.reason.kind === 'error'
           && chunk.reason.failure.status === 403 && response.denied()) {
           this.onAccessDenied(options.model)
-          yield { type: 'finish', reason: { kind: 'error', failure: accessDenied } }
+          yield deniedFinish
           return
         }
         yield this.withFinishDiagnostic(next.value, signal, traceId)

@@ -121,7 +121,9 @@ Gateway 支持 `openai-completions`、`openai-responses` 和 `anthropic-messages
 
 模型选择器与 `/model` 共用当前账号的模型目录，顺序由网关决定。Host 在登录后加载目录，收到明确的模型权限拒绝时立即刷新。在 `cordis.patch.yml` 中通过 `modelCatalogRefreshSeconds` 设置定时刷新间隔，单位为秒，取值为 1 至 2147483 的整数，默认 300 秒。仅保存了旧字段 `modelCatalogRefreshMs` 的账号使用默认间隔。刷新失败时保留上次成功加载的目录，并隐藏已确认失权的模型。新会话优先使用仍可用的模型和推理档位，否则暂用第一个支持工具和流式输出的模型，保留原偏好。已有会话仅在用户手动选择后切换模型。
 
-网关在每次实际调用时鉴权。当前模型不在目录时，Host 先识别旧别名，必要时通过 `POST /v1/models/check-access` 核实权限。只有带 `X-Insight-Model-Access: denied` 的 403 表示模型失权。确认失权后，输入框保留未发送的草稿和附件，用户仍可重选模型。若消息已经入队，权限拒绝会保留已提交的会话历史。请重选模型后手动继续，Host 不自动重发或回填草稿。
+网关在每次实际调用时鉴权。若目录中找不到会话选用的模型，Host 先解析旧别名，必要时调用 `POST /v1/models/check-access` 核实权限。只有带 `X-Insight-Model-Access: denied` 的 403 才表示模型失权。
+
+即使选用的模型已从列表中消失，用户仍可在原会话中编辑消息。发送时若网关确认失权，会话会显示 `MODEL_ACCESS_DENIED` 并提示重选模型。已入队的文字和图片保留在会话历史中。请重选可用模型后手动继续，Host 不会自动重发消息或回填草稿。
 
 子代理显式指定模型或接收图片时，DSH 可能在入队前检查模型。已因权限拒绝而结束且队列为空的子代理可以直接重选模型。若未活跃的子代理仍有未处理的队列消息，DSH 会先保留队列并拒绝切换（`CONTINUATION_UNAVAILABLE`）。需先恢复执行、处理队列后再切换，插件不会自动唤醒子代理或清空队列。
 
@@ -134,14 +136,13 @@ Gateway 支持 `openai-completions`、`openai-responses` 和 `anthropic-messages
 | --- | --- | --- | --- |
 | [`PiAiAdapter`](../../llm/llm-pi-ai/src/adapter.ts) 的 `streamSimple`、`onResponse` | [`trackGatewayResponse`](src/host/gateway-response.ts) | 保留原回调，按请求读取最后一次响应的状态码和响应头。三种协议都只将带 `X-Insight-Model-Access: denied` 的 403 判为失权，普通 403 不隐藏模型。 | [并发与重试](tests/gateway-response.spec.ts)、[协议与拒绝判定](tests/model-gateway.spec.ts) |
 | [`llm/models-updated` 事件转发](../../api/remotes/src/remote-events.ts)与[客户端订阅](../../client/ui-model-selection/src/client/service.ts) | [`notifyAccessChange`](src/host/model-gateway.ts) | 目录变化后，选择器与 `/model` 都要更新。确认失权后立即隐藏模型及其别名，先前发出的目录请求即使晚返回也不能恢复它们。 | [Host 刷新](tests/model-gateway.spec.ts)、[选择器刷新](../../client/ui-model-selection/tests/browser-plugin.client.spec.ts) |
-| [`modelDirectories.directoryFor`](../../client/ui-model-selection/src/client/service.ts) 和[目录状态](../../client/ui-model-selection/src/client/directory.ts) | [`syncSelection`](src/client/model-access.ts) | 仅当 `status` 为 `ready` 且 `routable` 为 `false` 时，向 Host 核实 `current` 指向的网关模型。加载中、旧别名或查询失败都不能直接判为失权。 | [目录与别名](tests/model-access.client.spec.ts) |
-| [`connection.rpc.handle` 与 `call`](../../client/connection/src/rpc.ts) | [Host 注册](src/host/index.ts)、[客户端查询](src/client/model-access.ts)、[通道定义](src/shared/model-access.ts) | `/insight-models` 的 `access` 仅允许工作区所有者调用。仅成功返回 `denied` 时阻止发送。切换模型或关闭会话后，忽略已取消查询的迟到结果。 | [调用身份](tests/model-gateway.spec.ts)、[取消与迟到响应](tests/model-access.client.spec.ts) |
-| [`conversation.blocks`](../../client/ui-conversation/src/client/input/blocks.ts) | [`syncBlock`](src/client/model-access.ts) | 按会话阻止发送，保留草稿、附件和模型选择入口。重选可用模型或恢复授权时，只解除本插件设置的限制。 | [输入框与会话隔离](tests/model-access.client.spec.ts) |
 | [`PreparedAdapterCall`](../../llm/llm/src/index.ts) 与 [Agent 循环](../../core/agent-loop/src/agent.ts) | [`prepare` 与 `streamWithLifetime`](src/host/model-gateway.ts) | 核对 `prepareCall`、写入 `user/message`、调用 `stream` 的顺序。已入队消息的权限拒绝应在流中结束，过早抛错可能丢失消息和图片。重选模型不自动重发。 | [带图会话与手动继续](tests/model-access-session.spec.ts) |
 
-**桌面端联调。** 上表的测试使用模拟网关或模拟事件。在测试环境中，用同一账号分别打开 Astra 和 DeepSeek 会话，在 Astra 会话中保留带图草稿。撤销该账号的 Astra 权限，等目录刷新后，确认两边的列表都隐藏 Astra，只有 Astra 会话提示重选。切换到 DeepSeek 后，确认草稿和图片仍在，手动发送前没有新的推理请求。
+**目录刷新后发送。** 上表的测试使用模拟网关或模拟事件。在测试环境中，用同一账号分别打开 Astra 和 DeepSeek 会话。撤销该账号的 Astra 权限，等目录下次刷新成功。确认两个会话的模型列表都隐藏 Astra，原 Astra 会话仍可输入。向原会话发送带图消息，确认会话提示重选模型，历史中只保留一份文字和图片。切换到 DeepSeek 后，确认手动发送下一条消息前没有新的推理请求。
 
-**目录刷新前发送。** 恢复授权并等 Astra 重新出现在列表中。选中 Astra，再次撤权后立即发送带图消息。若消息已入队，确认收到 `MODEL_ACCESS_DENIED` 后模型立即从列表消失，历史中只保留一份消息和图片。再用显式指定模型及继承父会话模型的子代理验证入队前拒绝与入队后失败。未活跃子代理有待处理消息时，参照[子代理恢复测试](../../subagent/subagent/tests/continuation.spec.ts)核对切换限制。
+**目录刷新前发送。** 恢复授权并等 Astra 重新出现在列表中。选中 Astra，再次撤权后立即发送带图消息。确认收到 `MODEL_ACCESS_DENIED` 后两个会话的列表立即隐藏 Astra，无需等下次定时刷新。确认历史中只保留一份文字和图片。
+
+**子代理。** 分别用显式指定模型及继承父会话模型的子代理验证入队前拒绝与入队后失败。未活跃子代理有待处理消息时，参照[子代理恢复测试](../../subagent/subagent/tests/continuation.spec.ts)核对切换限制。
 
 ### 企业搜索与技能代理
 

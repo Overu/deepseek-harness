@@ -1,4 +1,4 @@
-/** Session history and manual recovery when the Gateway revokes a selected model mid-turn. */
+/** Session history and manual recovery when the Gateway revokes a selected model. */
 import { readFileSync } from 'node:fs'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
@@ -9,10 +9,12 @@ import { INSIGHT_MODEL_PROVIDER, InsightGatewayAdapter } from '../src/host/model
 import { desktopServiceEnvironment } from '../src/shared/service-environment.ts'
 import { installGatewayImage } from './fixtures/gateway-image.ts'
 
-it.each([true, false])('retains a denied prompt and image without automatic replay (Astra listed: %s)', async (listed) => {
+const scenarios = ['still listed', 'missing at startup', 'removed by polling'] as const
+
+it.each(scenarios)('retains a denied prompt and image without automatic replay (Astra %s)', async (scenario) => {
   const ctx = new Context()
   onTestFinished(async () => {
-    try { await ctx.fiber.dispose() } finally { vi.unstubAllGlobals() }
+    try { await ctx.fiber.dispose() } finally { vi.useRealTimers(); vi.unstubAllGlobals() }
   })
   await mountAgentLoopTestDependencies(ctx)
   const { attachment } = installGatewayImage(ctx)
@@ -33,13 +35,16 @@ it.each([true, false])('retains a denied prompt and image without automatic repl
   const astra = { ...template, id: 'gpt-6.3-astra', name: 'GPT-6.3 Astra', api: 'openai-responses', compat: {} }
   const gateway = desktopServiceEnvironment('test').modelBaseUrl
   const calls: string[] = []
+  const checks: string[] = []
+  let visible = scenario !== 'missing at startup'
   vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
     const request = new Request(input, init)
     if (request.url === `${gateway}/models`) {
-      return Response.json({ object: 'list', data: listed && calls.length === 0 ? [base, astra] : [base] })
+      return Response.json({ object: 'list', data: visible ? [base, astra] : [base] })
     }
     const { model } = await request.json() as { model: string }
-    if (request.url !== `${gateway}/models/check-access`) calls.push(model)
+    if (request.url === `${gateway}/models/check-access`) checks.push(model)
+    else calls.push(model)
     if (request.url === `${gateway}/responses` || request.url === `${gateway}/models/check-access`) {
       return Response.json({ detail: { code: 'MODEL_ACCESS_DENIED' } }, {
         status: 403, headers: { 'X-Insight-Model-Access': 'denied' },
@@ -58,6 +63,16 @@ it.each([true, false])('retains a denied prompt and image without automatic repl
   const agent = await harness.create(SessionId('insight-access-revoked'), {
     provider, model: astra.id, reasoningEffort: ReasoningEffortId('high'),
   })
+  visible = false
+  if (scenario === 'removed by polling') {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    adapter.startCatalogRefresh(300_000)
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect((await adapter.listModels(provider)).map(model => model.id)).toEqual([base.id])
+    expect(agent.model.current()?.model).toBe(astra.id)
+    expect(checks).toEqual([])
+    expect(calls).toEqual([])
+  }
   const first = createUserMessage({
     source: { kind: 'user' }, content: [{ type: 'text', text: 'Original request' }, { type: 'image', attachment }],
   })
@@ -75,7 +90,8 @@ it.each([true, false])('retains a denied prompt and image without automatic repl
   })
   expect(agent.inbox.nextTurn).toEqual([])
   expect(agent.inbox.nextStep).toEqual([])
-  const expected = listed ? [astra.id] : []
+  const expected = scenario === 'still listed' ? [astra.id] : []
+  expect(checks).toEqual(scenario === 'still listed' ? [] : [astra.id])
   expect(calls).toEqual(expected)
 
   agent.model.select({ provider, model: base.id })

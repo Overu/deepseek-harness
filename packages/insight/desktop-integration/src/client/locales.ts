@@ -4,12 +4,6 @@ export const learningCenter = {
   zh: '学习中心',
 } as const
 
-/** Composer hint for a model the signed-in account may no longer use. */
-export const deniedModel = {
-  en: 'You no longer have access to this model. Choose another model to continue.',
-  zh: '当前模型已无使用权限，请重新选择模型',
-} as const
-
 /** Locale namespace for the product-owned conversation welcome. */
 export const HERO_NS = 'insight.hero'
 

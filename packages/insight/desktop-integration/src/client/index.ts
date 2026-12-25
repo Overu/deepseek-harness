@@ -19,7 +19,6 @@ import { HERO_NS, heroDictionaries, learningCenter } from './locales.ts'
 import { InsightHeroHeadline } from './HeroHeadline.tsx'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import { installNotifications } from './notifications.ts'
-import { installModelAccess } from './model-access.ts'
 
 /** Required service: the generic browser slot registry. */
 export const inject = ['slots']
@@ -31,7 +30,6 @@ export const inject = ['slots']
  */
 export function apply(ctx: Context): void {
   installNotifications(ctx)
-  installModelAccess(ctx)
   registerProductUi(ctx)
   registerEntryMenus(ctx)
   ctx.inject(['uiConversation', 'locale'], (client) => {

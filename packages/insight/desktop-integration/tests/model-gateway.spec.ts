@@ -1125,43 +1125,6 @@ describe('Insight Gateway model adapter', () => {
     await expect(adapter.listModels(INSIGHT_MODEL_PROVIDER)).rejects.toMatchObject({ code: 'ABORTED' } satisfies Partial<LlmError>)
   })
 
-  it('exposes model hints only on the owner connection and keeps its account token in the Host', async () => {
-    const context = new Context()
-    contexts.push(context)
-    await context.plugin(LlmRuntime)
-    await prepareIntegrationContext(context)
-    const restore = installProcessTransport(new AccountTransport())
-    onTestFinished(() => { restore(); vi.unstubAllGlobals() })
-    type Access = (method: string, model: unknown, signal: AbortSignal, peer: { principal: { kind: string } }) => Promise<unknown>
-    const handle = vi.fn((_channel: string, _handler: Access) => () => Promise.resolve())
-    context.provide('connection', { rpc: { handle } } as never)
-    if (context.get('webServer') === undefined) context.provide('webServer', {} as never)
-    const plugin = context.plugin(Integration, {
-      serviceEnvironment: 'test', requestTimeoutMs: 10_000, imageOffloadCountQuantum: 10,
-      skillProxyMaxActiveRequests: 8, skillProxyMaxBufferedRequestBytes: 16_777_216, skillProxyRequestTimeoutMs: 1_250_000,
-    })
-    await plugin
-    await vi.waitFor(() => expect(handle).toHaveBeenCalledExactlyOnceWith('/insight-models', expect.any(Function)))
-    const handler = handle.mock.calls[0]![1]
-    const invoke = (model: unknown, kind = 'owner', method = 'access') =>
-      handler(method, model, new AbortController().signal, { principal: { kind } })
-    const token = vi.spyOn(context.insightAccount, 'getAccessToken').mockResolvedValue('only-for-test')
-    const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
-      const request = new Request(input, init)
-      if (request.url !== catalogUrl) throw new Error('Unexpected network request')
-      return Response.json(catalog)
-    })
-    vi.stubGlobal('fetch', fetch)
-    await expect(invoke(QWEN_MODEL_ID, 'viewer')).resolves.toMatchObject({ ok: false })
-    await expect(invoke(QWEN_MODEL_ID, 'owner', 'other')).resolves.toMatchObject({ ok: false })
-    await expect(invoke({ model: QWEN_MODEL_ID })).resolves.toMatchObject({ ok: false })
-    expect(token).not.toHaveBeenCalled()
-    await context.llm.listModels(INSIGHT_MODEL_PROVIDER)
-    await expect(invoke('deepseek-v4-flash')).resolves.toEqual({ ok: true, value: 'allowed' })
-    expect(fetch).toHaveBeenCalledTimes(1)
-    await plugin.dispose()
-  })
-
   it('unloads the production registration before removing its Account service', async () => {
     const context = new Context()
     contexts.push(context)

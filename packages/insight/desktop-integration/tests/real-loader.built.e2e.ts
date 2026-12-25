@@ -78,7 +78,7 @@ afterEach(async () => {
 })
 
 /** Start a built real `dsh` Web profile with every required Insight bundle and an IPC observer profile patch. */
-async function launch() {
+async function launch(catalog: 'standard' | 'qwen-default') {
   const root = await mkdtemp(join(tmpdir(), 'dsh-insight-real-loader-'))
   roots.push(root)
   const profile = join(root, 'home', 'profiles', 'insight-loader')
@@ -98,11 +98,11 @@ async function launch() {
     insert: [{ id: 'insight-loader-observer', name: observer }],
   }]) + '\n')
 
-  return { ...startProfile(root), profile, root }
+  return { ...startProfile(root, catalog), profile, root }
 }
 
 /** Start a fresh Host process against a new or previously used fixture home. */
-function startProfile(root: string) {
+function startProfile(root: string, catalog: 'standard' | 'qwen-default' = 'standard') {
   const launch = resolveExampleLaunch({
     srcBin: cliSource,
     mode: 'lib',
@@ -111,6 +111,7 @@ function startProfile(root: string) {
     ],
     env: childEnvironment({
       NODE_OPTIONS: `--import=${catalogPreload}`,
+      DSH_TEST_MODEL_CATALOG: catalog,
       DSH_HOME: join(root, 'home'),
       DSH_AGENTS_HOME: join(root, 'agents'),
       DSH_TELEMETRY_DISABLED: '1',
@@ -235,7 +236,7 @@ it.skipIf(process.env.DSH_EXAMPLE_MODE !== 'lib' || !builtArtifactsAvailable)(
   'loads the built Insight composition and retries malformed tool arguments once',
   async () => {
     expect(requiredBundleNames).toEqual(INSIGHT_REQUIRED_BUNDLES)
-    const loader = await launch()
+    const loader = await launch('standard')
     await expect(loader.active).resolves.toBeUndefined()
     loader.child.send('observe-insight-composition')
     const observation = await loader.composition
@@ -389,7 +390,7 @@ it.skipIf(process.env.DSH_EXAMPLE_MODE !== 'lib' || !builtArtifactsAvailable)(
 it.skipIf(process.env.DSH_EXAMPLE_MODE !== 'lib' || !builtArtifactsAvailable)(
   'streams a Qwen tool conversation and lists it with both skill inventories after restarting with a legacy profile',
   async () => {
-    const loader = await launch()
+    const loader = await launch('qwen-default')
     await loader.active
     loader.child.send('observe-model-selection')
     const selected = { provider: 'yinsai-gateway', model: 'qwen38-flash-next' }

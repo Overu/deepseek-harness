@@ -8,7 +8,6 @@ import { installInsightDefaultModel, type SavedModelSelection } from '../default
 import type { AuthEnvironment } from '../shared/auth-contracts.ts'
 import { toolArgumentFailure } from '../shared/tool-argument-failure.ts'
 import { installNotificationTransport } from './notifications.ts'
-import { INSIGHT_MODEL_ACCESS, INSIGHT_MODELS_CHANNEL } from '../shared/model-access.ts'
 import { installTaskNotifications } from './task-notifications.ts'
 import { startInsightBusinessServices } from './business-services.ts'
 import { createInsightModelGatewayAdapter, INSIGHT_MODEL_PROVIDER, type InsightGatewayAdapter } from './model-gateway.ts'
@@ -18,15 +17,6 @@ export const name = 'insight-desktop-integration'
 
 /** This provider needs the Host LLM registry for its fixed Gateway route. */
 export const inject: readonly string[] = ['llm', 'web', 'shellEnv']
-
-/** Optional Web Host transport for the native model picker's account hint. */
-interface ModelConnection {
-  rpc: {
-    handle(channel: string, handler: (
-      method: string, payload: unknown, signal: AbortSignal, peer: { principal: { kind: string } },
-    ) => Promise<{ ok: true; value: string } | { ok: false; error: { code: string; message: string; details: object } }>): () => Promise<void>
-  }
-}
 
 /** Required deadline for private Main-to-Host credential requests. */
 export interface Config {
@@ -111,16 +101,6 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       if (config.gatewayDefaultModel) await installInsightDefaultModel(gatewayCtx, ctx, adapter, config.modelSelection)
       if (ctx.fiber.uid === null) throw new Error('Insight integration stopped during model discovery')
       adapter.startCatalogRefresh(config.modelCatalogRefreshSeconds * 1_000)
-      gatewayCtx.inject(['connection', 'webServer'], (scope) => {
-        const connection = scope.get('connection') as ModelConnection
-        connection.rpc.handle(INSIGHT_MODELS_CHANNEL, async (method, model, signal, peer) => {
-          if (peer.principal.kind !== 'owner' || method !== INSIGHT_MODEL_ACCESS
-            || typeof model !== 'string' || !model.trim() || model.length > 512) {
-            return { ok: false, error: { code: 'insight-models/forbidden', message: 'Invalid model access request.', details: {} } }
-          }
-          return { ok: true, value: await adapter.selectionAccess(model, signal) }
-        })
-      })
       gatewayCtx.inject(['systemPrompt'], function toolArgumentRecovery(retryCtx) {
         const retrying = new WeakMap<Session, string>()
         const diagnostics = new WeakMap<Session, ReturnType<typeof toolArgumentFailure>>()
