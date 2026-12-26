@@ -67,11 +67,26 @@ describe('account-bound plugin center releases', () => {
     expect(options[2]?.headers).toBeUndefined()
   })
 
+  it('accepts a 100 MiB recommendation and stops before reading a larger archive', async () => {
+    const { api, transport, signal } = fixture()
+    const fileSize = 100 * 1024 * 1024
+    const cancel = vi.fn()
+    const response = new Response(new ReadableStream({ cancel }), { headers: { 'content-length': String(fileSize + 1) } })
+    transport.mockResolvedValueOnce(success({ ...row, fileSize }))
+      .mockResolvedValueOnce(success({ ...ticket, fileSize }))
+      .mockResolvedValueOnce(response)
+    const selected = await api.recommended(signal)
+    expect(selected.fileSize).toBe(fileSize)
+    await expect(api.download(selected, signal)).rejects.toMatchObject({ countFailure: true })
+    expect(transport).toHaveBeenCalledTimes(3)
+    expect(cancel).toHaveBeenCalledOnce()
+  })
+
   it.each([
     { source: 'THIRD_PARTY' }, { pluginId: 'other' }, { packageName: 'other' }, { packageFormat: 'zip' },
     { versionId: 42 }, { versionId: '../x' }, { versionSource: 'MANUAL' }, { dshVersionSource: 'MANUAL' },
     { dshVersion: '0.3.0' }, { pluginVersion: 'latest' }, { isRecommended: false },
-    { fileSize: 0 }, { fileSize: 10 * 1024 * 1024 + 1 }, { sha256: '0'.repeat(63) },
+    { fileSize: 0 }, { fileSize: 100 * 1024 * 1024 + 1 }, { sha256: '0'.repeat(63) },
   ])('rejects an unauthorized or incompatible recommendation %o', async (invalid) => {
     const { api, transport, signal } = fixture()
     transport.mockResolvedValueOnce(success({ ...row, ...invalid }))

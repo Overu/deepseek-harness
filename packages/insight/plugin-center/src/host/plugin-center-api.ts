@@ -8,6 +8,9 @@ import { z } from 'zod'
 /** Reserved Harness business ID and DSH package name. */
 export const CENTER_NAME = 'dsh-insight-plugin-center'
 
+/** Compressed TGZ size accepted for both online center releases and their recovery records. */
+export const centerArchiveSize = z.number().int().positive().max(100 * 1024 * 1024)
+
 /** Account identity already validated by the Desktop Main credential channel. */
 export interface CenterAccountProfile {
   readonly userId: string
@@ -58,8 +61,7 @@ const candidateFields = z.object({
   versionId: z.string().regex(/^[1-9]\d{0,18}$/u),
   pluginVersion: z.string().max(128).regex(/^\d/u).refine(value => value.trim() === value && semver.valid(value) !== null),
   sha256: z.string().regex(/^[a-f\d]{64}$/iu).toLowerCase(),
-  // DSH identifies local archives up to 10 MiB when the profile protects its required bundles.
-  fileSize: z.number().int().positive().max(10 * 1024 * 1024),
+  fileSize: centerArchiveSize,
   dshVersion: z.string(),
 })
 const recommendation = candidateFields.extend({

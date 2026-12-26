@@ -184,6 +184,7 @@ The context appends to the transcript; later steps keep the cached prefix.
 
 <a id="known-limitations-and-deferred-work"></a>
 
+- When a profile protects required bundles, the manager rejects local plugin archives larger than 100 MiB before running pnpm.
 - Web approves the entire displayed pending group; it has no per-package selection.
 - An approved git key stays in `pnpm-workspace.yaml` after the plugin moves to a newer commit; nothing removes stale approvals.
 - pnpm verifies every lockfile tarball URL against its default registry when a command changes the lockfile. After a package was installed from another registry, installing a different package with the default registry, or removing that package after a restart, can fail with `ERR_PNPM_TARBALL_URL_MISMATCH`.

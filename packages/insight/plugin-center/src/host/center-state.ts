@@ -4,13 +4,13 @@ import { lstat, readFile, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { z } from 'zod'
-import type { CenterCandidate } from './plugin-center-api.ts'
+import { centerArchiveSize, type CenterCandidate } from './plugin-center-api.ts'
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/)
 const artifact = z.object({
   pluginVersion: z.string().min(1).max(256),
   sha256: digest,
-  fileSize: z.number().int().positive().max(10 * 1024 * 1024),
+  fileSize: centerArchiveSize,
 })
 const journal = z.object({
   failures: z.record(digest, z.number().int().min(1).max(2)),

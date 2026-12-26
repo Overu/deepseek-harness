@@ -184,6 +184,7 @@ service 运行若在 `idleTimeoutMs` 内没有任何捕获输出即被终止，�
 
 <a id="known-limitations-and-deferred-work"></a>
 
+- 当 profile 保护必需组合包时，管理器会在运行 pnpm 前拒绝超过 100 MiB 的本地插件归档。
 - Web 一次批准显示出来的整组待决定包，没有逐包选择。
 - 插件移到更新的提交后，已批准的 git 键仍留在 `pnpm-workspace.yaml` 中；没有任何机制移除过期的批准。
 - 命令改动锁文件时，pnpm 按默认注册表校验锁文件中的每个 tarball URL。某个包从其他注册表安装后，使用默认注册表安装另一个包，或在重启后删除该包，可能以 `ERR_PNPM_TARBALL_URL_MISMATCH` 失败。

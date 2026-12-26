@@ -9,7 +9,7 @@ import { dependencySpec, InvalidInstallSpecError, parseInstallSpec, type ParsedI
 import { sshGitSpec } from './git-transport.ts'
 
 /** Maximum local archive size inspected only to identify a profile-required bundle before pnpm runs. */
-const PACKAGE_TARBALL_BYTES = 10 * 1024 * 1024
+const PACKAGE_TARBALL_BYTES = 100 * 1024 * 1024
 
 /** A manifest in an npm archive needs no more than this many bytes to identify its package. */
 const PACKAGE_MANIFEST_BYTES = 1024 * 1024

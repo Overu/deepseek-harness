@@ -43,7 +43,9 @@ Subsequent rc releases start at 1.0.12-rc.1 or higher. Final applications check 
 
 ## Plugin installation policy
 
-Handoff category: product decision. The four product components require execution-layer protection. The manager currently rejects sources whose canonical package name cannot be established before installation, and local archive inspection is bounded at 10 MiB. This protects required bundles while restricting some unrelated third-party sources.
+Handoff category: product decision. The four product components require execution-layer protection. The manager rejects sources whose canonical package name cannot be established before installation, including local archives over the [size limit](../../packages/boot/plugin-manager/README.md#known-limitations-and-deferred-work). This protects required bundles while restricting some unrelated third-party sources.
+
+The [plugin center updater](../../packages/insight/plugin-center/README.md#understand-the-implementation) checks the center's own download and recovery records before the manager inspects the local archive. The separate center package controls downloads of plugins listed in its catalog.
 
 A later decision must explicitly accept the supported-source restriction or design isolated package identification without changing the current profile, preserving ordinary plugin choice while preventing required-bundle replacement. No bypass or relaxed check is approved. Retain the current protection until a complete alternative is reviewed. [Baseline changes](baseline-changes.md) owns the rationale; close this item only after the decision and corresponding allow/refuse regressions are explicit.
 

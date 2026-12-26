@@ -83,6 +83,15 @@ async function fixture() {
   return { store, api, profile, manager, instance, boot, offer }
 }
 
+it('retains a 100 MiB recovery record when a larger pending archive is rejected', async () => {
+  const { store } = await fixture()
+  const good = { pluginVersion: first.pluginVersion, sha256: first.sha256, fileSize: 100 * 1024 * 1024 }
+  await store.save({ failures: {}, good })
+  const pending = { target: { ...next, fileSize: good.fileSize + 1 }, operationId: 'upgrade', restoring: false }
+  await expect(store.save({ failures: {}, good, pending })).rejects.toMatchObject({ name: 'ZodError' })
+  expect(await store.read()).toEqual({ failures: {}, good })
+})
+
 it('installs once for an empty account, preserves healthy versions and reinstalls on the launch after removal', async () => {
   const { profile, api, boot, manager, store } = await fixture()
   const update = await boot()
