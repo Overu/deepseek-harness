@@ -61,6 +61,8 @@ Main selects the service environment and passes it to the Host at startup. Deskt
 
 The Host service validates request and response fields, limits concurrent token requests, applies a deadline, and cancels pending requests when the caller aborts or the IPC channel closes. Desktop Main accepts requests only from the current Host child and discards late responses after shutdown or replacement. Sign-out revokes new account access, hides the workspace, stops account-owned resources, clears authentication, and relaunches into the login gate only after shutdown completes.
 
+Each model attempt sends a fresh random `traceid` request header. Non-cancelled model failures retain the same `traceId` in their Session-visible failure message so gateway logs can correlate failed attempts and retries. Successful trace IDs are available to gateway logs through the request header.
+
 Non-cancelled Gateway failures retain a redacted diagnostic in their existing Session-visible LLM failure message. It distinguishes Main account-token retrieval from model request or stream failures and includes only structured source, code, errno, syscall, or HTTP-status facts when available. It excludes credentials, headers, prompts, request and response bodies, URLs, and Session identifiers. PiAi may discard an upstream cause, so a generic transport failure cannot always be narrowed further.
 
 Update discovery verifies an Ed25519-signed rollout, release or target manifest, updater metadata, target identity, version, size, and SHA-512 before the Desktop adapter creates an electron-updater custom provider. Desktop Main owns the only updater instance across login and workspace startup. The renderer receives status and fixed actions, but no feed URL, local path, signing key, or trusted artifact identity.
@@ -145,7 +147,7 @@ No direct effect. Account presentation and authentication state stay outside mod
 
 #### What the model sees
 
-When the Gateway returns completed tool arguments that fail JSON parsing, the Host retries the model request once in the same Agent step. The Session records the retry context with the tool name and parser diagnostic when available. A second parse failure ends the step before any tool from either failed attempt runs. Trajectory names the rejected tool and shows that it did not run.
+When the Gateway returns completed tool arguments that fail JSON parsing, the Host retries the model request once in the same Agent step. The Session records the retry context with the tool name and parser diagnostic when available. A second parse failure ends the step before any tool from either failed attempt runs. Trajectory names the rejected tool and shows that it did not run. The outgoing Gateway request marks `canvas_node_edit` with `strict: true` after SDK serialization and preserves its parameter schema and other tool declarations. The Gateway and upstream determine whether that schema is accepted; the Host does not convert it to a strict-compatible schema.
 
 ##### Retry prompt
 
