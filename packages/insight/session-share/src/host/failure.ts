@@ -3,7 +3,7 @@ import { HarnessError } from '@deepseek-ai/dsh-error'
 
 type Reason = 'unavailable' | 'forbidden' | 'invalid' | 'changed' | 'busy' | 'empty'
   | 'authorization_failed' | 'upload_failed' | 'cors_denied'
-  | 'sensitive' | 'too_large' | 'site_unavailable' | 'write_failed' | 'unverified' | 'expired'
+  | 'sensitive' | 'missing_attachment' | 'too_large' | 'site_unavailable' | 'write_failed' | 'unverified' | 'expired'
 
 /** A share request failed before a verified link could be returned. */
 export class ShareFailure extends HarnessError {

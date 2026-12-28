@@ -22,7 +22,13 @@
       "path": "../../client/connection/tsconfig.host.json"
     },
     {
+      "path": "../../session-query/session-log-export/tsconfig.host.json"
+    },
+    {
       "path": "../../session-query/session-query"
+    },
+    {
+      "path": "../../session/session-turn-outline"
     },
     {
       "path": "../desktop-integration/tsconfig.host.json"

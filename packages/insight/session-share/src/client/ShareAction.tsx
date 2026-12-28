@@ -1,6 +1,7 @@
 /** Session sharing confirmation and publication controls. */
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
+import { Button, IconShareOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
@@ -21,9 +22,21 @@ function errorText(code: string, t: Props['t']): string {
   return t(Object.hasOwn(dictionaries.en, code) ? code as ShareKey : 'failed')
 }
 
+type Feature = 'images' | 'files'
+type Turn = { seq: number; prompt: string; response: string; features: Feature[] }
+type Selection = { ticket: string; turns: Turn[]; selected: ReadonlySet<number> }
+type Scope = 'full' | 'partial'
+type Options = {
+  kind: 'configure'
+  scope: Scope
+  fullTicket?: string
+  selection?: Selection
+  error?: string
+}
+
 type State =
   | { kind: 'idle' }
-  | { kind: 'confirm'; ticket: string }
+  | Options
   | { kind: 'working' }
   | { kind: 'result'; url: string; copied: boolean }
   | { kind: 'error'; code: string }
@@ -32,12 +45,12 @@ class ShareError extends Error {
   constructor(readonly code: string) { super(code) }
 }
 
-async function post(operation: 'prepare' | 'publish', body: object, signal: AbortSignal) {
+async function post(format: 'session-turns' | 'session-zip', operation: 'prepare' | 'publish', body: object, signal: AbortSignal) {
   const response = await fetch('api/insight/session-share/' + operation, {
     method: 'POST',
     credentials: 'same-origin',
     redirect: 'error',
-    headers: { 'content-type': 'application/json', 'x-insight-share': 'session-zip' },
+    headers: { 'content-type': 'application/json', 'x-insight-share': format },
     body: JSON.stringify(body),
     signal,
   })
@@ -99,10 +112,95 @@ function ShareButton(props: Props) {
   return enabled ? <ShareAction key={props.sessionId} {...props} /> : null
 }
 
+function isFeature(value: unknown): value is Feature {
+  return value === 'images' || value === 'files'
+}
+
+function readTurns(value: unknown): Turn[] {
+  if (!Array.isArray(value)) throw new ShareError('invalid')
+  let previous = -1
+  return value.map((turn: unknown) => {
+    if (!turn || typeof turn !== 'object' || !('seq' in turn) || typeof turn.seq !== 'number'
+      || !Number.isSafeInteger(turn.seq) || turn.seq <= previous
+      || !('prompt' in turn) || typeof turn.prompt !== 'string'
+      || !('response' in turn) || typeof turn.response !== 'string'
+      || !('features' in turn) || !Array.isArray(turn.features) || !turn.features.every(isFeature)) throw new ShareError('invalid')
+    previous = turn.seq
+    return { seq: turn.seq, prompt: turn.prompt, response: turn.response, features: turn.features }
+  })
+}
+
+function preview(text: string): string {
+  const value = text.slice(0, 300).replace(/\s+/gu, ' ').trim()
+  return text.length > 300 ? value + '…' : value
+}
+
+function TurnRow({ turn, checked, toggle, t }: {
+  turn: Turn
+  checked: boolean
+  toggle: (seq: number) => void
+  t: Props['t']
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const question = turn.prompt || t('noPrompt')
+  const answer = turn.response || t('noAnswer')
+  return (
+    <li className="session-share-turn" data-selected={checked} data-expanded={expanded}>
+      <label>
+        <input type="checkbox" checked={checked} onChange={() => { toggle(turn.seq) }} />
+        <span className="session-share-turn-preview">
+          <span className="session-share-turn-question">{expanded ? question : preview(question)}</span>
+          <span className="session-share-turn-answer">{expanded ? answer : preview(answer)}</span>
+          {turn.features.length > 0 && (
+            <span className="session-share-features">
+              {turn.features.map(feature => <span key={feature}>{t(feature)}</span>)}
+            </span>
+          )}
+        </span>
+      </label>
+      <button type="button" aria-expanded={expanded} onClick={() => { setExpanded(!expanded) }}>
+        {expanded ? t('collapse') : t('reviewTurn')}
+      </button>
+    </li>
+  )
+}
+
+function TurnList({ selection, update, t }: {
+  selection: Selection
+  update: (selected: ReadonlySet<number>) => void
+  t: Props['t']
+}) {
+  const { turns, selected } = selection
+  const toggle = useCallback((seq: number) => {
+    const next = new Set(selected)
+    if (next.has(seq)) next.delete(seq)
+    else next.add(seq)
+    update(next)
+  }, [selected, update])
+  if (!turns.length) return <p role="status">{t('empty')}</p>
+  const count = t('selectedCount').replace('{count}', String(selected.size)).replace('{total}', String(turns.length))
+  return (
+    <>
+      <div className="session-share-selection-tools">
+        <span aria-live="polite">{count}</span>
+        <button type="button" disabled={selected.size === turns.length}
+          onClick={() => { update(new Set(turns.map(turn => turn.seq))) }}>{t('selectAll')}</button>
+        <button type="button" disabled={!selected.size} onClick={() => { update(new Set()) }}>{t('clearSelection')}</button>
+      </div>
+      <ul className="session-share-turns" aria-label={t('partial')}>
+        {turns.map(turn => (
+          <TurnRow key={turn.seq} turn={turn} t={t} checked={selected.has(turn.seq)} toggle={toggle} />
+        ))}
+      </ul>
+    </>
+  )
+}
+
 function ShareAction({ sessionId, t }: Props) {
   const [state, setState] = useState<State>({ kind: 'idle' })
   const active = useRef<AbortController | null>(null)
   const dialog = useRef<HTMLDialogElement>(null)
+  const scopeName = useId()
 
   useLayoutEffect(() => () => {
     active.current?.abort()
@@ -113,20 +211,52 @@ function ShareAction({ sessionId, t }: Props) {
     else if (!dialog.current?.open) dialog.current?.showModal()
   }, [state.kind])
 
-  const stop = () => { setState({ kind: 'idle' }) }
-  const share = async (ticket?: string) => {
-    if (active.current) return
+  const stop = () => {
+    active.current?.abort()
+    active.current = null
+    setState({ kind: 'idle' })
+  }
+  const prepare = useCallback(async (scope: Scope, previous?: Options) => {
+    active.current?.abort()
+    active.current = null
+    const options: Options = { kind: 'configure', scope }
+    if (previous?.fullTicket) options.fullTicket = previous.fullTicket
+    if (previous?.selection) options.selection = previous.selection
+    setState(options)
+    if (scope === 'full' ? options.fullTicket : options.selection) return
+
     const request = new AbortController()
     active.current = request
     try {
-      if (ticket === undefined) {
-        const result = await post('prepare', { sessionId }, request.signal)
-        if (!('ticket' in result) || typeof result.ticket !== 'string') throw new ShareError('invalid')
-        if (!request.signal.aborted) setState({ kind: 'confirm', ticket: result.ticket })
+      const format = scope === 'full' ? 'session-zip' : 'session-turns'
+      const result = await post(format, 'prepare', { sessionId }, request.signal)
+      if (request.signal.aborted) return
+      if (!('ticket' in result) || typeof result.ticket !== 'string' || !result.ticket) throw new ShareError('invalid')
+      if (scope === 'full') {
+        setState({ ...options, fullTicket: result.ticket })
         return
       }
-      setState({ kind: 'working' })
-      const result = await post('publish', { sessionId, ticket }, request.signal)
+      if (!('turns' in result)) throw new ShareError('invalid')
+      const turns = readTurns(result.turns).reverse()
+      const latest = turns[0]
+      const selected = new Set(latest ? [latest.seq] : [])
+      setState({ ...options, selection: { ticket: result.ticket, turns, selected } })
+    } catch (error) {
+      if (!request.signal.aborted) setState({ ...options, error: error instanceof ShareError ? error.code : 'failed' })
+    } finally {
+      if (active.current === request) active.current = null
+    }
+  }, [sessionId])
+  const openDialog = useCallback(() => { void prepare('full') }, [prepare])
+  const share = async (ticket: string, selection: number[] | 'full') => {
+    if (active.current) return
+    const request = new AbortController()
+    active.current = request
+    setState({ kind: 'working' })
+    try {
+      const result = selection === 'full'
+        ? await post('session-zip', 'publish', { sessionId, ticket }, request.signal)
+        : await post('session-turns', 'publish', { sessionId, ticket, selection }, request.signal)
       if (request.signal.aborted) return
       if (!('url' in result) || typeof result.url !== 'string') throw new ShareError('unverified')
       const copied = await copyLink(result.url)
@@ -134,28 +264,60 @@ function ShareAction({ sessionId, t }: Props) {
     } catch (error) {
       if (!request.signal.aborted) setState({ kind: 'error', code: error instanceof ShareError ? error.code : 'failed' })
     } finally {
-      active.current = null
+      if (active.current === request) active.current = null
     }
   }
+  const options = state.kind === 'configure' ? state : undefined
+  const full = options?.scope === 'full'
+  const selection = full ? undefined : options?.selection
+  const ticket = full ? options.fullTicket : selection?.ticket
+  const updateSelection = useCallback((selected: ReadonlySet<number>) => {
+    setState((current) => {
+      if (current.kind !== 'configure' || current.scope !== 'partial' || !current.selection) return current
+      return { ...current, selection: { ...current.selection, selected } }
+    })
+  }, [])
   return (
     <>
-      <button type="button" className="session-share-trigger" onClick={() => { void share() }}>
-        {t('share')}
-      </button>
+      <Tooltip label={t('share')} side="bottom" portal>
+        <Button size="sm" className="session-share-trigger" icon={<IconShareOutlineRegular />}
+          aria-label={t('share')} aria-haspopup="dialog" onClick={openDialog} />
+      </Tooltip>
       <dialog
         ref={dialog}
         className="session-share-dialog"
         onCancel={(event) => { event.preventDefault(); if (state.kind !== 'working') stop() }}
-        aria-label={state.kind === 'confirm' ? t('title') : t('share')}
+        aria-label={options ? t('title') : t('share')}
       >
-        {state.kind === 'confirm' && (
+        {options && (
           <>
             <h2>{t('title')}</h2>
-            <p>{t('warning')}</p>
-            <p>{t('expiry')}</p>
+            <div className="session-share-scope" role="radiogroup" aria-label={t('scope')}>
+              {(['full', 'partial'] as const).map(scope => (
+                <label key={scope}>
+                  <input type="radio" name={scopeName} checked={options.scope === scope}
+                    onChange={() => { void prepare(scope, options) }} />
+                  <span>{t(scope)}</span>
+                </label>
+              ))}
+            </div>
+            <p className="session-share-description">{full ? t('warning') : t('selectionWarning')}</p>
+            {options.error && (
+              <div className="session-share-error">
+                <span role="alert">{errorText(options.error, t)}</span>
+                <button type="button" onClick={() => { void prepare(options.scope, options) }}>{t('retry')}</button>
+              </div>
+            )}
+            {!ticket && !options.error && <p role="status">{t('loading')}</p>}
+            {selection && <TurnList t={t} selection={selection} update={updateSelection} />}
+            <p className="session-share-expiry">{t('expiry')}</p>
             <div className="session-share-actions">
               <button type="button" autoFocus onClick={stop}>{t('cancel')}</button>
-              <button type="button" onClick={() => { void share(state.ticket) }}>{t('confirm')}</button>
+              <button type="button" disabled={!ticket || (!full && !selection?.selected.size)} onClick={() => {
+                if (!ticket) return
+                if (full) void share(ticket, 'full')
+                else if (selection?.selected.size) void share(ticket, [...selection.selected])
+              }}>{full ? t('shareFull') : t('shareSelected')}</button>
             </div>
           </>
         )}

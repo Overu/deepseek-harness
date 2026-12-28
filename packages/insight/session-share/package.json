@@ -25,6 +25,7 @@
       "inject": [
         "@deepseek-ai/dsh-client-ui-slots",
         "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-primitives",
         "@deepseek-ai/dsh-client-locale"
       ]
     }
@@ -42,12 +43,14 @@
     "@deepseek-ai/dsh-client-connection": "workspace:*",
     "@deepseek-ai/dsh-client-locale": "workspace:*",
     "@deepseek-ai/dsh-client-ui-conversation": "workspace:*",
+    "@deepseek-ai/dsh-client-ui-primitives": "workspace:*",
     "@deepseek-ai/dsh-client-ui-renderer": "workspace:*",
     "@deepseek-ai/dsh-client-ui-slots": "workspace:*",
     "@deepseek-ai/dsh-error": "workspace:*",
     "@deepseek-ai/dsh-llm": "workspace:*",
     "@deepseek-ai/dsh-session": "workspace:*",
     "@deepseek-ai/dsh-session-query": "workspace:*",
+    "@deepseek-ai/dsh-session-turn-outline": "workspace:*",
     "@insight-ai/desktop-integration": "workspace:~",
     "@types/ali-oss": "6.23.4",
     "@types/node": "24.10.1",
@@ -65,6 +68,7 @@
     "@insight-ai/desktop-integration": "workspace:~"
   },
   "dependencies": {
+    "@deepseek-ai/dsh-session-log-export": "workspace:*",
     "ali-oss": "6.23.0"
   },
   "files": [
