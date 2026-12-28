@@ -69,6 +69,8 @@ node --import tsx/esm packages/insight/plugin-center/tests/center-install-smoke.
 
 账号 Host 负责执行已受理的任务，关闭中心页面或替换中心 bundle 后任务继续运行。[本机协议](src/shared/center-update.ts) 使用 `/insight/center-update` 和 `protocolVersion: 1`，仅允许通过认证的所有者访问。中心提交检查更新时返回的 `candidateId`。账号凭据和下载地址仅由 Host 处理。
 
+安装、更新和恢复 `dsh-insight-plugin-center` 时，压缩包大小上限为 100 MiB（含）。推荐版本和恢复记录使用同一上限。下载超过声明大小时，Host 会停止接收，并且只有实际字节数与 SHA-256 均匹配才会缓存安装包。独立分发的插件中心自行限制目录中业务插件的安装包大小。
+
 | 源码 | 职责 |
 | --- | --- |
 | [Harness 客户端](src/host/plugin-center-api.ts) | 获取当前账号有权下载的 `INSIGHT` 推荐包，下载前复核版本身份，校验 TGZ 的大小和 SHA-256 摘要。 |
