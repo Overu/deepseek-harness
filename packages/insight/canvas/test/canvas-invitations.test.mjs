@@ -11,9 +11,10 @@ const id = '9007199254740993'
 const details = { canvasId: id, canvasName: 'Board', relationship: 'PENDING', permission: 'EDITOR',
   expiresAt: '2035-01-01T00:00:00Z', canExecute: true, canBackup: true }
 
-test('only claims product invitation pages, including both test origins', () => {
+test('only claims invitation pages on the production and test hosts', () => {
   assert.deepEqual(canvasInvitationLink(url), { environment: 'production', token: 'example.a1-B' })
-  for (const equivalent of [url.replace('https:', 'HTTPS:'), url.replace('.com', '.com:0443'),
+  for (const equivalent of [url.replace('dynsight.insight-aigc.com', 'www.dynsight.net'),
+    url.replace('https:', 'HTTPS:'), url.replace('.com', '.com:0443'),
     url.replace('/canvas-invite', '/landing/../canvas-invite')]) {
     assert.deepEqual(canvasInvitationLink(equivalent), canvasInvitationLink(url))
     assert.equal(splitInvitationPaste('邀请 ' + equivalent).address, equivalent)
@@ -24,6 +25,7 @@ test('only claims product invitation pages, including both test origins', () => 
   for (const invalid of [prefix, prefix + '?token=bad', url + '&token=two', prefix + '#token=' + 't'.repeat(257)])
     assert.equal(canvasInvitationLink(invalid), null)
   for (const other of [url.replace('https:', 'http:'), url.replace('.com', '.com.attacker.test'),
+    'https://www.dynsight.net.attacker.test/canvas-invite#token=t1', 'https://dynsight.net/canvas-invite#token=t1',
     url.replace('dynsight.', 'attacker@dynsight.'), url.replace('invite', 'invite-extra'), 'dsh-resource://canvas/123'])
     assert.equal(canvasInvitationLink(other), undefined)
   assert.deepEqual(splitInvitationPaste('请在' + url + '添加节点'), { address: url, remaining: '请在添加节点' })

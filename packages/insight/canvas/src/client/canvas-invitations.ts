@@ -3,11 +3,12 @@ import { canvasAddress, type CanvasId } from '../shared/protocol.ts'
 
 const origins = new Map<string, InvitationLink['environment']>([
   ['dynsight.insight-aigc.com', 'production'],
+  ['www.dynsight.net', 'production'],
   ['www-test.dynsight.net', 'test'],
   ['dynsight-test.insight-aigc.com', 'test'],
 ])
 
-/** An invalid invitation on the product site is handled locally, unrelated URLs stay with their original handler.
+/** Match invitation hosts exactly and bind the token to the host's service environment.
  * @param value - Pasted URL or chat link.
  * @returns A bound token, null for a malformed invitation, or undefined for an unrelated URL.
  */
