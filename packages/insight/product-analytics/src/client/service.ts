@@ -19,6 +19,7 @@ export class InsightAnalytics extends Service {
   private collecting = false
   private policyVersion = 0
   private readonly policyListeners = new Set<(enabled: boolean) => void>()
+  private readonly policyFrameListeners = new Set<(available: boolean) => void>()
   private readonly submit: (event: InsightAnalyticsEvent) => Promise<void>
 
   /** @param ctx - authenticated browser context that owns this sender. */
@@ -35,11 +36,15 @@ export class InsightAnalytics extends Service {
     const stream = ctx.remote.$stream<boolean>({
       name: 'Insight analytics policy', open: signal => ctx.remote.insightAnalytics.watchPolicy(signal),
       ended: () => new Error('Insight analytics policy stream ended'),
-      carrierFailed: () => { this.setCollecting(false) },
+      carrierFailed: () => { this.setCollecting(false); this.notifyPolicyFrame(false) },
     })
     const consume = (async () => {
-      for await (const frame of stream) { this.setCollecting(frame.value); frame.accept() }
-    })().catch(() => { this.setCollecting(false) })
+      for await (const frame of stream) {
+        this.setCollecting(frame.value)
+        this.notifyPolicyFrame(true)
+        frame.accept()
+      }
+    })().catch(() => { this.setCollecting(false); this.notifyPolicyFrame(false) })
     ctx.effect(() => async () => {
       this.setCollecting(false)
       await stream.dispose()
@@ -88,6 +93,19 @@ export class InsightAnalytics extends Service {
 
   /** Whether the Host policy currently permits new events. */
   get enabled(): boolean { return this.collecting }
+
+  private notifyPolicyFrame(available: boolean): void {
+    for (const listener of this.policyFrameListeners) listener(available)
+  }
+
+  /** Subscribe to Host policy availability and frames.
+   * @param listener - change callback.
+   * @returns unsubscribe callback.
+   */
+  onPolicyFrame(listener: (available: boolean) => void): () => void {
+    this.policyFrameListeners.add(listener)
+    return () => { this.policyFrameListeners.delete(listener) }
+  }
 
   /**
    * Submit an approved event without blocking its interaction or retrying RPC failures.

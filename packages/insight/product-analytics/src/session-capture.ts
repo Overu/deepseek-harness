@@ -227,7 +227,14 @@ export async function installSessionCapture(
   }
 
   const refreshPolicy = (): void => {
-    if (!sink.enabled() || stopping) return
+    if (stopping) return
+    if (!sink.enabled()) {
+      starts.clear()
+      observed.clear()
+      for (const marker of running.values()) endMarker(marker.runId)
+      running.clear()
+      return
+    }
     for (const session of ctx.sessions.list()) observed.add(session)
     for (const agent of ctx.agents.list()) adoptAgent(agent, 'adopted')
     if (markerScan === undefined) markerScan = scanMarkers().catch(() => {

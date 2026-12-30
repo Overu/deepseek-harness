@@ -9,6 +9,7 @@ import { SessionTelemetryBackend, type SessionTelemetryRecord } from '@deepseek-
 import { validateHeaderValue } from 'node:http'
 import { join } from 'node:path'
 import { Config } from './config.ts'
+import { readPreference, waitForMain, writePreference } from './preference.ts'
 import { InsightDelivery } from './delivery.ts'
 import { insightMetricsEndpoint } from './desktop-telemetry.ts'
 import { installSessionCapture, type InsightSessionCapture } from './session-capture.ts'
@@ -95,6 +96,10 @@ export default class InsightAnalytics extends TypertRemoteService {
   static inject = ['insightAccount']
   static Config = Config
   private active = true
+  private readonly home: string | undefined
+  private preference: boolean | null = null
+  private deployed = false
+  private confirming = false
   private readonly listeners = new Set<() => void>()
   private readonly collector: Collector | undefined
   private delivery: InsightDelivery | undefined
@@ -120,6 +125,7 @@ export default class InsightAnalytics extends TypertRemoteService {
     }
     if (config.maxExportBatchSize > config.maxQueueSize) throw new Error('Insight analytics batch size exceeds queue size')
     super(ctx, 'insightAnalytics')
+    this.home = process.env.DSH_HOME ?? config.spoolDirectory
     ctx.on('internal/plugin', (fiber) => {
       if (fiber === ctx.fiber && fiber.uid === null) this.lifetime.abort()
     })
@@ -131,8 +137,10 @@ export default class InsightAnalytics extends TypertRemoteService {
     })
     this.collector = endpoint && authorization ? { endpoint, authorization } : undefined
     ctx.on('loader/volatile-update', () => {
-      this.capture?.refreshPolicy()
-      for (const listener of this.listeners) listener()
+      if (this.delivery === undefined || this.deployed === this.config.enabled.get()) return
+      this.deployed = this.config.enabled.get()
+      this.loadPreference()
+      this.refreshPolicy()
     })
     ctx.effect(() => async () => {
       this.lifetime.abort()
@@ -146,6 +154,7 @@ export default class InsightAnalytics extends TypertRemoteService {
 
   async [Service.init](): Promise<void> {
     if (this.collector === undefined) {
+      this.loadPreference()
       this.ctx.inject(['sessions'], async (scope) => { await scope.plugin(DisabledInsightBackend) })
       return
     }
@@ -183,6 +192,8 @@ export default class InsightAnalytics extends TypertRemoteService {
       return
     }
     this.delivery = delivery
+    this.deployed = config.enabled.get()
+    this.loadPreference()
     this.captureFiber = this.ctx.inject(['sessions', 'agents', 'workspaceRegistry'], async (scope) => {
       const capture = await installSessionCapture(scope, delivery, {
         directory: join(directory, 'capture'), maxQueueSize: config.maxQueueSize,
@@ -208,12 +219,75 @@ export default class InsightAnalytics extends TypertRemoteService {
     })
   }
 
+  private loadPreference(): boolean {
+    if (this.home === undefined) return false
+    try {
+      const enabled = readPreference(this.home)
+      writePreference(this.home, enabled, this.deployed)
+      this.preference = enabled
+      return true
+    } catch (_error) {
+      this.preference = null
+      this.ctx.logger.warn('Insight analytics preference is unavailable. Collection is paused.')
+      return false
+    }
+  }
+
+  private refreshPolicy(): void {
+    if (!this.enabled()) this.delivery?.revoke()
+    for (const capture of this.captures) capture.refreshPolicy()
+    for (const listener of this.listeners) listener()
+  }
+
+  private requireOwner(): void {
+    if (principalOf(this.ctx.invocation) !== undefined) throw new Error('Insight analytics requires the Host owner')
+  }
+
+  /** Read the account preference independently of the deployment policy.
+   * @returns the saved choice, or null while storage is unavailable.
+   */
+  @Remote
+  async getPreference(): Promise<boolean | null> {
+    this.requireOwner()
+    if (this.preference === null && this.active && this.loadPreference()) this.refreshPolicy()
+    if (this.preference === false && this.home !== undefined) {
+      const signal = AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(this.config.timeoutMillis)])
+      if (!await waitForMain(this.home, signal)) {
+        this.ctx.logger.warn('Insight Main did not confirm the analytics opt-out. Check the preference again.')
+        return null
+      }
+    }
+    return this.preference
+  }
+
+  /** Commit a user choice before publishing it to the renderer.
+   * @param enabled - whether the account participates on this device.
+   * @returns the committed value, or null if saving or Main confirmation failed.
+   */
+  @Remote
+  async setPreference(enabled: boolean): Promise<boolean | null> {
+    this.requireOwner()
+    if (this.home === undefined || !this.active || this.lifetime.signal.aborted || this.confirming) return null
+    if (enabled === this.preference) return this.getPreference()
+    try {
+      writePreference(this.home, enabled, this.deployed)
+    } catch (_error) {
+      this.ctx.logger.warn('Insight analytics preference could not be saved. The previous choice remains in effect.')
+      return null
+    }
+    this.preference = enabled
+    this.refreshPolicy()
+    if (enabled) return true
+    this.confirming = true
+    try { return await this.getPreference() } finally { this.confirming = false }
+  }
+
   /**
    * Read the current Host collection policy.
    * @returns whether intake is available.
    */
   @Remote
-  enabled(): boolean { return this.active && this.delivery !== undefined && this.config.enabled.get() }
+  enabled(): boolean { return this.active && this.delivery !== undefined && this.config.enabled.get() && this.preference === true }
 
   /**
    * Read renderer sampling settings.
@@ -283,7 +357,7 @@ export default class InsightAnalytics extends TypertRemoteService {
   }
 
   private historyForOwner(): InsightHistoryQuery {
-    if (principalOf(this.ctx.invocation) !== undefined) throw new Error('Insight history queries require the Host owner')
+    this.requireOwner()
     if (this.history === undefined || this.identity === undefined) throw new Error('Insight account history is unavailable')
     return this.history
   }

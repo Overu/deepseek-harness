@@ -14,7 +14,8 @@ import Analytics from '../src/index.ts'
 
 const delivery = vi.hoisted(() => ({
   record: vi.fn<(record: InsightLogInput) => void>(), metric: vi.fn<(sample: InsightMetricInput) => void>(),
-  shutdown: vi.fn(async () => {}), readRecords: vi.fn(), create: vi.fn<(options: InsightDeliveryOptions) => Promise<object>>(),
+  revoke: vi.fn(), shutdown: vi.fn(async () => {}), readRecords: vi.fn(),
+  create: vi.fn<(options: InsightDeliveryOptions) => Promise<object>>(),
 }))
 vi.mock('../src/delivery.ts', () => ({ InsightDelivery: { create: delivery.create } }))
 
@@ -289,4 +290,75 @@ it.each([
   ctx.insightAnalytics.report(event)
   expect(delivery.record).toHaveBeenCalledTimes(enabled ? 1 : 0)
   if (enabled) expect(delivery.create.mock.calls[0]?.[0].serviceVersion).toBe('profile-version')
+})
+
+it('publishes the account preference, revokes pending work and remembers the choice across Host restarts', async () => {
+  const { ctx, fiber, home } = await setup({ ...collector, enabled: true })
+  const analytics = ctx.insightAnalytics
+  const controller = new AbortController()
+  const policy = analytics.watchPolicy(controller.signal)[Symbol.asyncIterator]()
+  expect(await analytics.getPreference()).toBe(true)
+  expect((await policy.next()).value).toBe(true)
+  expect(await analytics.setPreference(false)).toBe(false)
+  expect((await policy.next()).value).toBe(false)
+  expect(delivery.revoke).toHaveBeenCalledOnce()
+  analytics.report(event)
+  analytics.reportMetric({ name: 'session_load_ms', value: 32, timestamp: 100 })
+  expect(delivery.record).not.toHaveBeenCalled()
+  expect(delivery.metric).not.toHaveBeenCalled()
+  controller.abort()
+  await policy.return?.()
+  await fiber.dispose()
+  await ctx.plugin(Analytics, { ...collector, enabled: true, spoolDirectory: join(home, 'other') })
+  expect(await ctx.insightAnalytics.getPreference()).toBe(false)
+  expect(ctx.insightAnalytics.enabled()).toBe(false)
+  expect(await ctx.insightAnalytics.setPreference(true)).toBe(true)
+  ctx.insightAnalytics.report(event)
+  expect(delivery.record).toHaveBeenCalledOnce()
+})
+
+it('keeps an enabled preference independent of missing deployment credentials and denies non-owners', async () => {
+  const { ctx } = await setup()
+  const other = ctx.extend({ invocation: { peer: { principal: { kind: 'review-non-owner' } } } as never })
+  await expect(other.insightAnalytics.getPreference()).rejects.toThrow('Host owner')
+  await expect(other.insightAnalytics.setPreference(false)).rejects.toThrow('Host owner')
+  expect(await ctx.insightAnalytics.getPreference()).toBe(true)
+  expect(await ctx.insightAnalytics.setPreference(false)).toBe(false)
+  expect(await ctx.insightAnalytics.setPreference(true)).toBe(true)
+  expect(ctx.insightAnalytics.enabled()).toBe(false)
+})
+
+it('pauses collection on malformed storage and permits a retry after recovery', async () => {
+  const { ctx, home } = await prepare()
+  const file = join(home, 'insight-analytics-preference.json')
+  await writeFile(file, '{"enabled":true}')
+  await ctx.plugin(Analytics, { ...collector, enabled: true })
+  expect(await ctx.insightAnalytics.getPreference()).toBeNull()
+  expect(ctx.insightAnalytics.enabled()).toBe(false)
+  expect(delivery.record).not.toHaveBeenCalled()
+  await writeFile(file, JSON.stringify({ version: 1, mainPid: null, enabled: false, revision: '6e179fa7-d7d1-4c21-8b0e-e45f4ee56d4a' }))
+  expect(await ctx.insightAnalytics.getPreference()).toBe(false)
+  expect(ctx.insightAnalytics.enabled()).toBe(false)
+})
+
+it('keeps both senders disabled if saving an opt-in fails', async () => {
+  const { ctx, home } = await setup({ ...collector, enabled: true })
+  expect(await ctx.insightAnalytics.setPreference(false)).toBe(false)
+  await rm(home, { recursive: true })
+  expect(await ctx.insightAnalytics.setPreference(true)).toBeNull()
+  expect(await ctx.insightAnalytics.getPreference()).toBe(false)
+  expect(ctx.insightAnalytics.enabled()).toBe(false)
+})
+
+it('withholds opt-out confirmation until Main releases its active permission', async () => {
+  const { ctx, home } = await setup({ ...collector, enabled: true, timeoutMillis: 40 })
+  const marker = join(home, `.insight-analytics-preference.json.${process.ppid}.active`)
+  await writeFile(marker, '')
+  const confirmation = ctx.insightAnalytics.setPreference(false)
+  expect(ctx.insightAnalytics.enabled()).toBe(false)
+  expect(await ctx.insightAnalytics.setPreference(true)).toBeNull()
+  expect(await confirmation).toBeNull()
+  expect(ctx.insightAnalytics.enabled()).toBe(false)
+  await rm(marker)
+  expect(await ctx.insightAnalytics.getPreference()).toBe(false)
 })

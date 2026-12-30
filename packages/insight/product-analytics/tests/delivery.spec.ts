@@ -1,4 +1,5 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -96,12 +97,21 @@ it.each([undefined, 'test'])('captures the Main sender environment once with exp
   vi.stubEnv('DSH_INSIGHT_SERVICE_ENVIRONMENT', 'production')
   const calls: string[] = []
   vi.stubGlobal('fetch', vi.fn(async (_url, init: RequestInit) => { calls.push(requestBody(init)); return new Response('{}') }))
-  const sender = await createInsightDesktopTelemetry({ serviceVersion: '1.0', ...(environment === undefined ? {} : { environment }) })
+  const userData = await mkdtemp(join(tmpdir(), 'insight-main-environment-'))
+  directories.push(userData)
+  const scope = environment === 'test' ? 'c63510366d17b17ec0fd73c2eb935ffd' : 'b08c9cd6c9996a1e34726c75564ec9f3'
+  const home = join(userData, 'insight', 'accounts', scope, 'harness')
+  await mkdir(home, { recursive: true })
+  await writeFile(join(home, 'insight-analytics-preference.json'), JSON.stringify({
+    enabled: true, version: 1, revision: randomUUID(), mainPid: process.pid,
+  }))
+  const account = { userId: 'fixture', environment: environment ?? 'production' }
+  const sender = await createInsightDesktopTelemetry({ userData, serviceVersion: '1.0', ...(environment === undefined ? {} : { environment }) })
   if (sender === undefined) throw new Error('Expected a configured Main sender')
   senders.push(sender)
   vi.stubEnv('DSH_INSIGHT_SERVICE_ENVIRONMENT', 'changed-after-creation')
-  sender.record({ eventName: 'desktop_app_launch', channel: 'product', timestamp: Date.now(), body: 'desktop_app_launch' })
-  sender.metric({ name: 'main_process_rss_bytes', value: 1024, timestamp: Date.now() })
+  sender.record({ eventName: 'desktop_upgrade_click', channel: 'product', timestamp: Date.now() }, account)
+  sender.metric({ name: 'main_process_rss_bytes', value: 1024, timestamp: Date.now() }, account)
   await sender.flush()
   expect(calls).toHaveLength(2)
   for (const point of observations(calls)) expect(point.resource['deployment.environment.name']).toBe(environment ?? 'production')
@@ -387,4 +397,87 @@ it('bounds operational history by bytes and age independently of export', async 
     clock.mockReturnValue(101_001)
     expect(await sender.readRecords({ since: 0 })).toEqual([])
   } finally { clock.mockRestore() }
+})
+
+it('checks the policy before reading observations and clears unsent work on revocation', async () => {
+  const fetch = vi.fn(async (_url: string, _init: RequestInit) => new Response('{}'))
+  vi.stubGlobal('fetch', fetch)
+  let allowed = true
+  const policy = { accept: vi.fn(() => allowed), canSend: vi.fn(() => allowed), dispose: vi.fn() }
+  const { sender } = await setup({ policy })
+  sender.record({ eventName: 'queued', channel: 'product', timestamp: Date.now() })
+  allowed = false
+  sender.record({ eventName: 'denied', channel: 'product', timestamp: Date.now(),
+    get body(): never { throw new Error('denied content was read') } })
+  sender.metric({ name: 'crash_count', value: 1, timestamp: Date.now() })
+  await sender.flush()
+  allowed = true
+  await sender.flush()
+  expect(fetch).not.toHaveBeenCalled()
+  sender.record({ eventName: 'new', channel: 'product', timestamp: Date.now() })
+  await sender.flush()
+  expect(fetch).toHaveBeenCalledOnce()
+  expect(requestBody(fetch.mock.calls[0]![1])).toContain('new')
+  await sender.shutdown()
+  expect(policy.dispose).toHaveBeenCalledOnce()
+})
+
+it('cancels an in-flight fragment and never continues its remaining fragments after re-enabling', async () => {
+  const firstRequest = Promise.withResolvers<undefined>()
+  const release = Promise.withResolvers<undefined>()
+  const bodies: string[] = []
+  let signal: AbortSignal | undefined
+  vi.stubGlobal('fetch', vi.fn(async (_url, init: RequestInit) => {
+    bodies.push(requestBody(init))
+    if (bodies.length === 1) {
+      signal = init.signal ?? undefined
+      firstRequest.resolve(undefined)
+      await release.promise
+    }
+    return new Response('{}')
+  }))
+  const { sender } = await setup({ maxContentBytes: 40, maxRequestBytes: 1800 })
+  sender.record({ id: id('old'), eventName: 'old', channel: 'session', timestamp: Date.now(), body: 'x'.repeat(500) })
+  const oldFlush = sender.flush()
+  await firstRequest.promise
+  sender.revoke()
+  expect(signal?.aborted).toBe(true)
+  sender.record({ id: id('new'), eventName: 'new', channel: 'session', timestamp: Date.now() })
+  await sender.flush()
+  release.resolve(undefined)
+  await oldFlush
+  expect(bodies).toHaveLength(2)
+  expect(bodies[0]).toContain('old')
+  expect(bodies[1]).toContain('new')
+  await sender.flush()
+  expect(bodies).toHaveLength(2)
+})
+
+it('handles a policy that revokes synchronously during admission and export checks', async () => {
+  const bodies: string[] = []
+  vi.stubGlobal('fetch', vi.fn(async (_url, init: RequestInit) => { bodies.push(requestBody(init)); return new Response('{}') }))
+  let revokeOnAdmission = false
+  let revokeOnExport = false
+  const policy = {
+    accept: () => {
+      if (revokeOnAdmission) { revokeOnAdmission = false; sender.revoke() }
+      return true
+    },
+    canSend: () => {
+      if (revokeOnExport) { revokeOnExport = false; sender.revoke() }
+      return true
+    },
+    dispose: () => {},
+  }
+  const { sender } = await setup({ policy })
+  sender.record({ id: id('first'), eventName: 'first', channel: 'session', timestamp: Date.now() })
+  revokeOnAdmission = true
+  sender.record({ id: id('second'), eventName: 'second', channel: 'session', timestamp: Date.now() })
+  await sender.flush()
+  expect(bodies.join('')).not.toContain('first')
+  expect(bodies.join('')).toContain('second')
+  sender.record({ id: id('third'), eventName: 'third', channel: 'session', timestamp: Date.now() })
+  revokeOnExport = true
+  await sender.flush()
+  expect(bodies.join('')).not.toContain('third')
 })

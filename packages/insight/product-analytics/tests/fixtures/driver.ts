@@ -1,4 +1,5 @@
 /** A real Loader and RPC export a page display with an HTTP retry. */
+import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { writeFile } from 'node:fs/promises'
@@ -46,11 +47,20 @@ try {
     const peer = new Peer(ctx, { principal: { kind: 'owner' } })
     const event = { eventName: 'page_view', id: 'integration-event', timestamp: 1_800_000_000_000,
       attributes: { page_name: 'skill_center', surface: 'main_panel', entry: 'unknown', user_id: 'untrusted-user' } }
-    await ctx.typertGateway.invoke({ namespace: 'insightAnalytics', method: 'report', args: { event }, peer })
     const sample = { name: 'session_load_ms', value: 42, timestamp: 1_800_000_000_001,
       attributes: { user_id: 'forged-user', environment: 'forged-env', app_version: 'forged-version',
         platform: 'forged-platform', client_type: 'forged-client', mode: 'resume' } }
-    await ctx.typertGateway.invoke({ namespace: 'insightAnalytics', method: 'reportMetric', args: { sample }, peer })
+    const invoke = (method: string, args: Record<string, unknown>) =>
+      ctx.typertGateway.invoke({ namespace: 'insightAnalytics', method, args, peer })
+    assert.equal(await invoke('getPreference', {}), true)
+    assert.equal(await invoke('setPreference', { enabled: false }), false)
+    assert.equal(await invoke('enabled', {}), false)
+    await invoke('report', { event: { ...event, id: 'blocked-log' } })
+    await invoke('reportMetric', { sample: { ...sample, value: 999 } })
+    assert.equal(await invoke('setPreference', { enabled: true }), true)
+    assert.equal(await invoke('enabled', {}), true)
+    await invoke('report', { event })
+    await invoke('reportMetric', { sample })
     let timeout: ReturnType<typeof setTimeout> | undefined
     try {
       await Promise.race([delivered.promise, new Promise<never>((_resolve, reject) => {
