@@ -37,6 +37,7 @@ describe('collaboration graph projection', () => {
     try {
       await act(async () => root.render(createElement(Test)))
       await act(async () => surface.startDrag(null, original[0], [original[0]]))
+      expect(surface.gesturePending).toBe(true)
       await act(async () => surface.onNodesChange([{ id: 'n', type: 'position', position: { x: 9, y: 13 }, dragging: true }]))
       expect(surface.nodes[0].position).toEqual({ x: 0, y: 0 })
       expect(setNodes).not.toHaveBeenCalled()
@@ -45,9 +46,11 @@ describe('collaboration graph projection', () => {
       expect(original[0].position).toEqual({ x: 0, y: 0 })
       await act(async () => surface.stopDrag(null, original[0], [original[0]]))
       expect(finish).toHaveBeenCalledWith({ type: 'move', positions: [{ id: 'n', x: 9, y: 13 }] })
+      expect(surface.gesturePending).toBe(true)
       await act(async () => window.dispatchEvent(new Event('blur')))
       expect(cancel).not.toHaveBeenCalled()
       await act(async () => commit())
+      expect(surface.gesturePending).toBe(false)
       expect(surface.nodes[0].position).toEqual({ x: 0, y: 0 })
       expect(setNodes).not.toHaveBeenCalled()
     } finally {

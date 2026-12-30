@@ -237,6 +237,8 @@ export function createCollaboration(api: CanvasCollaborationApi, connector: Canv
     }
     viewState = {
       takeoverAvailable: !busy && caughtUp && permitted() && current.edit === 'takeover-required',
+      takeoverEpoch: current.takeoverEpoch ?? undefined,
+      backupPermitted: !projected.isOwner && projected.permissions.canBackup === true,
       backupAvailable:
         !!copies &&
         !current.snapshot?.isOwner &&
@@ -600,7 +602,7 @@ export function createCollaboration(api: CanvasCollaborationApi, connector: Canv
         catch (error) { if (!expired(error)) throw error }
       } else if (edit) {
         session = takeover ? await sessions.takeOver() : await sessions.open()
-        if (!session) message = '同一账号已在其他端编辑，请先在该端结束编辑'
+        if (!session) message = '同一账号已在其他端编辑，可从「协作」选择「在此页面继续编辑」'
       }
       if (stopped || generation !== serial) {
         if (stopped && session)
@@ -702,13 +704,15 @@ export function createCollaboration(api: CanvasCollaborationApi, connector: Canv
     void exclusive(() => selection.clear()).catch(disconnectCurrent())
   }
 
-  async function ensureEditor() {
+  async function ensureEditor(creating = false) {
     assertLive()
     if (!ready()) throw new CollaborationError('READ_ONLY', '请等待协同连接恢复')
     if (!canEdit()) throw new CollaborationError('READ_ONLY', '尚未确认权限或上次保存结果')
     if (!state().session) await connect(true)
     assertLive()
     const identity = state().session
+    if (!identity && creating && state().edit === 'takeover-required')
+      throw new CollaborationError('TAKEOVER_REQUIRED', message ?? '同一账号已在其他端编辑')
     if (!identity || !canEdit()) throw new CollaborationError('READ_ONLY', message ?? '未取得编辑会话')
     return identity
   }
@@ -854,7 +858,7 @@ export function createCollaboration(api: CanvasCollaborationApi, connector: Canv
         verify()
         if (edited) await drainDraft(edited)
         draftBusy()
-        const identity = await ensureEditor()
+        const identity = await ensureEditor(action?.type === 'create' || action?.type === 'createTool')
         verify()
         // Only advance the revision of a text draft confirmed by this runtime.
         if (projected.collaborationVersion !== expectedVersion &&

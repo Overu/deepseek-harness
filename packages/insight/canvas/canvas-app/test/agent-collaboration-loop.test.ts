@@ -6,6 +6,9 @@ import { createRoot } from 'react-dom/client'
 import { nodeOperationsFor } from '@/store/nodeOperations'
 import { NativeCollaborationControls } from '../src/collaboration/NativeCollaborationControls'
 import { CanvasCopies } from '../src/collaboration/copies'
+import { addSharedNode } from '../src/collaboration/addSharedNode'
+import * as binding from '../src/canvas-service-binding'
+import { toast } from 'sonner'
 
 const legacy = vi.hoisted(() => ({
   graph: vi.fn(), models: vi.fn(), modelPermission: vi.fn(), tools: vi.fn(), update: vi.fn(),
@@ -1359,9 +1362,9 @@ describe('shared collaboration with the sidebar closed', () => {
     } finally { service.dispose(); vi.unstubAllEnvs() }
   })
 
-  it('runs the registered legacy Host tools against the resident service and the original conversation', async () => {
+  it.each(['1', '2'])('runs registered Host tools in the original conversation for owner or invited editor %s', async (actor) => {
     const server = createServer()
-    const service = createCanvasServiceRuntime(server.connector('1'))
+    const service = createCanvasServiceRuntime(server.connector(actor))
     const definitions = new Map<string, { execute(input: object, context: object): Promise<string> }>()
     const ctx = {
       tools: { register(tool: { name: string; execute(input: object, context: object): Promise<string> }) {
@@ -1428,6 +1431,48 @@ describe('shared collaboration with the sidebar closed', () => {
       expect(server.committed()).toBe(3)
       expect(legacy.graph).not.toHaveBeenCalled(); expect(legacy.update).not.toHaveBeenCalled()
     } finally { service.dispose() }
+  })
+
+  it.each(['current', 'changed', 'detached'])('offers one manual creation after explicit takeover (%s)', async (scenario) => {
+    const server = createServer()
+    const connector = server.connector('1')
+    const api = connector.createCanvasApi(canvasId)
+    const createSession = vi.fn(async (input: Parameters<typeof api.createSession>[0]) => {
+      if (!input.takeover) throw new CollaborationError('TAKEOVER_REQUIRED', '已占用', { currentSessionEpoch: '12' })
+      return api.createSession(input)
+    })
+    const context = createCanvasContext(canvasId, undefined, { ...connector, createCanvasApi: () => ({ ...api, createSession }) })
+    context.setOwnership('active')
+    const warning = vi.spyOn(toast, 'warning').mockReturnValue(1)
+    const active = vi.spyOn(binding, 'getCanvasViewBinding')
+    const select = vi.fn()
+    try {
+      await context.initialize('read')
+      const view = context.collaboration!.view
+      active.mockReturnValue({ collaboration: view } as binding.CanvasViewBinding)
+      await addSharedNode(view, { type: 'create', nodeType: 'text', position: { x: 5, y: 7 } }, select)
+      expect(server.committed()).toBe(0)
+      expect(createSession).toHaveBeenCalledOnce()
+      const action = warning.mock.calls.at(-1)?.[1]?.action
+      if (!action || !('onClick' in action)) throw new Error('Missing takeover action')
+      if (scenario === 'changed') vi.spyOn(view.graph!, 'version').mockReturnValue('9999')
+      if (scenario === 'detached') active.mockReturnValue(undefined)
+      const click = action.onClick
+      click({} as React.MouseEvent<HTMLButtonElement>)
+      click({} as React.MouseEvent<HTMLButtonElement>)
+      if (scenario === 'current') {
+        await vi.waitFor(() => expect(select).toHaveBeenCalledOnce())
+        expect(createSession.mock.calls[1]?.[0]).toMatchObject({ takeover: true, expectedSessionEpoch: '12' })
+        expect(server.committed()).toBe(1)
+      } else {
+        expect(createSession).toHaveBeenCalledOnce()
+        expect(select).not.toHaveBeenCalled()
+      }
+    } finally {
+      warning.mockRestore()
+      active.mockRestore()
+      context.dispose()
+    }
   })
 
   it('uses the observed epoch only on explicit takeover and never on a normal refresh', async () => {
@@ -2808,6 +2853,22 @@ describe('shared groups, selections and tool nodes', () => {
       expect(f.server.editorProject).toHaveBeenCalledTimes(2)
     } finally { f.dispose() }
   })
+  it('saves video editing mode changes without blocking the canvas', async () => {
+    legacy.tools.mockResolvedValue({ code: 'SUCCESS', data: [{ tool_key: 'videoProcessTool', visible: 1, enabled: 1 }] })
+    const f = await pair()
+    try {
+      const [id] = await f.one.graph!.apply({ type: 'createTool', nodeType: 'videoProcessTool', position: { x: 4, y: 2 } })
+      await f.one.select(id)
+      const params = { algorithmTaskType: 'async_video_editing_create', modelId: 'seedance-2.5',
+        resolution: '720p', duration: -1, prompt: '编辑', aspectRatio: 'auto' }
+      nodeOperationsFor(f.one).change(id, { tool: params })
+      await f.one.graph!.flushParameters!(id)
+      expect(f.peer.store.getState().nodes.find(node => node.id === id)?.data.params).toMatchObject(params)
+      expect(f.one.getState().canEdit).toBe(true)
+      expect(f.one.getState().parameterDraft).toBeUndefined()
+    } finally { f.dispose() }
+  })
+
   it('keeps active tool edits distinct from idle heartbeats and a later grant on the same node', async () => {
     legacy.tools.mockResolvedValue({ code: 'SUCCESS', data: [{ tool_key: 'videoProcessTool', visible: 1, enabled: 1 }] })
     vi.useFakeTimers()

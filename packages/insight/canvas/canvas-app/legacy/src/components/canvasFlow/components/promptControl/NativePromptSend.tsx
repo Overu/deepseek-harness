@@ -86,10 +86,10 @@ function SharedPromptSend({ view, node, canvasId, id, isExcute, allowSend, quote
     state.connected &&
     state.synchronized &&
     state.canExecute === true &&
-    !state.hasDraft && !state.saving && !state.nativePending && !state.conflict && state.occupancy.get(id)?.owned !== false
+    !state.hasDraft && !state.saving && !state.nativePending && !state.conflict
   const price = useQuery({
     queryKey: ['canvas-node-quote', canvasId, state.actorUserId, id, version],
-    queryFn: available ? () => view.generation!.quote([id]) : skipToken, enabled: available, retry: false,
+    queryFn: available ? () => view.generation!.estimate(id) : skipToken, enabled: available, retry: false,
     staleTime: 0, gcTime: 30_000, refetchOnWindowFocus: false,
   })
   const quote = available && !price.isError && price.data?.canvas_version === version ? price.data : undefined
@@ -100,17 +100,18 @@ function SharedPromptSend({ view, node, canvasId, id, isExcute, allowSend, quote
       {quote?.discount_applied && <div className='text-[color:hsl(var(--sidebar-primary-foreground))]'>/<s>{quote.original_points}</s></div>}
     </>}
   </div>
-  return <CollaborationRunControls view={view} node={node} beforeQuote={async () => {
-    flushPrompt()
-    await flushNativeEdits(view, id)
-  }}
-  renderTrigger={(enabled, busy, quote) => <SendButton
-    isExcute={isExcute || busy}
-    allowSend={allowSend && enabled && !busy}
-    caculatePoint={0}
-    collaborationPrice={pointLabel}
-    onClick={quote}
-    disabledReason={disabledReason}
-  />}
+  return <CollaborationRunControls view={view} node={node} displayedQuote={quote}
+    refreshPrice={() => void price.refetch()} beforeQuote={async () => {
+      flushPrompt()
+      await flushNativeEdits(view, id)
+    }}
+    renderTrigger={(enabled, busy, quote) => <SendButton
+      isExcute={isExcute || busy}
+      allowSend={allowSend && enabled && !busy && !price.isFetching}
+      caculatePoint={0}
+      collaborationPrice={pointLabel}
+      onClick={quote}
+      disabledReason={disabledReason}
+    />}
   />
 }

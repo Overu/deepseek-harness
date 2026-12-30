@@ -50,6 +50,7 @@ function SharedTool({ view, source }: { view: CollaborationView; source: Node })
   const [preview, setPreview] = useState<string>()
   const alone = useFlowStore(s => !s.nodes.some(n => n.id !== id && n.selected))
   const selected = !!source.selected && alone
+  const heldByOther = state.occupancy?.get(id)?.owned === false
   const saving = state.nativePending === id
   useEffect(() => { if (!saving) setPending(undefined) }, [saving])
   const node = { ...(saving && pending ? toolDraft(source, pending) : source), selected }
@@ -87,7 +88,7 @@ function SharedTool({ view, source }: { view: CollaborationView; source: Node })
     }}
     style={board ? undefined : { width: node.width ?? 400, height: node.height ?? 400 }}>
     {(setting.handlersMap[type as keyof typeof setting.handlersMap] ?? []).map(port => <LimitHandler key={port.id} {...port} />)}
-    {board ? <CollaborativeStoryboardTool {...props} /> :
+    {board ? <CollaborativeStoryboardTool {...props} heldByOther={heldByOther} /> :
       type === 'imageLayoutTool' ? <CollaborativeImageLayer {...props} editorRef={layerEditor} /> :
         type === 'videoClipTool' ? <CollaborativeVideoClip {...props} /> :
           isNativeMediaTool(type) ? <NativeMediaTools {...props} /> :
@@ -104,7 +105,7 @@ function SharedTool({ view, source }: { view: CollaborationView; source: Node })
         {view.editors && (pendingTask || status === 'running') && <button type="button" className="rounded px-2 hover:bg-white/15"
           onClick={() => void view.editors!.refreshTasks().catch(report)}>查询原任务</button>}
       </div>}
-    <NodeToolbar nodeId={id} isVisible={selected && !focus} position={Position.Top} offset={board ? 96 : 36}>
+    <NodeToolbar nodeId={id} isVisible={selected && !focus && !heldByOther} position={Position.Top} offset={board ? 96 : 36}>
       <NodeOperation nodeId={id} type={type} url={value} status={status} onCopy={handleCopy} onDelete={handleDelete}
         showUpload={false} />
     </NodeToolbar>

@@ -196,3 +196,14 @@ it('waits for the canvas result before confirming export to the baseline editor'
   pending.reject(new Error('画布写入失败'))
   await expect(output).rejects.toThrow('画布写入失败')
 })
+
+
+it('accepts service createTime and updateTime fields without replacing the project', async () => {
+  const s = session()
+  const document = { schemaVersion: 1, metadata: { name: '已有工程' },
+    settings: { fps: 30, canvasWidth: 1920, canvasHeight: 1080 }, currentSceneId: 'scene', clips: [],
+    scenes: [{ id: 'scene', name: '主场景', tracks: { main: { id: 'main', elements: [] }, overlay: [], audio: [] } }] }
+  vi.mocked(s.getProject).mockResolvedValue({ canvasId: '1', nodeId: 'editor', createTime: 'created', updateTime: 'updated', document, mediaRefs: [] })
+  await expect(createVideoEditorBridge(s, () => true).getProject({ canvasId: '1', nodeId: 'editor' }))
+    .resolves.toMatchObject({ createdAt: 'created', updatedAt: 'updated', document })
+})

@@ -118,3 +118,24 @@ it.each(['skipped', 'blocked', 'interrupted', 'FAILED'])('settles a partial work
   await f.view.refresh()
   expect(f.service.displays()[0]).toMatchObject({ nodeIds: ['a', 'b'], groupId: 'g', phase: 'partial' })
 })
+
+it('estimates a locked node without granting permission to submit the displayed quote', async () => {
+  const f = fixture()
+  f.state.leases.a = { nodeId: 'a', holderSessionId: 'other', holderUserId: '3', lockEpoch: '1', expiresAt: 'later' }
+  const displayed = await f.view.estimate('a')
+  expect(displayed.discounted_points).toBe(5)
+  expect(f.request).toHaveBeenCalledWith(expect.stringContaining('quote=true'), { expectedCanvasVersion: '8', targetNodeIds: ['a'], executeStrategy: 'single' })
+  await expect(f.view.submit(['a'], displayed)).rejects.toMatchObject({ code: 'VERSION_CONFLICT' })
+  await expect(f.view.quote(['a'])).rejects.toMatchObject({ code: 'NODE_LOCKED' })
+  expect(f.reserve).not.toHaveBeenCalled()
+})
+
+it('rejects an estimate when the confirmed version changes before the response', async () => {
+  const f = fixture()
+  let finish!: (value: RunQuote) => void
+  f.request.mockImplementationOnce(() => new Promise<RunQuote>((resolve) => { finish = resolve }))
+  const pending = f.view.estimate('a')
+  f.state.snapshot!.collaborationVersion = '9'
+  finish(quote)
+  await expect(pending).rejects.toMatchObject({ code: 'VERSION_CONFLICT' })
+})

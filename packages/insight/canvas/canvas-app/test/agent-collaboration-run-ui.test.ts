@@ -47,27 +47,27 @@ beforeEach(async () => {
 })
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals() })
 
-it('shows the owner charge and member quota and submits only after confirmation', async () => {
+it('saves the draft, obtains a fresh quote and submits once without a second click', async () => {
+  const beforeQuote = vi.fn(async () => {})
+  await act(async () => root.render(createElement(CollaborationRunControls, { view, node, beforeQuote, displayedQuote: quote })))
   await act(async () => button('生成').click())
+  expect(beforeQuote).toHaveBeenCalledBefore(actions.quote)
   expect(actions.quote).toHaveBeenCalledWith(['n'])
-  expect(actions.submit).not.toHaveBeenCalled()
-  expect(container.textContent).toContain('画布拥有者')
-  expect(container.textContent).toContain('成员剩余额度 30 赛点')
-  expect(container.textContent).toContain('5 赛点')
-  await act(async () => button('确认使用').click())
   expect(actions.submit).toHaveBeenCalledExactlyOnceWith(['n'], quote)
   expect(container.querySelector('[role=dialog]')).toBeNull()
 })
 
-it('does not submit a quote after a remote version change or lost permission', async () => {
+it.each([{ discounted_points: 6 }, { billing_account_id: '10' }])('stops on a higher price or changed payer %#', async (change) => {
+  const updated = { ...quote, ...change }
+  const refreshPrice = vi.fn(() => root.render(createElement(CollaborationRunControls, { view, node, displayedQuote: updated })))
+  await act(async () => root.render(createElement(CollaborationRunControls, { view, node, displayedQuote: quote, refreshPrice })))
+  actions.quote.mockResolvedValue(updated)
   await act(async () => button('生成').click())
-  version = '5'
-  state = { ...state, canExecute: false }
-  await act(async () => notify())
-  expect(button('确认使用').disabled).toBe(true)
-  expect(container.textContent).toContain('画布有更新')
-  await act(async () => button('确认使用').click())
+  expect(container.textContent).toContain('生成费用或付款账号已变化')
   expect(actions.submit).not.toHaveBeenCalled()
+  expect(refreshPrice).toHaveBeenCalledTimes(1)
+  await act(async () => button('生成').click())
+  expect(actions.submit).toHaveBeenCalledExactlyOnceWith(['n'], updated)
 })
 
 it('rejects a delayed quote after the remote canvas changes and prevents duplicate quote requests', async () => {
@@ -104,11 +104,11 @@ it('keeps an unconfirmed task visible and allows checking the original task', as
   expect(actions.submit).not.toHaveBeenCalled()
 })
 
-it('reports a refused quote without allowing confirmation', async () => {
+it('reports a refused quote without submitting', async () => {
   actions.quote.mockResolvedValue({ ...quote, can_submit: false, block_reason: 'MEMBER_QUOTA_EXCEEDED' })
   await act(async () => button('生成').click())
   expect(container.textContent).toContain('当前成员额度不足')
-  expect(button('确认使用').disabled).toBe(true)
+  expect(container.querySelector('[role=dialog]')).toBeNull()
   expect(actions.submit).not.toHaveBeenCalled()
 })
 
@@ -117,12 +117,12 @@ it('hides generation for an uploaded asset', async () => {
   expect(container.querySelector('button')).toBeNull()
 })
 
-it('requires a fresh quote after reconnect even when the canvas version did not change', async () => {
+it('does not submit when execution permission is lost during pricing', async () => {
+  actions.quote.mockImplementation(async () => {
+    state = { ...state, canExecute: false }
+    notify()
+    return quote
+  })
   await act(async () => button('生成').click())
-  for (const connected of [false, true]) {
-    state = { ...state, connected }
-    await act(async () => notify())
-  }
-  expect(button('确认使用').disabled).toBe(true)
   expect(actions.submit).not.toHaveBeenCalled()
 })

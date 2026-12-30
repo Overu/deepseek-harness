@@ -535,20 +535,27 @@ test('a text run completes through the existing Job without registering a media 
   assert.equal(f.invocations.length, 1)
 })
 
-test('a paid shared canvas asks about owner charges before starting a Job, including legacy callers', async () => {
+test('paid shared generation uses the normal volume limit for single and batch calls', async () => {
   const quote = { points: 6, originalPoints: 9, shared: true, remainingQuota: 20 }
-  const f = fixture({ quote, ask: ({ questions }) => {
+  const single = fixture({ quote, noQuestions: true })
+  assert.equal((await single.runOriginal(args)).status, 'submitted')
+  assert.equal(single.invocations.length, 1)
+  const batch = fixture({ quote })
+  assert.equal((await batch.run({ canvasId, nodeIds: ['target', 'b'], expectedVersion: '12' })).status, 'submitted')
+  assert.equal(batch.trace.includes('human-confirm'), false)
+  assert.equal(batch.invocations.length, 1)
+})
+
+test('a large shared batch still asks once and reports the owner charge before submission', async () => {
+  const quote = { points: 6, originalPoints: 9, shared: true, remainingQuota: 20 }
+  const f = fixture({ quote, generation: { images: 16, videos: 0 }, ask: ({ questions }) => {
+    assert.equal(questions[0].header, '确认生成数量')
     assert.match(questions[0].question, /画布拥有者.*最多 12 赛点.*剩余额度为 20/)
     return { answers: [{ id: questions[0].id, selected: ['暂不生成'] }] }
   } })
   const denied = await f.run({ canvasId, nodeIds: ['target', 'b'], expectedVersion: '12' })
   assert.equal(denied.error.code, 'CONFIRMATION_DECLINED')
+  assert.equal(f.trace.filter(item => item === 'human-confirm').length, 1)
   assert.equal(f.jobRecords.length, 0)
   assert.equal(f.invocations.length, 0)
-  const single = fixture({ quote })
-  assert.equal((await single.runOriginal(args)).status, 'submitted')
-  assert.ok(single.trace.indexOf('human-confirm') >= 0 && single.trace.indexOf('human-confirm') < single.trace.indexOf('invoke'))
-  const missing = fixture({ quote, noQuestions: true })
-  assert.equal((await missing.runOriginal(args)).error.code, 'CONFIRMATION_UNAVAILABLE')
-  assert.equal(missing.invocations.length, 0)
 })

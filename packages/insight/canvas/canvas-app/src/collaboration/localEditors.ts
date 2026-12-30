@@ -12,9 +12,22 @@ import { registerMaterial } from './uploads'
 import type { ToolLease } from './specialty'
 import { CanvasAgentError } from '../../../src/shared/canvas-agent-protocol'
 import { createEditorExportMarker } from './editorExportMarker'
+import { UploadError } from '../../../src/shared/upload/errors'
 
-function exporter(lease: ToolLease) {
-  const { canvasId, actorUserId, ownerUserId } = lease.snapshot()
+/** Editor operations backed by either shared leases or the personal canvas write queue. */
+export type LocalEditorLease = Pick<ToolLease, 'id' | 'environment' | 'recordActivity' | 'project' | 'snapshot' | 'catalog' | 'assertActive' | 'assertExport' | 'subscribe' | 'commit'>
+
+/** Whether a failed upload can have stored an object.
+ * @param error - The upload or credential failure.
+ * @returns False only when file validation, credentials or storage authorization rejected the upload.
+ */
+export function editorUploadUncertain(error: unknown): boolean {
+  return !(error instanceof UploadError) || !['INVALID_FILE', 'USER_NOT_READY', 'STS_REQUEST_FAILED',
+    'INVALID_STS_RESPONSE', 'STS_EXPIRED', 'OSS_AUTH_FAILED'].includes(error.code)
+}
+
+function exporter(lease: LocalEditorLease) {
+  const { canvasId, actorUserId, ownerUserId, writeProtocol } = lease.snapshot()
   const check = () => { lease.assertExport(); return true }
   return {
     async upload(file: File) {
@@ -24,13 +37,13 @@ function exporter(lease: ToolLease) {
         try { check() } catch (error) { controller.abort(error) }
       })
       try {
-        const result = await uploadFile(file, { actorUserId, canvasId, canvasOwnerId: ownerUserId, strategy: 'auto', signal: controller.signal })
+        const result = await uploadFile(file, { actorUserId, actorEnvironment: lease.environment, ...(writeProtocol === 'COLLAB' ? { canvasId, canvasOwnerId: ownerUserId } : {}), strategy: 'auto', signal: controller.signal })
         validateCanvasMaterialUrl(result.url)
         return result
       } finally { dispose() }
     },
     register(id: string, kind: 'audio' | 'video' | 'image', upload: { url: string; duration?: number }, tool: 'directorDeskTool' | 'videoEditorTool') {
-      return registerMaterial(canvasId, actorUserId, id, kind, upload, check, undefined, tool)
+      return registerMaterial(canvasId, actorUserId, id, kind, upload, check, undefined, tool, writeProtocol === 'COLLAB', lease.environment)
     },
   }
 }
@@ -110,10 +123,14 @@ function isUncertain(error: unknown) {
   return !(error instanceof CollaborationError) || error.retryable ||
     ['UPLOAD_PAUSED', 'INVALID_PROTOCOL', 'SUBMISSION_UNKNOWN', 'REQUEST_RESULT_UNKNOWN', 'COMMAND_RESULT_UNKNOWN'].includes(error.code)
 }
+const projectContent = (value: unknown) => JSON.stringify(value, (_key, item: unknown) =>
+  item && typeof item === 'object' && !Array.isArray(item)
+    ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b))) : item)
+
 function newPending(key: string, kind: PendingExport['kind']): PendingExport {
   return { key, kind, id: crypto.randomUUID(), edgeId: crypto.randomUUID(), time: new Date().toISOString() }
 }
-function confirmed(lease: ToolLease, nodeId: string, entry: PendingExport, edgeId: string): boolean {
+function confirmed(lease: LocalEditorLease, nodeId: string, entry: PendingExport, edgeId: string): boolean {
   const snapshot = lease.snapshot()
   const nodes = [...snapshot.graph.nodes, ...snapshot.graph.virtualNodes ?? []]
   const edges = [...snapshot.graph.edges, ...snapshot.graph.virtualEdges ?? []]
@@ -128,7 +145,7 @@ function confirmed(lease: ToolLease, nodeId: string, entry: PendingExport, edgeI
 }
 
 /** Bind a video editor project and its exported output to one selected tool. */
-export function createVideoEditorSession(lease: ToolLease, storage: Storage = window.localStorage): VideoEditorSession {
+export function createVideoEditorSession(lease: LocalEditorLease, storage: Storage = window.localStorage): VideoEditorSession {
   const { id: nodeId, assertActive, subscribe, snapshot, project } = lease
   const { canvasId, actorUserId, isOwner } = snapshot()
   const outputs = exporter(lease)
@@ -136,17 +153,25 @@ export function createVideoEditorSession(lease: ToolLease, storage: Storage = wi
   const pending = new Map<string, PendingExport>()
   const byUrl = new Map<string, PendingExport>()
   const hash = hashTogether()
-  let uncertain = false
+  let uncertain: { document: unknown; mediaRefs: unknown[] } | undefined
   return {
     exportRecovery: marker,
     canvasId, actorUserId, environment: lease.environment, isOwner, nodeId, assertActive, recordActivity: lease.recordActivity, subscribe,
     initialMedia: videoEditorInputs(snapshot(), nodeId),
     getProject: project.read,
     async saveProject({ document, mediaRefs }) {
-      if (uncertain) throw new CollaborationError('COMMAND_RESULT_UNKNOWN', '工程保存结果尚未确认，请重新打开剪辑器核对')
+      if (uncertain) {
+        const saved = await project.read()
+        if (!saved || typeof saved !== 'object' || !('document' in saved) || !('mediaRefs' in saved) ||
+            projectContent({ document: saved.document, mediaRefs: saved.mediaRefs }) !== projectContent(uncertain))
+          throw new CollaborationError('COMMAND_RESULT_UNKNOWN', '工程保存结果尚未确认，请重新打开剪辑器核对')
+        uncertain = undefined
+        if (projectContent({ document, mediaRefs }) === projectContent({
+          document: saved.document, mediaRefs: saved.mediaRefs })) return saved
+      }
       try { return await project.write(document, mediaRefs) }
       catch (error) {
-        if (!(error instanceof CollaborationError) || error.retryable) uncertain = true
+        if (isUncertain(error)) uncertain = { document, mediaRefs }
         throw error
       }
     },
@@ -181,7 +206,13 @@ export function createVideoEditorSession(lease: ToolLease, storage: Storage = wi
           target.upload = result
           byUrl.set(result.url, target)
           return result
-        }).catch((error) => { if (!target.upload) target.uploadUnknown = true; throw error })
+        }).catch((error) => {
+          if (!target.upload) {
+            target.uploadUnknown = editorUploadUncertain(error)
+            if (!target.uploadUnknown) marker.finish({ node: target.id, edge: target.edgeId, kind: target.kind })
+          }
+          throw error
+        })
           .finally(() => { target.uploading = undefined })
       }
       const upload = entry.uploading
@@ -237,7 +268,7 @@ export function createVideoEditorSession(lease: ToolLease, storage: Storage = wi
 }
 
 /** Save scene changes and publish a registered export in one graph transaction. */
-export function createDirectorSession(lease: ToolLease, storage: Storage = window.localStorage): DirectorDeskSession {
+export function createDirectorSession(lease: LocalEditorLease, storage: Storage = window.localStorage): DirectorDeskSession {
   const { id: nodeId, assertActive, snapshot } = lease
   const { canvasId, graph } = snapshot()
   const params = graph.nodes.find(node => node.id === nodeId)?.data.params
@@ -292,7 +323,11 @@ export function createDirectorSession(lease: ToolLease, storage: Storage = windo
         if (!target.upload) {
           await marker.begin({ node: target.id, edge: `director-export-${nodeId}-${target.id}`, kind: target.kind })
           try { target.upload = await outputs.upload(file) }
-          catch (error) { target.uploadUnknown = true; throw error }
+          catch (error) {
+            target.uploadUnknown = editorUploadUncertain(error)
+            if (!target.uploadUnknown) marker.finish({ node: target.id, edge: `director-export-${nodeId}-${target.id}`, kind: target.kind })
+            throw error
+          }
         }
         lease.assertExport()
         if (target.registrationUnknown) throw new CollaborationError('ASSET_RESULT_UNKNOWN', '素材登记结果未确认，请在素材库核对')
@@ -301,11 +336,13 @@ export function createDirectorSession(lease: ToolLease, storage: Storage = windo
           catch (error) { target.registrationUnknown = isUncertain(error); throw error }
         }
         lease.assertExport()
-        if (!target.asset.localExportReceipt || !/^[A-Za-z0-9_-]{43}$/.test(target.asset.localExportReceipt))
+        const current = snapshot()
+        const receipt = target.asset.localExportReceipt
+        if (current.writeProtocol === 'COLLAB' && (!receipt || !/^[A-Za-z0-9_-]{43}$/.test(receipt)))
           throw new CollaborationError('INVALID_PROTOCOL', '导演台产物保存凭证无效，请检查素材库')
-        const operations = planDirectorExport(snapshot(), nodeId, {
+        const operations = planDirectorExport(current, nodeId, {
           id: target.id, kind, url: target.upload.url, ...target.dimensions, mimeType: file.type, exportedAt: target.time,
-          localExportReceipt: target.asset.localExportReceipt,
+          ...(current.writeProtocol === 'COLLAB' && { localExportReceipt: receipt }),
         }, target.project, lease.catalog())
         try {
           await lease.commit(operations)

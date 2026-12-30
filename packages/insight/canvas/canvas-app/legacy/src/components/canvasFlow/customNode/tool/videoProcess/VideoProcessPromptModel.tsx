@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useState } from 'react'
+import { memo, useCallback, useMemo, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { Textarea } from '@/components/ui/textarea'
 import InputParams from '../../../components/promptControl/InputParams'
@@ -35,6 +35,7 @@ interface VideoProcessPromptModelProps {
   onSend: () => void
   caculatePoint: number
   pointLoading?: boolean
+  collaborationPrice?: ReactNode
   quoteBeforeSend?: boolean
   allowSend: boolean
   disabledReason?: string
@@ -51,6 +52,7 @@ const VideoProcessPromptModel = ({
   onSend,
   caculatePoint,
   pointLoading = false,
+  collaborationPrice,
   quoteBeforeSend = false,
   allowSend,
   disabledReason,
@@ -165,6 +167,7 @@ const VideoProcessPromptModel = ({
           allowSend={canSend}
           caculatePoint={caculatePoint}
           pointLoading={pointLoading}
+          collaborationPrice={collaborationPrice}
           quoteBeforeSend={quoteBeforeSend}
           onClick={() => {
             if (!isExcute && canSend) {

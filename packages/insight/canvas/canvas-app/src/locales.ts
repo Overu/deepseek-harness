@@ -62,3 +62,12 @@ export const canvasBackupCopy = {
   source: (name: string, version: string) => `备份：${name} · 版本 ${version}`,
   target: (id: string) => ` 副本画布编号 ${id}`,
 } as const
+
+/** Project-save recovery actions shared by the desktop editor controls. */
+export const canvasEditorCopy = {
+  saveFailedTitle: '剪辑工程未保存',
+  saveFailedDescription: '剪辑工程尚未保存到云端。可以返回编辑器重试，或保留本地草稿后关闭。',
+  returnToEditor: '返回编辑器',
+  retainDraftAndClose: '保留草稿并关闭',
+  draftUnavailable: '本地草稿尚未保存，请返回编辑器核对素材后重试',
+} as const

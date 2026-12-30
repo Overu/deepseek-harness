@@ -5,7 +5,7 @@ import { expect, it, vi } from 'vitest'
 
 const f = vi.hoisted(() => ({
   nodes: [{ id: 'tool', type: 'textRedrawTool', selected: true, position: { x: 0, y: 0 }, data: { title: '重绘', params: {}, taskInfo: { status: 'running' } } }],
-  state: { status: 'ready', connected: true, locked: true, canEdit: true, canExecute: true, selectedId: 'tool', occupancy: new Map(), pendingTools: new Set(['tool']) },
+  state: { status: 'ready', connected: true, locked: true, canEdit: true, canExecute: true, selectedId: 'tool', occupancy: new Map<string, { userId: string; owned: boolean }>(), pendingTools: new Set(['tool']) },
   refresh: vi.fn(async () => {}),
 }))
 vi.mock('@xyflow/react', () => ({ NodeToolbar: ({ children, isVisible }: { children: ReactNode; isVisible: boolean }) => isVisible ? createElement('div', { 'data-top-toolbar': true }, children) : null,
@@ -41,6 +41,13 @@ it('keeps task recovery inside the node and hides the single-node toolbar on mul
       ...f.nodes[0], type: 'imageLayoutTool', data: { ...f.nodes[0].data, value: 'https://example.test/image.png' },
     })))
     expect(container.querySelector('[data-top-toolbar]')?.textContent).toBe('删除')
+    f.state.occupancy.set('tool', { userId: '2', owned: false })
+    await act(async () => root.render(createElement(AdvancedToolNode, { ...f.nodes[0] })))
+    expect(container.querySelector('[data-top-toolbar]')).toBeNull()
+    f.state.occupancy.clear()
+    await act(async () => root.render(createElement(AdvancedToolNode, {
+      ...f.nodes[0], type: 'imageLayoutTool', data: { ...f.nodes[0].data, value: 'https://example.test/image.png' },
+    })))
     await act(async () => container.firstElementChild!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })))
     expect(container.querySelector('[role=dialog]')?.textContent).toBe('预览')
     await act(async () => [...container.querySelectorAll('button')].find(button => button.textContent === '查询原任务')!.click())

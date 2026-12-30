@@ -56,7 +56,7 @@ const event = (key: string, options: KeyboardEventInit = {}) => new KeyboardEven
 
 beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  fixture.history.mockClear(); fixture.version = '1'; fixture.editable = true
+  fixture.history.mockClear(); fixture.version = '1'; fixture.editable = true; enabled.occupancy.clear()
   fixture.nodes = [{ id: 'a', type: 'text', selected: true, position: { x: 20, y: 30 }, width: 400, height: 400, data: {} }]
   fixture.edges = []
   fixture.apply.mockReset().mockResolvedValue([])
@@ -273,4 +273,14 @@ it('downloads only media in the selected group without writing the graph', async
   await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="下载"]')!.click())
   expect(fixture.zip).toHaveBeenCalledExactlyOnceWith(['a', 'b'].map(filename => ({ filename, url: 'https://example.test/' + filename })))
   expect(fixture.apply).not.toHaveBeenCalled()
+})
+
+it('hides group actions when a selected group is held by another collaborator', async () => {
+  fixture.nodes = [{ ...fixture.nodes[0], type: 'group' }]
+  enabled.occupancy.set('a', { owned: false })
+  await act(async () => root.render(createElement(CollaborationGraphActions)))
+  expect(container.querySelector('[data-position]')).toBeNull()
+  enabled.occupancy.clear()
+  await act(async () => root.render(createElement(CollaborationGraphActions)))
+  expect(container.querySelector('[data-position]')).not.toBeNull()
 })

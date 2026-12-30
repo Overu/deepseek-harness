@@ -18,6 +18,9 @@ import type { VideoEditorSession } from '../../../../../../src/collaboration/vid
 import { DirectorDeskControl } from '../../../../../../src/collaboration/directorDesk/DirectorDeskControl'
 import { loadDirectorDesk } from '../../../../../../src/collaboration/directorDesk/load'
 import { assertDirectorProjectSafe } from '../../../../../../src/collaboration/directorDesk/projectSafety'
+import { createVideoEditorSession, createDirectorSession } from '../../../../../../src/collaboration/localEditors'
+import { CollaborationError } from '../../../../../../src/collaboration/protocol'
+import { createPersonalEditorLease } from '../../../../../../src/collaboration/personalEditorLease'
 import type { DirectorDeskProject, DirectorDeskSession } from '../../../../../../src/collaboration/directorDesk/types'
 
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
@@ -60,18 +63,33 @@ async function personalScope(id: string, type: string) {
   return { binding, canvasId, actor, assertActive, checkAccount }
 }
 
+// The project service omits null map entries. OpenCut represents both unset sizes explicitly.
+function personalTimeline(value: unknown) {
+  if (!object(value) || !object(value.document)) return value
+  const scene = value.document.opencutSerialized
+  if (!object(scene) || !object(scene.settings)) return value
+  const settings = { originalCanvasSize: null, lastCustomCanvasSize: null, ...scene.settings }
+  return { ...value, document: { ...value.document, opencutSerialized: { ...scene, settings } } }
+}
+
 export async function personalVideoSession(id: string, initialMedia: MediaRef[]): Promise<VideoEditorSession> {
   const scope = await personalScope(id, 'videoEditorTool')
   let uncertain = false
   let videoBase: string | undefined
   const saveKey = `dsh:personal-video-save:${JSON.stringify([scope.actor.environment, scope.actor.userId, scope.canvasId, id])}`
-  const content = (value: unknown) => object(value) ? canonical({ document: value.document, mediaRefs: value.mediaRefs }) : undefined
+  const content = (value: unknown) => {
+    const timeline = personalTimeline(value)
+    return object(timeline) ? canonical({ document: timeline.document, mediaRefs: timeline.mediaRefs }) : undefined
+  }
   const read = async () => {
     await scope.checkAccount()
     const response = await request<unknown>('game-ai-editor-center/api/editor-project/get', { canvasId: scope.canvasId, nodeId: id }, { method: 'GET', headers: { 'x-canvas-actor': scope.actor.userId, 'x-canvas-environment': scope.actor.environment } })
     await scope.checkAccount()
     if (!('data' in response) && !('body' in response)) throw new Error('剪辑工程响应无效，请重新打开')
-    const result = response.data ?? response.body ?? null
+    const result = personalTimeline(response.data ?? response.body ?? null)
+    if (result !== null && (!object(result) || String(result.canvasId) !== scope.canvasId || result.nodeId !== id ||
+      !object(result.document) || !Array.isArray(result.mediaRefs)))
+      throw new CollaborationError('INVALID_PROTOCOL', '剪辑工程响应无效，请重新打开')
     const pending = localStorage.getItem(saveKey)
     if (pending !== null) {
       const marker: unknown = JSON.parse(pending)
@@ -82,7 +100,7 @@ export async function personalVideoSession(id: string, initialMedia: MediaRef[])
     videoBase = content(result)
     return result
   }
-  return {
+  const session = {
     canvasId: scope.canvasId,
     nodeId: id,
     actorUserId: scope.actor.userId,
@@ -90,17 +108,29 @@ export async function personalVideoSession(id: string, initialMedia: MediaRef[])
     isOwner: true,
     initialMedia,
     assertActive: () => { scope.assertActive() }, recordActivity: () => { scope.assertActive() },
-    subscribe: listener => scope.binding.store.subscribe(listener),
+    subscribe: (listener: () => void) => scope.binding.store.subscribe(listener),
     getProject: read,
-    async saveProject(input) {
-      if (uncertain) throw new Error('剪辑工程保存结果未确认，请重新打开核对')
+    async saveProject(input: Parameters<VideoEditorSession['saveProject']>[0]) {
+      if (uncertain) {
+        const saved = await read()
+        uncertain = false
+        if (content(saved) === content(input)) return saved
+      }
       await scope.checkAccount()
       try {
         localStorage.setItem(saveKey, JSON.stringify({ before: videoBase, after: content(input) }))
         const response = await request<unknown>('game-ai-editor-center/api/editor-project', { ...input, canvasId: scope.canvasId, nodeId: id }, { method: 'PUT', receiptMode: 'agent', headers: { 'x-canvas-actor': scope.actor.userId, 'x-canvas-environment': scope.actor.environment } })
         await scope.checkAccount()
-        const result = response.data ?? response.body
-        if (!result || content(result) !== content(input)) throw new Error('剪辑工程保存结果无效，请重新打开核对')
+        let result = personalTimeline(response.data ?? response.body)
+        if (!object(result) || !object(result.document) || !Array.isArray(result.mediaRefs)) {
+          const confirmed = await request<unknown>('game-ai-editor-center/api/editor-project/get', { canvasId: scope.canvasId, nodeId: id },
+            { method: 'GET', headers: { 'x-canvas-actor': scope.actor.userId, 'x-canvas-environment': scope.actor.environment } })
+          await scope.checkAccount()
+          result = personalTimeline(confirmed.data ?? confirmed.body)
+        }
+        if (!object(result) || String(result.canvasId) !== scope.canvasId || result.nodeId !== id ||
+          !object(result.document) || !Array.isArray(result.mediaRefs) || content(result) !== content(input))
+          throw new CollaborationError('EDITOR_PROJECT_UNAVAILABLE', '剪辑工程保存结果无效，请重新打开核对')
         localStorage.removeItem(saveKey)
         videoBase = content(result)
         return result
@@ -110,9 +140,11 @@ export async function personalVideoSession(id: string, initialMedia: MediaRef[])
         throw error
       }
     },
-    async upload() { throw new Error('个人画布剪辑导出尚不可用，工程可保存后在协同画布导出') },
-    async attachExport() { throw new Error('个人画布剪辑导出尚不可用') },
   }
+  const exported = createVideoEditorSession(createPersonalEditorLease(scope, id, {
+    read, write: (document, mediaRefs) => session.saveProject({ document: document as Parameters<VideoEditorSession['saveProject']>[0]['document'], mediaRefs: mediaRefs as MediaRef[] }),
+  }))
+  return { ...exported, ...session }
 }
 
 export async function personalDirectorSession(id: string): Promise<DirectorDeskSession> {
@@ -131,7 +163,7 @@ export async function personalDirectorSession(id: string): Promise<DirectorDeskS
     localStorage.removeItem(saveKey)
   }
   let uncertain = false
-  return {
+  const session = {
     canvasId: scope.canvasId, nodeId: id, initialProject: prior == null ? undefined : structuredClone(prior),
     assertActive: () => { scope.assertActive() }, recordActivity: () => { scope.assertActive() },
     async saveProject(project: DirectorDeskProject) {
@@ -140,41 +172,51 @@ export async function personalDirectorSession(id: string): Promise<DirectorDeskS
       await scope.checkAccount()
       const current = scope.assertActive()
       const currentParams = object(current.data.params) ? current.data.params : {}
-      if (canonical(currentParams.directorProject) !== base) throw new Error('导演台工程已变化，请重新打开核对')
-      const nextData = { params: { ...currentParams, directorProject: project } }
+      if (canonical(currentParams.directorProject) !== base) throw new CollaborationError('VERSION_CONFLICT', '导演台工程已变化，请重新打开核对')
       try {
         localStorage.setItem(saveKey, JSON.stringify({ before: base, after: canonical(project) }))
         await scope.binding.store
           .getState()
           .actions.partialUpdate(
             scope.canvasId,
-            { updateNodes: [{ id, data: nextData }] },
+            () => {
+              const queued = scope.assertActive()
+              const queuedParams = object(queued.data.params) ? queued.data.params : {}
+              if (canonical(queuedParams.directorProject) !== base) throw new CollaborationError('VERSION_CONFLICT', '导演台工程已变化，请重新打开核对')
+              return { updateNodes: [{ id, data: { params: { ...queuedParams, directorProject: project } } }] }
+            },
             undefined,
             scope.actor.userId,
             scope.actor.environment,
+            async () => {
+              await scope.checkAccount()
+              const latest = scope.assertActive()
+              const latestParams = object(latest.data.params) ? latest.data.params : {}
+              if (canonical(latestParams.directorProject) !== base) throw new CollaborationError('VERSION_CONFLICT', '导演台工程已变化，请重新打开核对')
+              scope.binding.store
+                .getState()
+                .actions.updateNodeData(
+                  id,
+                  { ...latest.data, params: { ...latestParams, directorProject: project } },
+                  true,
+                  false,
+                )
+              base = canonical(project)
+              localStorage.removeItem(saveKey)
+            },
           )
-        await scope.checkAccount()
-        const latest = scope.assertActive()
-        const latestParams = object(latest.data.params) ? latest.data.params : {}
-        if (canonical(latestParams.directorProject) !== base) throw new Error('导演台工程已变化，请重新打开核对')
-        scope.binding.store
-          .getState()
-          .actions.updateNodeData(
-            id,
-            { ...latest.data, params: { ...latestParams, directorProject: project } },
-            true,
-            false,
-          )
-        base = canonical(project)
-        localStorage.removeItem(saveKey)
       } catch (error) {
         if (object(error) && (error.requestPhase === 'not_sent' || error.requestPhase === 'rejected')) localStorage.removeItem(saveKey)
         else uncertain = true
         throw error
       }
     },
-    async export() { throw new Error('个人画布导演台导出尚不可用，工程可保存后在协同画布导出') },
   }
+  const exported = createDirectorSession(createPersonalEditorLease(scope, id, { read: async () => null, write: async () => null }))
+  return { ...exported, ...session, async export(result, project) {
+    await exported.export(result, project)
+    base = canonical(project)
+  } }
 }
 
 /** Personal editor nodes use the original editor with account-scoped project persistence. */

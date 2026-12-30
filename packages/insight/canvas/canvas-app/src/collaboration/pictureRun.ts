@@ -53,7 +53,7 @@ async function uploadPicture(lease: ToolLease, file: File, verify: () => void) {
   } finally { dispose() }
 }
 
-/** Keep the original source locked while uploading a user-approved, resized layer input. */
+/** Keep the original source locked while uploading a resized layer input. */
 export async function prepareLayer(lease: ToolLease, source: string, file: File): Promise<string> {
   const snapshot = lease.snapshot()
   const edges = snapshot.graph.edges.filter(edge => edge.target === lease.id && edge.targetHandle === 'image_target')

@@ -71,6 +71,8 @@ export interface CollaborationViewState {
   people: CanvasPeopleSnapshot
   occupancy: ReadonlyMap<string, NodeOccupant>
   takeoverAvailable?: boolean
+  takeoverEpoch?: string
+  backupPermitted?: boolean
   backupAvailable?: boolean
   leaveUncertain?: boolean
   canEdit: boolean
@@ -106,6 +108,8 @@ export interface CollaborationView {
   readonly generation?: {
     quoteFormal(action: FormalAction): Promise<RunQuote>
     submitFormal(action: FormalAction, quote: RunQuote): Promise<void>
+    /** Read the confirmed node price without granting permission to submit it. */
+    estimate(id: string): Promise<RunQuote>
     quote(ids: string[], options?: { strategy: 'total'; groupId?: string }): Promise<RunQuote>
     submit(ids: string[], quote: RunQuote): Promise<void>
     refresh(): Promise<void>

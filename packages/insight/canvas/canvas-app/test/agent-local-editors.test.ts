@@ -295,3 +295,29 @@ it('reconciles an unknown video commit only when the exact result and connection
   expect(lease.commit).toHaveBeenCalledTimes(1)
   expect(mocks.register).toHaveBeenCalledTimes(1)
 })
+
+
+it.each(['video', 'director'] as const)('allows a %s export to retry after credentials were rejected before file upload', async (kind) => {
+  const { UploadError } = await import('../../src/shared/upload/errors')
+  mocks.upload.mockRejectedValueOnce(new UploadError('STS_REQUEST_FAILED', '凭证请求失败'))
+  if (kind === 'video') {
+    const editor = createVideoEditorSession(lease)
+    await expect(editor.upload(file())).rejects.toThrow('凭证请求失败')
+    await expect(editor.upload(file())).resolves.toBe('https://example.test/result')
+  } else {
+    const editor = createDirectorSession(lease)
+    await expect(editor.export({ file: png(), kind: 'image' }, project)).rejects.toThrow('凭证请求失败')
+    await expect(editor.export({ file: png(), kind: 'image' }, project)).resolves.toBeUndefined()
+  }
+  expect(mocks.upload).toHaveBeenCalledTimes(2)
+})
+
+it('recovers a lost project save from the authoritative project without sending another write', async () => {
+  const editor = createVideoEditorSession(lease)
+  const content = { document: {} as never, mediaRefs: [] }
+  vi.mocked(lease.project.write).mockRejectedValueOnce(new CollaborationError('TRANSPORT_UNAVAILABLE', '保存回执丢失', {}, true))
+  await expect(editor.saveProject(content)).rejects.toThrow('保存回执丢失')
+  vi.mocked(lease.project.read).mockResolvedValueOnce({ ...content, canvasId: '1', nodeId: 'tool' })
+  await expect(editor.saveProject(content)).resolves.toMatchObject(content)
+  expect(lease.project.write).toHaveBeenCalledOnce()
+})

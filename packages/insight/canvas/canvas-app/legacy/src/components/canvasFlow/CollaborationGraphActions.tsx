@@ -187,6 +187,7 @@ export function CollaborationGraphActions({ onReferenceSelection, onGraphSelecti
   const protectedSelection = selected.some(node => protectedIds.has(node.id))
   const locked = selected.some(node => view.getState().occupancy?.get(node.id)?.owned === false)
   const ids = selected.map(node => node.id)
+  if (locked) return null
   return (
     <NodeToolbar nodeId={ids} isVisible position={Position.Top} align='center' offset={groupNode ? 36 : undefined}>
       <div className={selectionToolbarClass} onDoubleClick={event => event.stopPropagation()}>

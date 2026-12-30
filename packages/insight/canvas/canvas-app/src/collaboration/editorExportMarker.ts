@@ -6,7 +6,7 @@ type Marker = { node: string; edge: string; kind: 'image' | 'audio' | 'video' }
 const pendingError = () => new CollaborationError('COMMAND_RESULT_UNKNOWN', '上次导出尚未确认，请先核对素材库和画布')
 
 /** Record a possible export without retaining an upload address or a material receipt. */
-export function createEditorExportMarker(lease: ToolLease, tool: 'videoEditorTool' | 'directorDeskTool', storage: Storage = window.localStorage) {
+export function createEditorExportMarker(lease: Pick<ToolLease, 'id' | 'environment' | 'snapshot' | 'assertExport'>, tool: 'videoEditorTool' | 'directorDeskTool', storage: Storage = window.localStorage) {
   const snapshot = lease.snapshot()
   const key = 'canvas:editor-export:' + JSON.stringify([lease.environment, snapshot.actorUserId, snapshot.ownerUserId, snapshot.canvasId, lease.id, tool])
   let owned: string | null = null

@@ -146,7 +146,7 @@ export default function DesktopCanvasHeader({ id, name, thumbnailUrl, ready, all
         {collaboration ? <NativeCollaborationControls
           collaboration={collaboration}
           onManage={
-            members || usage
+            members || usage || collaboration.backup
               ? (next) => {
                 setUsageSubject(null); setSection(next)
               }

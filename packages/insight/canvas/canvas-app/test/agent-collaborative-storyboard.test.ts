@@ -191,3 +191,13 @@ it('uses the recoverable tool export session for a storyboard grid', async () =>
   expect(save).toHaveBeenCalledWith(expect.any(File))
   expect(container.textContent).toContain('宫格合成完成')
 })
+
+it('hides storyboard actions while another collaborator holds the node', async () => {
+  await act(async () => root.render(createElement(CollaborativeStoryboardTool,
+    { node: node(), editable: false, heldByOther: true, change })))
+  expect(container.querySelector('[data-collaborative]')).toBeNull()
+  expect(button('编辑单元格')).toBeDefined()
+  await act(async () => root.render(createElement(CollaborativeStoryboardTool,
+    { node: node(), editable: true, heldByOther: false, change })))
+  expect(container.querySelector('[data-collaborative]')).not.toBeNull()
+})

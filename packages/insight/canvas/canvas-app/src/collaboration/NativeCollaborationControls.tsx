@@ -1,6 +1,8 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { toast } from 'sonner'
-import { canvasCollaborationCopy as text } from '../locales'
+import { Archive } from 'lucide-react'
+import { collaborationButtonClass } from './headerStyles'
+import { canvasCollaborationCopy as text, canvasMembersCopy } from '../locales'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../../legacy/src/components/ui/dialog'
 import { DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
 import { CollaborationMenu } from './CollaborationMenu'
@@ -51,7 +53,7 @@ export function NativeCollaborationControls({ collaboration, onManage }: {
   }
   return <>
     {shared && <OnlineMembers people={view.people} actor={view.actorUserId} connected={view.connected} synchronized={view.synchronized} />}
-    <CollaborationMenu shared={shared} owner={view.isOwner} backup={!!collaboration.backup} onSelect={onManage}>
+    <CollaborationMenu shared={shared} owner={view.isOwner} backup={!!collaboration.backup && !view.backupPermitted} onSelect={onManage}>
       {onManage && <DropdownMenuSeparator />}
       <DropdownMenuLabel className="font-normal text-neutral-400">
         {view.connected ? (view.canEdit || view.canDraft ? copy.editable : copy.readOnly) : copy.reconnecting}
@@ -90,6 +92,10 @@ export function NativeCollaborationControls({ collaboration, onManage }: {
       {view.parameterError && <p role="alert" className="max-w-80 whitespace-normal break-words px-2 py-1.5 text-xs text-amber-200">{view.parameterError}</p>}
       {(error || view.message) && <p role="alert" className="max-w-80 whitespace-normal break-words px-2 py-1.5 text-xs text-amber-200">{error || view.message}</p>}
     </CollaborationMenu>
+    {!view.isOwner && view.backupPermitted && collaboration.backup && onManage &&
+      <button type="button" className={`${collaborationButtonClass} inline-flex items-center gap-2`} onClick={() => onManage('backup')}>
+        <Archive size={16} aria-hidden />{canvasMembersCopy.backup}
+      </button>}
     <Dialog open={confirmTakeover} onOpenChange={(open) => { if (!retrying) setConfirmTakeover(open) }}>
       <DialogContent className="max-w-md border-white/20 bg-neutral-800 text-white">
         <DialogTitle>{copy.takeoverTitle}</DialogTitle>

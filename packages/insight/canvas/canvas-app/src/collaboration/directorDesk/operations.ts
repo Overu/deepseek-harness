@@ -13,7 +13,7 @@ export type DirectorOutput = {
   kind: DirectorDeskMediaKind
   mimeType: string
   exportedAt: string
-  localExportReceipt: string
+  localExportReceipt?: string
   width: number
   height: number
 }
@@ -61,7 +61,7 @@ export function planDirectorExport(
 ): EditOperation[] {
   const { node: source, revision } = writableSource(snapshot, id)
   const { nodes, edges } = allCanvasItems(snapshot.graph)
-  if (!/^[a-zA-Z0-9_-]{1,64}$/.test(output.id) || !output.localExportReceipt ||
+  if (!/^[a-zA-Z0-9_-]{1,64}$/.test(output.id) || (snapshot.writeProtocol === 'COLLAB' && !output.localExportReceipt) ||
       !Number.isFinite(output.width) || output.width <= 0 || !Number.isFinite(output.height) || output.height <= 0 ||
       !['image', 'video'].includes(output.kind) ||
       output.mimeType !== (output.kind === 'image' ? 'image/png' : 'video/mp4'))
@@ -108,7 +108,8 @@ export function planDirectorExport(
     { type: 'createNode', nodeId: output.id, nodeType: output.kind, position, data, extra },
     { type: 'createEdge', edgeId, sourceNodeId: id, targetNodeId: output.id,
       sourceHandle: edge.sourceHandle ?? null, targetHandle: edge.targetHandle ?? null, extra: { className: edge.className ?? '' } },
-    { type: 'patchNode', nodeId: id, nodeRevision: revision, localExportReceipt: output.localExportReceipt,
+    { type: 'patchNode', nodeId: id, nodeRevision: revision,
+      ...(snapshot.writeProtocol === 'COLLAB' && { localExportReceipt: output.localExportReceipt }),
       patch: { width: output.width, height: output.height, measured: { width: output.width, height: output.height },
         data: { value: output.url, params: { directorProject: projectChange.project, lastExportMediaType: output.kind,
           lastExportMimeType: output.mimeType,

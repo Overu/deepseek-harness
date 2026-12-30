@@ -12,6 +12,7 @@ function fixture(){const skills=[],sections=[],disposals=[];let removed=0
 test('registers one compact index and a single routing hint; chapters are loaded only when read',()=>{
  const f=fixture();registerCanvasGuidance(f.ctx,root);assert.equal(f.skills.length,1);assert.equal(f.skills[0].name,'desktop-canvas-workflow')
  assert.equal(f.skills[0].resourceBase.kind,'directory');assert.equal(f.skills[0].resourceBase.path,root.replace(/\/$/,''))
+ assert.match(f.skills[0].content,/协同画布 ID.*canvas_get.*graph.*nodes/)
  assert(f.skills[0].content.length<1400);assert(!f.skills[0].content.includes('转存完成但节点未保存'))
  assert.equal(f.sections.length,1);assert(f.sections[0].text.length<110);f.close();assert.equal(f.removed(),2)
 })

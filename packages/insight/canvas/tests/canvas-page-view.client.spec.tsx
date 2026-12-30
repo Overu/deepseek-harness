@@ -16,7 +16,7 @@ it('reports visible canvases once per display and again for a different resource
   const references = new CanvasNodeReferences()
   const runtimeProps = {} as PropsRuntime<'sidebar.right.pane.tab'>
   const props = (contentId: string, visible: boolean, revision = 1): ComponentProps<typeof CanvasTab> => ({
-    ...runtimeProps,
+    ...runtimeProps, t: vi.fn(),
     references, referenceSessionId: 'session-1', reportPageView,
     useTabInfo: (() => ({ tab: { contentId, visible, navigation: { revision } } })) as ComponentProps<typeof CanvasTab>['useTabInfo'],
   })

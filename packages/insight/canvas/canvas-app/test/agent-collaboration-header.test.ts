@@ -43,6 +43,7 @@ it('shows baseline connection, synchronization and member states with owner mana
     subscribe: (listener) => {
       listeners.add(listener); return () => listeners.delete(listener)
     },
+    backup: { current: vi.fn(), prepare: vi.fn(), resolve: vi.fn(), dismiss: vi.fn() },
     select: vi.fn(), change: vi.fn(), save: vi.fn(), discard: vi.fn(), release: vi.fn(), retry, quota: vi.fn() }
   const manage = vi.fn()
   const container = document.createElement('div'); document.body.append(container); const root = createRoot(container)
@@ -54,6 +55,13 @@ it('shows baseline connection, synchronization and member states with owner mana
     expect(container.textContent).toContain('同事')
     await act(async () => button('邀请协作者').click())
     expect(manage).toHaveBeenCalledWith('invite')
+    expect(button('画布备份')).toBeUndefined()
+    await act(async () => update({ isOwner: false, backupPermitted: true, backupAvailable: false }))
+    expect(button('画布备份').querySelector('svg')).not.toBeNull()
+    await act(async () => button('画布备份').click())
+    expect(manage).toHaveBeenLastCalledWith('backup')
+    await act(async () => update({ backupPermitted: false }))
+    expect(button('画布备份').querySelector('svg')).toBeNull()
     await act(async () => update({ synchronized: false }))
     expect(container.textContent).toContain('同步中…')
     await act(async () => update({ people: { status: 'UNAVAILABLE', userCount: null, items: [], nextCursor: null } }))

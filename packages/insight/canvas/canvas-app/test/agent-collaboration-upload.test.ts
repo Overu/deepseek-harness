@@ -50,6 +50,7 @@ it('does not return a material after a lost session during registration', async 
 })
 
 it.each([
+  { code: 'SUCCESS', data: true },
   { code: 'FAIL', msg: '没有素材权限' },
   { code: 'SUCCESS', data: { assetId: 'bad', fileUrl: url } },
   { code: 'SUCCESS', data: { assetId: '9', fileUrl: 'https://example.com/other.png' } },

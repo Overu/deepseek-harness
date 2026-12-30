@@ -106,6 +106,12 @@ export function gatewayHandler(
       send(res, 404, 'unknown canvas API'); return
     }
     const method = req.method
+    const invitationPath = servicePath === '/game-ai-editor-center/api/v2/canvas-invitations'
+      || servicePath.startsWith('/game-ai-editor-center/api/v2/canvas-invitations/')
+    if (invitationPath && !/^\/game-ai-editor-center\/api\/v2\/canvas-invitations\/(?:preview|accept|decline)$/u.test(servicePath)) {
+      send(res, 404, 'unknown canvas API'); return
+    }
+    if (invitationPath && (method !== 'POST' || url.search)) { send(res, 405, 'POST required'); return }
     if (documentParser && (method !== 'POST' || url.search)) { send(res, 405, 'POST required'); return }
     const memberPath = /^\/game-ai-editor-center\/api\/v2\/canvases\/[1-9][0-9]*\/collaborators\/(?:me|[1-9][0-9]*)$/u.test(servicePath)
     const quotaPath = /^\/game-ai-editor-center\/api\/v2\/canvases\/[1-9][0-9]*\/collaborators\/[1-9][0-9]*\/quota$/u.test(servicePath)
@@ -139,12 +145,30 @@ export function gatewayHandler(
     try {
       const collaboration = /^\/game-ai-editor-center\/api\/v2\/canvases\/[1-9][0-9]*(?:\/|$)/u.test(servicePath)
       const actor = req.headers['x-canvas-actor']
-      const boundUpload = actor !== undefined && (isUploadCredentials || servicePath === '/game-ai-editor-center/upload/asset')
+      const boundUpload = actor !== undefined && (isUploadCredentials || [
+        '/game-ai-editor-center/upload/asset',
+        '/material-server/asset/getByFileUrl',
+        '/material-server/asset/addList',
+      ].includes(servicePath))
       const body = method === 'GET' ? undefined : await requestBody(req)
+      if (invitationPath) {
+        let input: unknown
+        try { input = JSON.parse(body?.toString('utf8') ?? '') }
+        catch { send(res, 400, 'invalid invitation request'); return }
+        if (!input || typeof input !== 'object' || Array.isArray(input)
+          || Object.keys(input).length !== 1 || !('token' in input)
+          || typeof input.token !== 'string' || !/^[A-Za-z0-9_.-]{1,256}$/u.test(input.token)) {
+          send(res, 400, 'invalid invitation request'); return
+        }
+        if (req.headers['x-canvas-environment'] !== 'test' && req.headers['x-canvas-environment'] !== 'production') {
+          send(res, 403, '画布账号已变化，请重新读取'); return
+        }
+      }
       const boundEditor = servicePath === '/game-ai-editor-center/api/editor-project'
         || servicePath === '/game-ai-editor-center/api/editor-project/get'
         || (actor !== undefined && servicePath === '/material-server/asset/aggregateQuery')
       const boundCanvasWrite = actor !== undefined && [
+        '/game-ai-editor-center/api/canvas/get',
         '/game-ai-editor-center/api/canvas/partialUpdate',
         '/game-ai-editor-center/api/canvas/saveOrUpdate',
         '/game-ai-editor-center/api/canvas/share',
@@ -153,7 +177,8 @@ export function gatewayHandler(
         || servicePath === '/game-ai-editor-center/api/v2/workflow/external-task/result'
       const workflowPath = servicePath === '/game-ai-editor-center/api/v2/workflow/invoke'
         || servicePath === '/game-ai-editor-center/api/v2/workflow/getTask'
-      const boundExternalTask = externalTask && actor !== undefined
+      const boundExternalTask = actor !== undefined &&
+        (externalTask || servicePath === '/game-ai-editor-center/api/v2/workflow/external-task/list')
       const boundExternalQuote = actor !== undefined && servicePath === '/order-server/api/cost/externalTask'
       let collaborationRun = externalTask && url.searchParams.has('canvasId')
       if (workflowPath && method === 'POST') {
@@ -167,10 +192,11 @@ export function gatewayHandler(
         || !/^[1-9][0-9]*$/u.test(url.searchParams.get('canvasId') ?? ''))) {
         send(res, 400, 'invalid canvas'); return
       }
-      if ((boundUpload || collaborationRun || boundExternalTask || boundExternalQuote || boundEditor || boundCanvasWrite || documentParser) && (typeof actor !== 'string' || !/^[1-9][0-9]*$/u.test(actor) || !getProfile)) {
+      if ((invitationPath || boundUpload || collaborationRun || boundExternalTask || boundExternalQuote || boundEditor || boundCanvasWrite || documentParser) && (typeof actor !== 'string' || !/^[1-9][0-9]*$/u.test(actor) || !getProfile)) {
         send(res, 403, '画布账号已变化，请重新读取'); return
       }
       const accountBound =
+        invitationPath ||
         collaboration ||
         boundUpload ||
         collaborationRun ||

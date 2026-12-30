@@ -551,7 +551,12 @@ test('account-bound requests preserve the original environment across a profile 
   const peer = { signal: new AbortController().signal, principal: { kind: 'owner' } }
   const original = process.env.DSH_INSIGHT_SERVICE_ENVIRONMENT
   try {
-    for (const path of ['/game-ai-editor-center/api/canvas/partialUpdate', '/game-ai-editor-center/api/v2/workflow/external-task', '/game-ai-editor-center/api/editor-project', '/order-server/api/cost/externalTask']) {
+    for (const path of [
+      '/game-ai-editor-center/api/canvas/get', '/game-ai-editor-center/api/canvas/partialUpdate', '/game-ai-editor-center/api/v2/workflow/external-task',
+      '/game-ai-editor-center/api/editor-project', '/order-server/api/cost/externalTask',
+      '/game-ai-editor-center/api/v2/workflow/external-task/list?canvasId=9',
+      '/material-server/asset/getByFileUrl', '/material-server/asset/addList',
+    ]) {
       for (const scenario of ['valid', 'before', 'token', 'after']) {
         process.env.DSH_INSIGHT_SERVICE_ENVIRONMENT = 'test'
         let environment = 'test', calls = 0
@@ -563,7 +568,8 @@ test('account-bound requests preserve the original environment across a profile 
           return Response.json({ code: 'OK', data: {} })
         }, async () => ({ userId: '42', environment }))
         const res = response()
-        await handler(request(path.endsWith('/editor-project') ? 'PUT' : 'POST', prefix + path, '{}', {
+        const method = path.endsWith('/editor-project') ? 'PUT' : 'POST'
+        await handler(request(path.includes('/list?') ? 'GET' : method, prefix + path, '{}', {
           'content-type': 'application/json', 'x-canvas-actor': '42', 'x-canvas-environment': 'test',
         }), res, peer)
         assert.equal(res.status, scenario === 'valid' ? 200 : scenario === 'before' ? 403 : 502, `${path} ${scenario}`)
@@ -662,4 +668,51 @@ test('shared canvas STS denies an account change or upstream canvas permission r
     assert.equal(calls, scenario === 'switched-after-identity' ? 1 : 2, scenario)
     assert.doesNotMatch(text(res), /secret|private upstream error/u)
   }
+})
+
+test('invitation gateway binds the actor and environment, accepts only documented body and paths', async () => {
+  const calls = []
+  let profile = { userId: '7', environment: 'test' }
+  const handler = gatewayHandler({ admit: admitBrowser(() => undefined) }, async () => 'current-token',
+    async (url, init) => { calls.push({ url, init }); return new Response('{"code":"OK","data":{}}', { headers: { 'content-type': 'application/json' } }) },
+    async () => profile)
+  const base = `${prefix}/game-ai-editor-center/api/v2/canvas-invitations`
+  const actor = { 'content-type': 'application/json', 'x-canvas-actor': '7', 'x-canvas-environment': 'test' }
+  for (const action of ['preview', 'accept', 'decline']) {
+    const res = response()
+    await handler(request('POST', `${base}/${action}`, '{"token":"invite.123"}', actor), res)
+    assert.equal(res.status, 200)
+  }
+  for (const [method, path, body, headers, status] of [
+    ['GET', '/preview', '', actor, 405], ['POST', '/preview?x=1', '{"token":"x"}', actor, 405],
+    ['POST', '/delete', '{"token":"x"}', actor, 404], ['POST', '/preview', '{"token":"x","other":1}', actor, 400],
+    ['POST', '/preview', '{"token":"bad token"}', actor, 400], ['POST', '/preview', '{}', actor, 400],
+    ['POST', '/preview', '{"token":"x"}', { 'x-canvas-actor': '7' }, 403],
+    ['POST', '/preview', '{"token":"x"}', { 'x-canvas-environment': 'test' }, 403],
+    ['POST', '/preview', '{"token":"x"}', { ...actor, 'x-canvas-actor': '8' }, 403],
+    ['POST', '/preview', '{"token":"x"}', { ...actor, 'x-canvas-environment': 'production' }, 403],
+  ]) {
+    const res = response()
+    await handler(request(method, base + path, body, headers), res)
+    assert.equal(res.status, status, path)
+  }
+  assert.equal(calls.length, 3)
+  assert.equal(calls[0].init.body.toString(), '{"token":"invite.123"}')
+  profile = { userId: '8', environment: 'test' }
+  const res = response()
+  await handler(request('POST', `${base}/accept`, '{"token":"x"}', actor), res)
+  assert.equal(res.status, 403)
+  assert.equal(calls.length, 3)
+})
+
+test('invitation gateway discards a response when the account changes after dispatch', async () => {
+  let actor = '7'
+  const handler = gatewayHandler({ admit: admitBrowser(() => undefined) }, async () => 'current-token',
+    async () => { actor = '8'; return new Response('{"code":"OK","data":{"canvasId":"7"}}', { headers: { 'content-type': 'application/json' } }) },
+    async () => ({ userId: actor, environment: 'test' }))
+  const res = response()
+  await handler(request('POST', `${prefix}/game-ai-editor-center/api/v2/canvas-invitations/accept`, '{"token":"x"}',
+    { 'x-canvas-actor': '7', 'x-canvas-environment': 'test' }), res)
+  assert.equal(res.status, 502)
+  assert.doesNotMatch(text(res), /canvasId/)
 })

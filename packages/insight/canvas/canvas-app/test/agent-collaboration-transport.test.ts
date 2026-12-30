@@ -122,3 +122,24 @@ it('returns to personal mode using the current session and rejects malformed res
     await expect(api.returnToPersonal(identity, '8', 'third')).rejects.toMatchObject({ code: 'INVALID_PROTOCOL' })
   } finally { vi.unstubAllGlobals() }
 })
+
+
+it('reads the authoritative project after a successful save returns only a receipt', async () => {
+  const api = createCanvasApi('9')
+  const project = { canvasId: 9, nodeId: 'edit', document: { name: 'saved' }, mediaRefs: [] }
+  const collaboration = { sessionId: 's', sessionEpoch: '1', connectionId: 'c', lockEpoch: '3', token: 'held' }
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ userId: '42', environment: 'test' }))
+    .mockResolvedValueOnce(Response.json({ code: 'SUCCESS', data: { canvasId: 9, nodeId: 'edit' } }))
+    .mockResolvedValueOnce(Response.json({ code: 'SUCCESS', data: project }))
+    .mockResolvedValueOnce(Response.json({ code: 'SUCCESS', data: { canvasId: 9, nodeId: 'edit' } }))
+    .mockResolvedValueOnce(Response.json({ code: 'SUCCESS', data: project }))
+  vi.stubGlobal('fetch', fetcher)
+  try {
+    await api.ensureIdentity()
+    await expect(api.editorProject!('edit', { document: project.document, mediaRefs: [], collaboration })).resolves.toMatchObject({ ...project, canvasId: '9' })
+    expect(fetcher.mock.calls.slice(1).map(([, init]) => init.method)).toEqual(['PUT', 'GET'])
+    await expect(api.editorProject!('edit', { document: { name: 'new edit' }, mediaRefs: [], collaboration }))
+      .rejects.toMatchObject({ code: 'VERSION_CONFLICT' })
+  } finally { vi.unstubAllGlobals() }
+})

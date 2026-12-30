@@ -107,7 +107,7 @@ export function createGeneration(api: RunApi | undefined, storage: Storage, pref
       runtime.onError(unavailable())
     }
   }
-  function check(ids: string[], version: string, own?: Follow, workflow = false) {
+  function check(ids: string[], version: string, own?: Follow, workflow = false, estimate = false) {
     if (storageError) throw unavailable()
     const { snapshot, drafts, leases, ownedLeases, session } = runtime.state()
     if (!snapshot || !canExecute()) throw new CollaborationError('READ_ONLY', '请核对画布生成权限和协同连接')
@@ -120,7 +120,7 @@ export function createGeneration(api: RunApi | undefined, storage: Storage, pref
       if (!node) throw new CollaborationError('NODE_NOT_FOUND', '请核对生成节点和输入')
       if (targets.has(id) && !workflow && !canRunAgentGeneration(node)) throw new CanvasAgentError('UNSUPPORTED_NODE', '此节点不支持普通生成')
       const lease = leases[id]
-      if (lease && (!session || lease.holderSessionId !== session.sessionId || ownedLeases[id]?.lockEpoch !== lease.lockEpoch))
+      if (!estimate && lease && (!session || lease.holderSessionId !== session.sessionId || ownedLeases[id]?.lockEpoch !== lease.lockEpoch))
         throw new CollaborationError('NODE_LOCKED', '其他协作者正在编辑节点')
       if (statusOf(node) === 'running' || [...active.values()].some(record => record !== own && record.display.nodeIds.includes(id)))
         throw new CanvasAgentError('NODE_BUSY', '已有生成任务或待确认的提交，请先核对原任务')
@@ -477,6 +477,21 @@ export function createGeneration(api: RunApi | undefined, storage: Storage, pref
             throw changed()
           await dispatch([action.nodeId], current, verifySource)
         })
+      },
+      async estimate(id) {
+        const version = runtime.state().snapshot?.collaborationVersion
+        if (!version) throw changed()
+        const stamp = epoch, view = runtime.viewStamp()
+        const validate = () => {
+          verify()
+          if (stamp !== epoch || view !== runtime.viewStamp()) throw changed()
+          check([id], version, undefined, false, true)
+        }
+        validate()
+        const result = await api.quote(version, [id], 'single')
+        validate()
+        if (result.canvas_version !== version) throw changed()
+        return { ...result }
       },
       async quote(targets, options) {
         const scope = plan(targets, options)

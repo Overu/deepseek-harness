@@ -59,3 +59,12 @@ it('compares incoming edge order, edge revisions and distinct source revisions i
     { type: 'patchNode', nodeId: 's', nodeRevision: '5', patch: {}, removePaths: [] }, patch,
   ])
 })
+
+it('accepts the video processing controls while rejecting unrelated fields', () => {
+  const params = { algorithmTaskType: 'async_video_editing_create', modelId: 'seedance-2.5',
+    resolution: '720p', duration: -1, prompt: '编辑', aspectRatio: 'auto' }
+  expect(plan('videoProcessTool', {}, params)).toMatchObject([
+    { type: 'patchNode', patch: { data: { params } } },
+  ])
+  expect(() => plan('videoProcessTool', {}, { taskInfo: 'running' })).toThrow('该工具不支持此参数')
+})

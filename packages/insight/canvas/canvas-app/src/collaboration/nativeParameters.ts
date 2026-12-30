@@ -53,6 +53,7 @@ const fields: Record<string, readonly string[]> = {
   panoramaTool: ['prompt', 'modelType', 'resolution'],
   audioClipTool: ['audioStartSecond', 'audioEndSecond'],
   videoClipTool: ['videoStartSecond', 'videoEndSecond'],
+  videoProcessTool: ['algorithmTaskType', 'modelId', 'resolution', 'duration', 'prompt', 'aspectRatio'],
   poseTransVideoTool: ['modelId', 'resolution', 'aspect_ratio', 'personReplacement', 'prompt'],
   imageLipSyncTool: ['mode', 'modelId', 'resolution', 'prompt', 'audioStartSecond', 'audioEndSecond', 'selectedCharacterIndexes'],
   storyboardTool: ['table', 'aspectRatio', 'storyboardParams', 'mode', 'prompt'],

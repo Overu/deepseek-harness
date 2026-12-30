@@ -118,3 +118,23 @@ it('stops writes and presents a close action if the baseline editor fails to loa
     expect(save).not.toHaveBeenCalled()
   } finally { save.mockRestore() }
 })
+
+
+it('retains a complete local draft and allows closing after a cloud save fails', async () => {
+  const projectDocument = { schemaVersion: 1, metadata: { name: '未保存工程' },
+    settings: { fps: 30, canvasWidth: 1920, canvasHeight: 1080 }, currentSceneId: 'scene', clips: [],
+    scenes: [{ id: 'scene', name: '主场景', tracks: { main: { id: 'main', elements: [] }, overlay: [], audio: [] } }] }
+  const save = vi.spyOn(session, 'saveProject').mockRejectedValueOnce(new Error('网络故障'))
+  try {
+    await openEditor()
+    await act(async () => {
+      await expect(modal!.bridge.saveProject({ canvasId: '1', nodeId: 'editor', document: projectDocument, mediaRefs: [] })).rejects.toThrow('网络故障')
+    })
+    expect(document.body.querySelector('[aria-label=剪辑工程未保存]')).not.toBeNull()
+    const close = [...document.body.querySelectorAll('button')].find(button => button.textContent === '保留草稿并关闭')!
+    await act(async () => close.click())
+    expect(container.querySelector('[role=dialog]')).toBeNull()
+    await openEditor()
+    expect(document.body.querySelector('[aria-label=恢复剪辑草稿]')?.textContent).toContain('未保存工程')
+  } finally { save.mockRestore() }
+})

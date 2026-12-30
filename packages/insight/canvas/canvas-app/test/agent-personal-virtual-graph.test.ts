@@ -19,6 +19,20 @@ beforeEach(() => {
   api.update.mockResolvedValue({ code: 'SUCCESS', data: { versionNumber: '19' } })
   api.save.mockResolvedValue({ code: 'SUCCESS', data: { versionNumber: '20' } })
 })
+it('restores only completed editor outputs missing their media state on reload', async () => {
+  const media = (id: string) => ({ ...node(id, 'video'), data: { type: 'tool', value: 'https://example.test/clip.mp4' } })
+  const active = media('active')
+  const taskInfo = { status: 'running', taskId: 'task' }
+  api.graph.mockResolvedValueOnce({ code: 'SUCCESS', data: row({
+    nodes: [node('editor', 'videoEditorTool'), media('clip'), media('unrelated'), { ...active, data: { ...active.data, taskInfo } }],
+    edges: [edge('export', 'editor', 'clip'), edge('running', 'editor', 'active')],
+  }) })
+  const { nodes } = JSON.parse((await loadNativeCanvas('9')).data)
+  expect(nodes[1].data).toMatchObject({ taskInfo: { status: 'success' }, product: [{ value: 'https://example.test/clip.mp4' }] })
+  expect(nodes[2].data.taskInfo).toBeUndefined()
+  expect(nodes[3].data.taskInfo).toEqual(taskInfo)
+})
+
 it('loads virtual collections and keeps metadata in undo and redo saves', async () => {
   const input = await loadNativeCanvas('9')
   const store = createFlowStoreApi()

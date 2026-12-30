@@ -25,6 +25,7 @@ import { DEFAULT_CELL_SIZE, STORYBOARD_ASPECT_RATIOS, type StoryboardAspectRatio
 interface Props {
   node: Node
   editable: boolean
+  heldByOther?: boolean
   change(patch: JsonObject): void
   view?: CollaborationView
 }
@@ -39,7 +40,7 @@ export function supportsStoryboardEditing(table: TableProtocol): boolean {
 }
 
 /** Collaborative node body using the baseline table without personal-canvas task handlers. */
-export function CollaborativeStoryboardTool({ node, editable, change, view }: Props) {
+export function CollaborativeStoryboardTool({ node, editable, heldByOther = false, change, view }: Props) {
   const [editing, setEditing] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const [pending, setPending] = useState<PendingShrink>()
@@ -172,7 +173,7 @@ export function CollaborativeStoryboardTool({ node, editable, change, view }: Pr
     </div>
     {!safe && <p role='alert' className='text-sm text-white/75'>此表格含有当前版本无法编辑的字段，请在基线画布修改</p>}
     {message && <p role='status' className='text-sm text-white/75'>{message}</p>}
-    <NodeToolbar isVisible={!!node.selected} position={Position.Top} align='center' offset={36}>
+    <NodeToolbar isVisible={!!node.selected && !heldByOther} position={Position.Top} align='center' offset={36}>
       <StoryboardNodeOperation
         collaborative
         showCompose={!!view?.editors}

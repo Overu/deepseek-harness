@@ -58,8 +58,8 @@ it('waits for the current prompt to save before quoting its new version', async 
   expect(actions.quote).not.toHaveBeenCalled()
   await act(async () => resolve())
   expect(actions.quote).toHaveBeenCalledExactlyOnceWith(['n'])
-  expect(container.querySelector('[role=dialog]')).not.toBeNull()
-  expect(actions.submit).not.toHaveBeenCalled()
+  expect(container.querySelector('[role=dialog]')).toBeNull()
+  expect(actions.submit).toHaveBeenCalledExactlyOnceWith(['n'], expect.objectContaining({ canvas_version: '5', can_submit: true }))
 })
 
 it('does not quote if saving fails or the execution permission changes', async () => {

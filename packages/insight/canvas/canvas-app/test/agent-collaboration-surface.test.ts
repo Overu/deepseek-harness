@@ -19,7 +19,7 @@ import DesktopCanvas from '../src/desktop-canvas'
 it('selects the native text node and releases a late lock without mounting a separate panel', async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   const graph = { nodes: [{ id: 'text-1', type: 'text', data: { title: '文本', value: '正文' }, position: { x: 1, y: 2 } }] }
-  let state = { status: 'ready' as const, canEdit: true, saving: false, locked: false, selectedId: undefined as string | undefined, draft: undefined as string | undefined }
+  let state = { status: 'ready' as const, occupancy: new Map(), canEdit: true, saving: false, locked: false, selectedId: undefined as string | undefined, draft: undefined as string | undefined }
   const listeners = new Set<() => void>()
   const select = vi.fn(async (id: string) => { state = { ...state, selectedId: id, draft: '正文', locked: true }; listeners.forEach(listener => listener()) })
   const collaboration = {

@@ -53,17 +53,19 @@ export async function uploadCanvasMaterial(canvasId: string, actorUserId: string
 
 /** Register the result against its new child ID before publishing the graph transaction. */
 export async function registerMaterial(canvasId: string, actorUserId: string, nodeId: string, kind: CanvasMediaKind,
-  uploaded: { url: string; duration?: number }, active: () => boolean, signal?: AbortSignal, tool?: 'directorDeskTool' | 'videoEditorTool' | 'poseTool' | 'imageEditorTool' | 'audioClipTool' | 'videoClipTool' | 'storyboardTool') {
+  uploaded: { url: string; duration?: number }, active: () => boolean, signal?: AbortSignal, tool?: 'directorDeskTool' | 'videoEditorTool' | 'poseTool' | 'imageEditorTool' | 'audioClipTool' | 'videoClipTool' | 'storyboardTool', shared = true, environment?: string) {
   requireActive(active, signal)
-  const response = await request<{ assetId: string; fileUrl: string; localExportReceipt?: string }>('game-ai-editor-center/upload/asset', {
+  const response = await request<boolean | { assetId: string; fileUrl: string; localExportReceipt?: string }>('game-ai-editor-center/upload/asset', {
     assetType: { image: 1, video: 2, audio: 3 }[kind], fileUrl: uploaded.url, canvasId, nodeId,
-    source: tool ? 1 : 0, sourceType: tool ? 'workflow' : 'upload', ...(tool && { localToolKey: tool }), shared: true,
+    source: tool ? 1 : 0, sourceType: tool ? 'workflow' : 'upload', ...(tool && { localToolKey: tool }), shared,
     ...(uploaded.duration === undefined ? {} : { duration: uploaded.duration }),
-  }, { silentError: true, headers: { 'x-canvas-actor': actorUserId }, signal })
+  }, { silentError: true, headers: { 'x-canvas-actor': actorUserId, ...(environment && { 'x-canvas-environment': environment }) }, signal })
   requireActive(active, signal)
   if (response.code !== 'SUCCESS') throw new CollaborationError(String(response.code), response.msg || '素材登记失败，请重试')
-  const asset = response.data
-  if (!asset || !asset.fileUrl || !/^https?:\/\//i.test(asset.fileUrl)) throw new CollaborationError('INVALID_PROTOCOL', canvasUploadCopy.invalid)
+  const asset = response.data ?? response.body
+  // Personal uploads acknowledge the file without issuing a shared asset ID or receipt.
+  if (!shared && asset === true) return { fileUrl: uploaded.url, localExportReceipt: undefined }
+  if (!asset || typeof asset !== 'object' || !asset.fileUrl || !/^https?:\/\//i.test(asset.fileUrl)) throw new CollaborationError('INVALID_PROTOCOL', canvasUploadCopy.invalid)
   decimal(asset.assetId)
   if (asset.fileUrl !== uploaded.url) throw new CollaborationError('INVALID_PROTOCOL', canvasUploadCopy.mismatch)
   return asset

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { buildVideoProcessTaskData } from '../legacy/src/components/canvasFlow/customNode/tool/videoProcess'
+import { readPendingVideoTask } from '../legacy/src/components/canvasFlow/customNode/tool/videoProcess/pendingTask'
 
 const source = { videoUrl: 'https://example.test/input.mp4', single: true, mediaInputs: [] }
 
@@ -21,4 +22,15 @@ describe('personal video processing request', () => {
     expect(buildVideoProcessTaskData('17', 'tool', { ...source, videoUrl: '' }, params, 42).task).toBeNull()
     expect(buildVideoProcessTaskData('17', 'tool', { ...source, single: false }, params, 42).task).toBeNull()
   })
+})
+
+it('separates an accepted task from an unresolved submission after reopening', () => {
+  expect(readPendingVideoTask(null)).toEqual({ kind: 'none' })
+  expect(readPendingVideoTask('pending')).toEqual({ kind: 'unknown' })
+  expect(readPendingVideoTask('{')).toEqual({ kind: 'unknown' })
+  expect(readPendingVideoTask(JSON.stringify({ taskId: '77', childNodeIds: ['result'] }))).toEqual({
+    kind: 'accepted', taskId: '77', childNodeIds: ['result'],
+  })
+  expect(readPendingVideoTask(JSON.stringify({ taskId: '77' }))).toEqual({ kind: 'accepted', taskId: '77', childNodeIds: [] })
+  expect(readPendingVideoTask(JSON.stringify({ taskId: '', childNodeIds: [] }))).toEqual({ kind: 'unknown' })
 })

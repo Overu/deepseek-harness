@@ -1,3 +1,4 @@
+import isEqual from 'lodash-es/isEqual'
 import { validCanvasTopology } from '../canvas-topology'
 import { CollaborationError, decimal } from './protocol'
 import { CanvasToolRuns } from './toolRuns'
@@ -319,9 +320,17 @@ export function createCanvasApi(canvasId: Decimal): CanvasCollaborationApi {
     async editorProject(nodeId, input) {
       const path = '/game-ai-editor-center/api/editor-project'
       const scope = { canvasId, nodeId }
-      const data = input ? await call(path, { ...input, ...scope }, 'PUT', false, 'project')
+      let data = input ? await call(path, { ...input, ...scope }, 'PUT', false, 'project')
         : await call(path + '/get', scope, 'GET', false, 'project')
-      if (data === null) return null
+      if (input && object(data) && (!object(data.document) || !Array.isArray(data.mediaRefs))) {
+        if ((data.canvasId !== undefined && String(data.canvasId) !== canvasId) ||
+            (data.nodeId !== undefined && data.nodeId !== nodeId)) invalid()
+        data = await call(path + '/get', scope, 'GET', false, 'project')
+        const submitted = JSON.parse(JSON.stringify({ document: input.document, mediaRefs: input.mediaRefs }))
+        if (!object(data) || !isEqual({ document: data.document, mediaRefs: data.mediaRefs }, submitted))
+          throw new CollaborationError('VERSION_CONFLICT', '云端工程与本次保存不一致，请保留草稿并核对')
+      }
+      if (data === null && !input) return null
       if (
         !object(data) ||
         String(data.canvasId) !== canvasId ||

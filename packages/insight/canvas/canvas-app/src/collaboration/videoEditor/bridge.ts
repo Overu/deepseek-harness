@@ -49,11 +49,12 @@ export const isMedia = (value: unknown): value is VideoEditorMedia =>
 function parseProject(value: unknown, session: VideoEditorSession): VideoEditorProject | null {
   if (value === null) return null
   if (!object(value) || String(value.canvasId) !== session.canvasId || String(value.nodeId) !== session.nodeId ||
-    typeof value.createdAt !== 'string' || typeof value.updatedAt !== 'string' || !isDocument(value.document) ||
+    typeof (value.createdAt ?? value.createTime) !== 'string' || typeof (value.updatedAt ?? value.updateTime) !== 'string' || !isDocument(value.document) ||
     !Array.isArray(value.mediaRefs) || !value.mediaRefs.every(isMedia))
     throw new CollaborationError('INVALID_PROTOCOL', '剪辑工程响应无效，请重新打开')
-  return { canvasId: session.canvasId, nodeId: session.nodeId, createdAt: value.createdAt, updatedAt: value.updatedAt,
-    document: value.document, mediaRefs: value.mediaRefs }
+  return { canvasId: session.canvasId, nodeId: session.nodeId, createdAt: String(value.createdAt
+    ?? value.createTime), updatedAt: String(value.updatedAt ?? value.updateTime),
+  document: value.document, mediaRefs: value.mediaRefs }
 }
 
 function parseAsset(value: unknown, fallbackType: number): VideoEditorAsset {
@@ -74,7 +75,8 @@ function parseAsset(value: unknown, fallbackType: number): VideoEditorAsset {
 /** Bind all editor operations and asynchronous completions to the original node lease. */
 export function createVideoEditorBridge(session: VideoEditorSession, active: () => boolean, hooks?: {
   initial?(project: VideoEditorProject | null): VideoEditorProject | null
-  saving?(): number
+  saving?(content: { document: VideoEditorDocument; mediaRefs: VideoEditorMedia[] }): number
+  failed?(error: unknown): void
   saved?(project: VideoEditorProject, generation: number | undefined): void
   localProjectId?: string
   bootFailure?(failure: unknown): void
@@ -176,19 +178,20 @@ export function createVideoEditorBridge(session: VideoEditorSession, active: () 
       return checked(async () => {
         if (!readSucceeded) throw new CollaborationError('EDITOR_PROJECT_UNAVAILABLE', '剪辑工程未能读取，无法保存，请重新打开')
         if (!isDocument(params.document)) throw new CollaborationError('EDITOR_PROJECT_UNAVAILABLE', '剪辑工程格式无法安全保存，请在基线画布核对')
-        const generation = hooks?.saving?.()
         const merged = new Map(retainedMedia(hooks?.localProjectId, params.document, knownMedia).map(item => [item.id, item]))
         for (const item of params.mediaRefs) {
           if (merged.has(item.id) && merged.get(item.id)?.url !== item.url)
             throw new CollaborationError('VERSION_CONFLICT', '剪辑素材地址已变化，请在基线画布核对')
           merged.set(item.id, item)
         }
-        const project = parseProject(await session.saveProject({ document: params.document, mediaRefs: [...merged.values()] }), session)
+        const content = { document: params.document, mediaRefs: [...merged.values()] }
+        const generation = hooks?.saving?.(content)
+        const project = parseProject(await session.saveProject(content), session)
         if (!project) throw new CollaborationError('INVALID_PROTOCOL', '剪辑工程保存结果无效')
         knownMedia = project.mediaRefs
         hooks?.saved?.(project, generation)
         return project
-      })
+      }).catch((error) => { hooks?.failed?.(error); throw error })
     },
     listAssets: query => checked(() => getAssets(query)),
     uploadExport: (blob, meta) => checked(async () => {

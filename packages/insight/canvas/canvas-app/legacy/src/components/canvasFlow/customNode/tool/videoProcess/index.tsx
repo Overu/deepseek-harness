@@ -1,3 +1,4 @@
+import { readPendingVideoTask } from './pendingTask'
 import { NodeToolbar, Position, useUpdateNodeInternals, type Edge, type Node } from '@xyflow/react'
 import { useState, useMemo, memo, useEffect, useLayoutEffect, useRef, useCallback } from 'react'
 import { isEqual } from 'lodash-es'
@@ -39,14 +40,7 @@ import {
   type VideoProcessMode,
 } from './videoProcessModels'
 
-async function readDesktopIdentity() {
-  const response = await fetch('/desktop-canvas/api/legacy/identity', { credentials: 'same-origin', signal: AbortSignal.timeout(15000) })
-  if (!response.ok) throw new Error('桌面账号不可用')
-  const value: unknown = await response.json()
-  if (!value || typeof value !== 'object' || !('userId' in value) || typeof value.userId !== 'string' ||
-    !('environment' in value) || !['test', 'production'].includes(String(value.environment))) throw new Error('桌面账号信息无效')
-  return { userId: value.userId, environment: String(value.environment) }
-}
+import { readDesktopIdentity } from '../../../../../../../src/desktop-identity'
 
 const nodeType = 'videoProcessTool'
 const { handlersMap } = setting
@@ -194,21 +188,19 @@ const VideoProcessTool = (props: any) => {
   const quoteKey = task && identity ? JSON.stringify([identity.environment, userId, task]) : ''
   const pendingKey = userId && canvasId ? `dsh:personal-video-process:${JSON.stringify([identity?.environment, userId, canvasId, id])}` : ''
   const [unknownTask, setUnknownTask] = useState(false)
+  const [pendingTask, setPendingTask] = useState(false)
   useEffect(() => {
     try {
-      const pending = pendingKey ? localStorage.getItem(pendingKey) : null
+      const pending = readPendingVideoTask(pendingKey ? localStorage.getItem(pendingKey) : null)
       setTempTaskId('')
       childNodeIdsRef.current = []
-      setUnknownTask(pending !== null)
-      if (pending && pending !== 'pending') {
-        const record: unknown = JSON.parse(pending)
-        if (record && typeof record === 'object' && 'taskId' in record && typeof record.taskId === 'string') {
-          setTempTaskId(record.taskId)
-          if ('childNodeIds' in record && Array.isArray(record.childNodeIds) && record.childNodeIds.every(item => typeof item === 'string'))
-            childNodeIdsRef.current = record.childNodeIds
-        }
+      setUnknownTask(pending.kind === 'unknown')
+      setPendingTask(pending.kind === 'accepted')
+      if (pending.kind === 'accepted') {
+        setTempTaskId(pending.taskId)
+        childNodeIdsRef.current = pending.childNodeIds
       }
-    } catch { setUnknownTask(true) }
+    } catch { setUnknownTask(true); setPendingTask(false) }
   }, [pendingKey])
   const [quote, setQuote] = useState<{ key: string; points: number }>()
   const [pointLoading, setPointLoading] = useState(false)
@@ -233,7 +225,7 @@ const VideoProcessTool = (props: any) => {
   }, [selected])
 
   useEffect(() => {
-    if (!userId || isDesktopProcessOwned(id) || (status !== 'running' && !unknownTask) || !actualTaskId) return
+    if (!userId || isDesktopProcessOwned(id) || (status !== 'running' && !pendingTask) || !actualTaskId) return
 
     const poll = async () => {
       try {
@@ -266,7 +258,8 @@ const VideoProcessTool = (props: any) => {
             toast.error('原任务已结束，但结果尚未确认，请在基线画布核对')
             return
           }
-          if (unknownTask && childNodeIdsRef.current.some(childId => !useFlowStore.getState().nodes.some(node => node.id === childId))) {
+          if ((pendingTask || unknownTask) && childNodeIdsRef.current.some(
+            childId => !useFlowStore.getState().nodes.some(node => node.id === childId))) {
             setExecute(false)
             toast.error('原任务已结束，但结果节点尚未确认，请在基线画布核对')
             return
@@ -280,14 +273,14 @@ const VideoProcessTool = (props: any) => {
           }
           setExecute(false)
           updateNodeStatus(id, 'success')
-          if (pendingKey) { localStorage.removeItem(pendingKey); setUnknownTask(false) }
+          if (pendingKey) { localStorage.removeItem(pendingKey); setUnknownTask(false); setPendingTask(false) }
           updateUserPoint()
         } else if (['FAIL', 'FAILED', 'FAILURE', 'CANCELLED'].includes(resData.status)) {
           const errorMessage = resData.message || '生成失败，请重试'
           setExecute(false)
           updateNodeStatus(id, 'failure', errorMessage)
           markChildNodesFailure(errorMessage)
-          if (pendingKey) { localStorage.removeItem(pendingKey); setUnknownTask(false) }
+          if (pendingKey) { localStorage.removeItem(pendingKey); setUnknownTask(false); setPendingTask(false) }
           updateUserPoint()
         } else {
           intervalRef.current = setTimeout(poll, 5000)
@@ -305,6 +298,7 @@ const VideoProcessTool = (props: any) => {
   }, [
     status,
     unknownTask,
+    pendingTask,
     pendingKey,
     identity,
     userId,
@@ -386,7 +380,7 @@ const VideoProcessTool = (props: any) => {
 
   const validPrice = !pointLoading && quote?.key === quoteKey
   const disabledReason = unknownTask ? '上次提交结果未确认，请先在基线画布核对原任务' : inputError ?? (!validPrice && !pointLoading ? '未获得有效报价，请确认当前参数' : undefined)
-  const allowSend = !!task && status !== 'running' && !toolPermissionDisabled && !execute && !unknownTask && !!pendingKey && validPrice
+  const allowSend = !!task && status !== 'running' && !toolPermissionDisabled && !execute && !unknownTask && !pendingTask && !!pendingKey && validPrice
 
   // 保存期间切换账号、节点或报价后，即便切回相同金额，也要重新确认。
   const confirmedQuote = useRef<{ key: string; points: number } | null>(null)
@@ -488,7 +482,8 @@ const VideoProcessTool = (props: any) => {
             throw new Error('结果节点尚未确认，请核对原任务')
         } else setExecute(false)
         setTempTaskId(res.data.taskId)
-        setUnknownTask(true)
+        setPendingTask(true)
+        setUnknownTask(false)
         updateNodeStatus(id, 'running')
         updateUserPoint()
       } else {
@@ -510,7 +505,6 @@ const VideoProcessTool = (props: any) => {
 
   const handleExecute = async () => {
     if (!allowSend || submitting.current) return
-    if (!window.confirm(`确认执行视频处理，预计消耗 ${caculatePoint} 赛点？`)) return
     submitting.current = true
     try {
       await submitTask()

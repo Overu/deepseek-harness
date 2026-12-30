@@ -23,20 +23,25 @@ function canStart(state: CollaborationViewState, id: string) {
     !(state.runs ?? []).some(run => activePhases.has(run.phase) && (run.nodeIds.includes(id) || run.groupId === id))
 }
 
-/** Quote one node and submit only after the user confirms the owner-funded cost. */
+/** Recheck the displayed estimate and submit a single generation on send. */
 export function CollaborationRunControls({
   view,
   node,
+  displayedQuote,
+  refreshPrice,
   beforeQuote,
   renderTrigger,
 }: {
   view: CollaborationView
   node: Node
+  displayedQuote?: RunQuote
+  refreshPrice?: () => void
   beforeQuote?: () => Promise<void>
   renderTrigger?: (enabled: boolean, busy: boolean, quote: () => void) => ReactNode
 }) {
   if (!canRunAgentGeneration(node)) return null
-  return <RunControls view={view} nodes={[node]} beforeQuote={beforeQuote} renderTrigger={renderTrigger} />
+  return <RunControls view={view} nodes={[node]} displayedQuote={displayedQuote}
+    refreshPrice={refreshPrice} beforeQuote={beforeQuote} renderTrigger={renderTrigger} />
 }
 
 /** Quote and execute a selected workflow or the descendants of a selected group. */
@@ -49,12 +54,16 @@ function RunControls({
   view,
   nodes,
   workflow = false,
+  displayedQuote,
+  refreshPrice,
   beforeQuote,
   renderTrigger,
 }: {
   view: CollaborationView
   nodes: Node[]
   workflow?: boolean
+  displayedQuote?: RunQuote
+  refreshPrice?: () => void
   beforeQuote?: () => Promise<void>
   renderTrigger?: (enabled: boolean, busy: boolean, quote: () => void) => ReactNode
 }) {
@@ -112,6 +121,20 @@ function RunControls({
         result.canvas_version !== version
       ) {
         setError('画布或编辑权限已变化，请重新试算')
+        return
+      }
+      if (!workflow) {
+        if (result.can_submit !== true) {
+          setError(blockText[result.block_reason ?? ''] ?? '当前报价暂不可提交，请重新试算')
+          return
+        }
+        if (displayedQuote && (result.discounted_points > displayedQuote.discounted_points ||
+            result.billing_account_id !== displayedQuote.billing_account_id)) {
+          refreshPrice?.()
+          setError('生成费用或付款账号已变化，请核对后重新发送')
+          return
+        }
+        await view.generation.submit(ids, result)
         return
       }
       setInvalidated(false)

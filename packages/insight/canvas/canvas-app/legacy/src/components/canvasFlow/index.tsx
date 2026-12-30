@@ -1,6 +1,6 @@
 import { collaborationMessage } from '../../../../src/collaboration/error-message'
-import { getCanvasViewBinding } from '../../../../src/canvas-service-binding';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { getCanvasViewBinding } from '../../../../src/canvas-service-binding'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ReactFlow,
   applyNodeChanges,
@@ -20,64 +20,64 @@ import {
   type Connection,
   type Handle,
   type Viewport,
-} from '@xyflow/react';
-import '@xyflow/react/dist/style.css';
-import Text from './customNode/text';
-import Video from './customNode/video';
-import Image from './customNode/image';
-import Audio from './customNode/audio';
-import Group from './customNode/group';
-import PoseTool from './customNode/tool/PoseTool';
-import HighDefinitionTool from './customNode/tool/HighDefinitionTool';
-import ImageEditorTool from './customNode/tool/ImageEditorTool';
-import ImageLayoutTool from './customNode/tool/ImageLayoutTool';
-import TextRedrawTool from './customNode/tool/TextRedrawTool';
-import HighDefinitionVideoTool from './customNode/tool/HighDefinitionVideoTool';
-import MultiViewTool from './customNode/tool/MultiViewTool';
-import ImageLipSyncTool from './customNode/tool/imageLipSync';
-import PoseTransferTool from './customNode/tool/poseTransfer';
-import AudioClipTool from './customNode/tool/AudioClipTool';
-import VideoClipTool from './customNode/tool/VideoClipTool';
-import SizeAdaptTool from './customNode/tool/SizeAdaptTool';
-import ImageInpaintTool from './customNode/tool/ImageInpaintTool';
-import StoryboardTool from './customNode/tool/storyboard';
-import PanoramaTool from './customNode/tool/panorama';
-import AnimationEdge from './customeEdge/AnimationEdge';
-import ConnectionLine from './customeEdge/ConectionLine';
-import DefaultLine from './customeEdge/DefaultLine';
-import { useFlowStore } from '@/store/flowStore';
-import { getFlowData, fetchTone, getAllRule } from '@/api/workflow';
-import { loadNativeModels, loadNativeModelPermission, loadNativeToolPermission } from '../../../../src/canvas-initialization';
-import { fetchSubscriptionModelMap } from '@/components/canvasFlow/utils/modelPermission';
-import type { ProcessNodesMigrationInput } from '@/components/canvasFlow/utils/util';
-import styles from './index.module.less';
-import { toast } from 'sonner';
-import SideOperations from './components/leftOperation/SideOperations';
-import util from './utils/util';
-import hooks from './hooks';
-import toolUtil from './utils/toolUtil';
-import setting from './settings/setting';
-import { useLocation, useNavigate, useParams } from '@tanstack/react-router';
-import Dialog from './components/common/Dialog';
-import SelectionOperation from './components/canvasControl/SelectionOperation';
-import HelperLines from './components/canvasControl/HelperLines';
-import Header from './components/canvasControl/Header';
-import DesktopCanvasHeader from '../../../../src/desktop-canvas-header';
-import CanvasOperation from './components/canvasControl/CanvasOperation';
-import ContextMenu from './components/canvasControl/ContextMenu';
-import EmptyPlaceholder from './components/canvasControl/EmptyPlaceholder';
-import FullscreenLoading from './components/canvasControl/FullscreenLoading';
-import SelectionConnectHandle from './components/canvasControl/SelectionConnectHandle';
-import MultiConnectionPreview from './components/canvasControl/MultiConnectionPreview';
-import { useAuth } from '@/contexts/AuthContext';
-import { Button } from '@/components/ui/button';
+} from '@xyflow/react'
+import '@xyflow/react/dist/style.css'
+import Text from './customNode/text'
+import Video from './customNode/video'
+import Image from './customNode/image'
+import Audio from './customNode/audio'
+import Group from './customNode/group'
+import PoseTool from './customNode/tool/PoseTool'
+import HighDefinitionTool from './customNode/tool/HighDefinitionTool'
+import ImageEditorTool from './customNode/tool/ImageEditorTool'
+import ImageLayoutTool from './customNode/tool/ImageLayoutTool'
+import TextRedrawTool from './customNode/tool/TextRedrawTool'
+import HighDefinitionVideoTool from './customNode/tool/HighDefinitionVideoTool'
+import MultiViewTool from './customNode/tool/MultiViewTool'
+import ImageLipSyncTool from './customNode/tool/imageLipSync'
+import PoseTransferTool from './customNode/tool/poseTransfer'
+import AudioClipTool from './customNode/tool/AudioClipTool'
+import VideoClipTool from './customNode/tool/VideoClipTool'
+import SizeAdaptTool from './customNode/tool/SizeAdaptTool'
+import ImageInpaintTool from './customNode/tool/ImageInpaintTool'
+import StoryboardTool from './customNode/tool/storyboard'
+import PanoramaTool from './customNode/tool/panorama'
+import AnimationEdge from './customeEdge/AnimationEdge'
+import ConnectionLine from './customeEdge/ConectionLine'
+import DefaultLine from './customeEdge/DefaultLine'
+import { useFlowStore } from '@/store/flowStore'
+import { getFlowData, fetchTone, getAllRule } from '@/api/workflow'
+import { loadNativeModels, loadNativeModelPermission, loadNativeToolPermission } from '../../../../src/canvas-initialization'
+import { fetchSubscriptionModelMap } from '@/components/canvasFlow/utils/modelPermission'
+import type { ProcessNodesMigrationInput } from '@/components/canvasFlow/utils/util'
+import styles from './index.module.less'
+import { toast } from 'sonner'
+import SideOperations from './components/leftOperation/SideOperations'
+import util from './utils/util'
+import hooks from './hooks'
+import toolUtil from './utils/toolUtil'
+import setting from './settings/setting'
+import { useLocation, useNavigate, useParams } from '@tanstack/react-router'
+import Dialog from './components/common/Dialog'
+import SelectionOperation from './components/canvasControl/SelectionOperation'
+import HelperLines from './components/canvasControl/HelperLines'
+import Header from './components/canvasControl/Header'
+import DesktopCanvasHeader from '../../../../src/desktop-canvas-header'
+import CanvasOperation from './components/canvasControl/CanvasOperation'
+import ContextMenu from './components/canvasControl/ContextMenu'
+import EmptyPlaceholder from './components/canvasControl/EmptyPlaceholder'
+import FullscreenLoading from './components/canvasControl/FullscreenLoading'
+import SelectionConnectHandle from './components/canvasControl/SelectionConnectHandle'
+import MultiConnectionPreview from './components/canvasControl/MultiConnectionPreview'
+import { useAuth } from '@/contexts/AuthContext'
+import { Button } from '@/components/ui/button'
 // import { CANVAS_ONBOARDING_TARGETS, CanvasOnboardingFloatingButton, useCanvasOnboarding } from './onboarding';
-import { getMediaDimensionMeta, getMediaDimensionPolicy, getMediaNodeValue, type MediaDimensionMeta } from './utils/mediaDimensions';
-import { useHelperLines } from './hooks/useHelperLines';
-import { useMultiConnect } from './hooks/useMultiConnect';
-import { prepareMultiConnectEdges } from './utils/multiConnect';
+import { getMediaDimensionMeta, getMediaDimensionPolicy, getMediaNodeValue, type MediaDimensionMeta } from './utils/mediaDimensions'
+import { useHelperLines } from './hooks/useHelperLines'
+import { useMultiConnect } from './hooks/useMultiConnect'
+import { prepareMultiConnectEdges } from './utils/multiConnect'
 import CanvasCard from './customNode/card'
-import withReadOnlyNodeGuard from './components/nodeControl/withReadOnlyNodeGuard';
+import withReadOnlyNodeGuard from './components/nodeControl/withReadOnlyNodeGuard'
 import { CollaborationResizeContext, useCollaborationGraph, withCollaborationResize } from './useCollaborationGraph'
 import { isVirtualNode } from './utils/virtualGraph'
 import { CollaborationGraphActions } from './CollaborationGraphActions'
@@ -86,6 +86,7 @@ import VideoProcessTool from './customNode/tool/videoProcess'
 import PersonalLocalEditor from './customNode/tool/PersonalLocalEditor'
 import { filterProtectedEdgeChanges, filterProtectedNodeChanges } from '../../../../src/canvas-node-protection'
 import type { GraphAction } from '../../../../src/collaboration/graphActions'
+import { addSharedNode } from '../../../../src/collaboration/addSharedNode'
 
 const {
   createNode,
@@ -96,69 +97,70 @@ const {
   syncIntraGroupEdgeZIndex,
   validateConnection,
   stripEdgeTransientUiState,
-} = util;
-const { defaultWidth, defaultHeight, getCenterPosition, getNodePosition, focusOnNodes, getRelativeEdgesByNodes, measureMediaNodeSize } = toolUtil;
-const { useKeyboardShortcuts, usePolling, useConfirmDialog, useDragAndDrop, useStoryboardNodeDrop } = hooks;
-const { handlerColorMap } = setting;
+} = util
+const { defaultWidth, defaultHeight, getCenterPosition, getNodePosition,
+  focusOnNodes, getRelativeEdgesByNodes, measureMediaNodeSize } = toolUtil
+const { useKeyboardShortcuts, usePolling, useConfirmDialog, useDragAndDrop, useStoryboardNodeDrop } = hooks
+const { handlerColorMap } = setting
 
 type AddHistoryItem = {
-  type: string;
-  value: string;
-  index?: number;
-  width?: number;
-  height?: number;
+  type: string
+  value: string
+  index?: number
+  width?: number
+  height?: number
   measured?: {
-    width: number;
-    height: number;
-  };
-};
+    width: number
+    height: number
+  }
+}
 
 interface CanavsData {
-  data: string;
-  taskStatus: string;
-  name: string;
-  thumbnailUrl: string;
-  temp?: boolean;
-  templateId?: number;
+  data: string
+  taskStatus: string
+  name: string
+  thumbnailUrl: string
+  temp?: boolean
+  templateId?: number
 }
-export type SideOperationsPosition = 'left' | 'right';
+export type SideOperationsPosition = 'left' | 'right'
 
 interface CanavsFlowProps {
-  canvasData?: CanavsData;
-  readOnly?: boolean;
-  hideHeader?: boolean;
-  embeddedPreview?: boolean;
-  sideOperationsPosition?: SideOperationsPosition;
-  sidePosition?: SideOperationsPosition;
-  onReferenceSelection?: () => void;
+  canvasData?: CanavsData
+  readOnly?: boolean
+  hideHeader?: boolean
+  embeddedPreview?: boolean
+  sideOperationsPosition?: SideOperationsPosition
+  sidePosition?: SideOperationsPosition
+  onReferenceSelection?: () => void
   onCollaborationNodeSelection?: (nodeId: string | null) => void
   ownedReadOnly?: boolean
 }
 
-export type CanvasFlowProps = CanavsFlowProps;
+export type CanvasFlowProps = CanavsFlowProps
 
 export const resolveSideOperationsPosition = (
   propPosition?: SideOperationsPosition,
-  aliasPosition?: SideOperationsPosition
+  aliasPosition?: SideOperationsPosition,
 ): SideOperationsPosition => {
-  if (propPosition === 'left' || propPosition === 'right') return propPosition;
-  if (aliasPosition === 'left' || aliasPosition === 'right') return aliasPosition;
+  if (propPosition === 'left' || propPosition === 'right') return propPosition
+  if (aliasPosition === 'left' || aliasPosition === 'right') return aliasPosition
   if (typeof window !== 'undefined') {
     try {
       const urlParam =
         new URLSearchParams(window.location.search).get('sideOperationsPosition') ||
-        new URLSearchParams(window.location.search).get('sidePosition');
-      if (urlParam === 'left' || urlParam === 'right') return urlParam;
+        new URLSearchParams(window.location.search).get('sidePosition')
+      if (urlParam === 'left' || urlParam === 'right') return urlParam
       const stored =
         window.localStorage?.getItem('canvas_side_operations_position') ||
-        window.localStorage?.getItem('side_operations_position');
-      if (stored === 'left' || stored === 'right') return stored;
+        window.localStorage?.getItem('side_operations_position')
+      if (stored === 'left' || stored === 'right') return stored
     } catch {
       // ignore
     }
   }
-  return setting.sideOperationsPosition || 'right';
-};
+  return setting.sideOperationsPosition || 'right'
+}
 
 const guardedCard = withReadOnlyNodeGuard(CanvasCard, true)
 const CANVAS_NODE_TYPES = {
@@ -187,15 +189,15 @@ const CANVAS_NODE_TYPES = {
   videoProcessTool: withReadOnlyNodeGuard<NodeProps>(VideoProcessTool),
   videoEditorTool: withReadOnlyNodeGuard<NodeProps>(PersonalLocalEditor),
   directorDeskTool: withReadOnlyNodeGuard<NodeProps>(PersonalLocalEditor),
-};
+}
 
 // 控制台启用：sessionStorage.setItem('canvas-node-debug', '1')
-const CANVAS_NODE_DEBUG_KEY = 'canvas-node-debug';
+const CANVAS_NODE_DEBUG_KEY = 'canvas-node-debug'
 
 const CANVAS_EDGE_TYPES = {
   default: DefaultLine,
   animated: AnimationEdge,
-};
+}
 
 const CanvasFlow = ({
   canvasData,
@@ -208,18 +210,18 @@ const CanvasFlow = ({
   onCollaborationNodeSelection,
   ownedReadOnly = false,
 }: CanavsFlowProps) => {
-  const resolvedSideOperationsPosition = resolveSideOperationsPosition(sideOperationsPosition, sidePosition);
-  const nodes = useFlowStore(state => state.nodes);
-  const edges = useFlowStore(state => state.edges);
-  const focusNodes = useFlowStore(state => state.focusNodes);
-  const modelsMap = useFlowStore(state => state.modelsMap);
-  const status = useFlowStore(state => state.status);
-  const storyboardDropPreview = useFlowStore(state => state.storyboardDropPreview);
-  const modelNodePermission = useFlowStore(state => state.modelNodePermission);
-  const versionConflict = useFlowStore(state => state.versionConflict);
-  const navigator = useNavigate();
-  const location = useLocation();
-  const { authStatus } = useAuth();
+  const resolvedSideOperationsPosition = resolveSideOperationsPosition(sideOperationsPosition, sidePosition)
+  const nodes = useFlowStore(state => state.nodes)
+  const edges = useFlowStore(state => state.edges)
+  const focusNodes = useFlowStore(state => state.focusNodes)
+  const modelsMap = useFlowStore(state => state.modelsMap)
+  const status = useFlowStore(state => state.status)
+  const storyboardDropPreview = useFlowStore(state => state.storyboardDropPreview)
+  const modelNodePermission = useFlowStore(state => state.modelNodePermission)
+  const versionConflict = useFlowStore(state => state.versionConflict)
+  const navigator = useNavigate()
+  const location = useLocation()
+  const { authStatus } = useAuth()
   const {
     setNodes,
     setEdges,
@@ -243,35 +245,35 @@ const CanvasFlow = ({
     setReadOnly,
     invalidateMediaDimensionRequests,
     persistNodeChanges,
-  } = useFlowStore(state => state.actions);
-  const storeApi = useStoreApi();
-  const reactFlowInstance = useRef<any>(null);
-  const isConnectEndRef = useRef(false);
-  const routeParams = useParams({ strict: false }) as { id: string };
-  const [name, setName] = useState('');
-  const [temp, setTemp] = useState(false); // 是否缓存画布
-  const [thumbnailUrl, setThumbnailUrl] = useState(''); // 画布封面图
-  const [templateId, setTemplateId] = useState<number | string>(0);
-  const [shouldConfirmBeforeUnload, setShouldConfirmBeforeUnload] = useState(false);
+  } = useFlowStore(state => state.actions)
+  const storeApi = useStoreApi()
+  const reactFlowInstance = useRef<any>(null)
+  const isConnectEndRef = useRef(false)
+  const routeParams = useParams({ strict: false }) as { id: string }
+  const [name, setName] = useState('')
+  const [temp, setTemp] = useState(false) // 是否缓存画布
+  const [thumbnailUrl, setThumbnailUrl] = useState('') // 画布封面图
+  const [templateId, setTemplateId] = useState<number | string>(0)
+  const [shouldConfirmBeforeUnload, setShouldConfirmBeforeUnload] = useState(false)
   const [contextMenu, setContextMenu] = useState<{
-    x: number;
-    y: number;
-    show: boolean;
-    fromHandle?: Handle | null;
+    x: number
+    y: number
+    show: boolean
+    fromHandle?: Handle | null
     /** 多选加号松手后的批量连线源节点 */
-    multiSourceNodeIds?: string[];
-  }>({ x: 0, y: 0, show: false });
+    multiSourceNodeIds?: string[]
+  }>({ x: 0, y: 0, show: false })
   // 添加loading状态
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(true)
   const [selectedMap, setSelectedMap] = useState<{
-    nodes: Node[];
-    edges: Edge[];
-    allNodes: Node[];
-  } | null>();
+    nodes: Node[]
+    edges: Edge[]
+    allNodes: Node[]
+  } | null>()
   const collaboration = ownedReadOnly ? getCanvasViewBinding()?.collaboration : undefined
   const collaborativeGraph = !!collaboration?.graph
   const graphSurface = useCollaborationGraph(collaboration, nodes, edges, setNodes, onCollaborationNodeSelection)
-  const { helperLines, helperLinesHighlighted, snapPulse, applyHelperLineSnap } = useHelperLines();
+  const { helperLines, helperLinesHighlighted, snapPulse, applyHelperLineSnap } = useHelperLines()
   // TODO: 因未能按期获取到必要的素材资源，暂时隐藏新手引导的功能
   // const canvasOnboarding = useCanvasOnboarding({
   //   arrowColor: '#4355f4',
@@ -281,13 +283,13 @@ const CanvasFlow = ({
   // });
   const redirectToLoginForReadOnly = useCallback(() => {
     if (!readOnly || ownedReadOnly || authStatus.status === 'logged_in') {
-      return false;
+      return false
     }
 
-    const searchStr = location.searchStr || '';
-    sessionStorage.setItem('redirectPath', location.pathname + searchStr);
-    navigator({ to: '/login' });
-    return true;
+    const searchStr = location.searchStr || ''
+    sessionStorage.setItem('redirectPath', location.pathname + searchStr)
+    navigator({ to: '/login' })
+    return true
   }, [readOnly, ownedReadOnly, authStatus.status, location.pathname, location.searchStr, navigator])
   const flowEdges = useMemo(() => {
     const sourceEdges = collaborativeGraph ? graphSurface.edges : edges
@@ -296,43 +298,43 @@ const CanvasFlow = ({
       const relativeEdgeIds = new Set(getRelativeEdgesByNodes(selectedMap.nodes, sourceEdges).map(item => item.id))
       displayEdges = sourceEdges.map(item => (relativeEdgeIds.has(item.id) ? { ...item, style: { ...item.style, stroke: '#fff' } } : item))
     }
-    return syncIntraGroupEdgeZIndex(displayEdges, nodes);
+    return syncIntraGroupEdgeZIndex(displayEdges, nodes)
   }, [selectedMap, edges, nodes, collaborativeGraph, graphSurface.edges])
 
   const syncViewportZoom = useCallback(
     (viewport: Viewport) => {
-      setZoom(viewport.zoom);
+      setZoom(viewport.zoom)
     },
-    [setZoom]
-  );
+    [setZoom],
+  )
 
   useOnViewportChange({
     onChange: syncViewportZoom,
     onEnd: syncViewportZoom,
-  });
+  })
 
   // 实现打组功能：从 store 当前 nodes 按选中 id 解析节点再打组，避免批量添加后立即打组时
   // selectedMap 中的节点尚未包含 measured 尺寸，导致组宽高计算错误（组变得很窄）
   const handleGroup = () => {
-    const selected = selectedMap?.nodes;
-    if (!selected || selected.length < 2) return;
-    const selectedIds = selected.map((n: Node) => n.id);
-    const resolvedNodes = nodes.filter((n: Node) => selectedIds.includes(n.id));
-    if (resolvedNodes.length < 2) return;
+    const selected = selectedMap?.nodes
+    if (!selected || selected.length < 2) return
+    const selectedIds = selected.map((n: Node) => n.id)
+    const resolvedNodes = nodes.filter((n: Node) => selectedIds.includes(n.id))
+    if (resolvedNodes.length < 2) return
     if (resolvedNodes.some((n: Node) => n.parentId)) {
       openConfirmDialog('节点已经组合，是否取消原组合？', '确认后原组合将取消并创建新组合，请确认是否组合', async () => {
-        groupNodes(resolvedNodes);
-        closeConfirmDialog();
-        setSelectedMap(null);
-      });
+        groupNodes(resolvedNodes)
+        closeConfirmDialog()
+        setSelectedMap(null)
+      })
     } else {
-      groupNodes(resolvedNodes);
-      setSelectedMap(null);
+      groupNodes(resolvedNodes)
+      setSelectedMap(null)
     }
-  };
+  }
 
-  usePolling(status, routeParams.id);
-  const { confirmDialog, openConfirmDialog, closeConfirmDialog } = useConfirmDialog();
+  usePolling(status, routeParams.id)
+  const { confirmDialog, openConfirmDialog, closeConfirmDialog } = useConfirmDialog()
   const {
     isCtrlPressed,
     confirmDialog: deleteConfirmDialog,
@@ -347,247 +349,247 @@ const CanvasFlow = ({
 
   const selectedNodeIds = useMemo(() => {
     if (selectedMap) {
-      return selectedMap.nodes.map(item => item.id);
+      return selectedMap.nodes.map(item => item.id)
     }
-  }, [selectedMap]);
+  }, [selectedMap])
 
   const onInit = (rf: any) => {
-    reactFlowInstance.current = rf;
-  };
+    reactFlowInstance.current = rf
+  }
 
   useEffect(() => {
     if (!shouldConfirmBeforeUnload) {
-      return;
+      return
     }
 
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = '';
-    };
+      event.preventDefault()
+      event.returnValue = ''
+    }
 
-    window.addEventListener('beforeunload', handleBeforeUnload);
+    window.addEventListener('beforeunload', handleBeforeUnload)
 
     return () => {
-      window.removeEventListener('beforeunload', handleBeforeUnload);
-    };
-  }, [shouldConfirmBeforeUnload]);
+      window.removeEventListener('beforeunload', handleBeforeUnload)
+    }
+  }, [shouldConfirmBeforeUnload])
 
   // Owned views consume the Client's native initialization and never reset its Store.
   const ownedBinding = (!readOnly || ownedReadOnly) && !embeddedPreview ? getCanvasViewBinding() : undefined
   useEffect(() => {
-    if (!ownedBinding) return;
+    if (!ownedBinding) return
     const syncMetadata = () => {
-      const metadata = ownedBinding.getCanvasMetadata();
-      setName(metadata.name); setTemp(metadata.temp); setThumbnailUrl(metadata.thumbnailUrl); setTemplateId(metadata.templateId);
-      setShouldConfirmBeforeUnload(metadata.temp); setLoading(ownedBinding.getReadiness().phase === 'loading');
-    };
-    syncMetadata();
-    const stages = ownedBinding.getInitialization();
-    if (stages.models.status === 'failed') toast.error('获取模型参数失败');
-    if (stages.graph.replacedSubscriptionModel) toast.success('检测到画布中使用了您未订阅的模型，已自动帮您替换到相似效果的模型');
-    const unsubscribe = ownedBinding.subscribeReadiness(syncMetadata);
+      const metadata = ownedBinding.getCanvasMetadata()
+      setName(metadata.name); setTemp(metadata.temp); setThumbnailUrl(metadata.thumbnailUrl); setTemplateId(metadata.templateId)
+      setShouldConfirmBeforeUnload(metadata.temp); setLoading(ownedBinding.getReadiness().phase === 'loading')
+    }
+    syncMetadata()
+    const stages = ownedBinding.getInitialization()
+    if (stages.models.status === 'failed') toast.error('获取模型参数失败')
+    if (stages.graph.replacedSubscriptionModel) toast.success('检测到画布中使用了您未订阅的模型，已自动帮您替换到相似效果的模型')
+    const unsubscribe = ownedBinding.subscribeReadiness(syncMetadata)
     void ownedBinding.loadUiData().then(() => {
-      if (ownedBinding.getInitialization().prices.status === 'failed') toast.error('获取价格表失败');
-    }).catch(error => console.error('Canvas auxiliary data failed:', error));
-    return unsubscribe;
-  }, [ownedBinding]);
+      if (ownedBinding.getInitialization().prices.status === 'failed') toast.error('获取价格表失败')
+    }).catch(error => console.error('Canvas auxiliary data failed:', error))
+    return unsubscribe
+  }, [ownedBinding])
 
   // 获取工作流信息
   useEffect(() => {
-    if (ownedBinding) return;
-    setCanvasId(embeddedPreview ? '' : routeParams.id);
+    if (ownedBinding) return
+    setCanvasId(embeddedPreview ? '' : routeParams.id)
     const getCanavasData = async () => {
       const params = {
         id: routeParams.id,
-      };
-      const res: any = await getFlowData(params);
-      const data = res.data;
-      if (data === null) {
-        navigator({ to: '/', replace: true });
-        return false;
       }
-      setName(data.name || '');
-      setTemp(data.temp || false);
-      setThumbnailUrl(data.thumbnailUrl || '');
-      setTemplateId(data.templateId || 0);
-      return data;
-    };
+      const res: any = await getFlowData(params)
+      const data = res.data
+      if (data === null) {
+        navigator({ to: '/', replace: true })
+        return false
+      }
+      setName(data.name || '')
+      setTemp(data.temp || false)
+      setThumbnailUrl(data.thumbnailUrl || '')
+      setTemplateId(data.templateId || 0)
+      return data
+    }
     const getToneList = async () => {
-      const res: any = await fetchTone();
+      const res: any = await fetchTone()
       if (res.code === 'SUCCESS') {
         setCustomToneList(
           res.data.map((item: any) => {
             return {
               value: item.voiceId,
               label: item.name,
-            };
-          })
-        );
+            }
+          }),
+        )
       }
-    };
+    }
     const getModelMap = async () => {
       try {
-        const { modelsMap, modelMaxPromptMap } = await loadNativeModels();
-        setModelsMap(modelsMap);
-        setModelMaxPromptMap(modelMaxPromptMap);
+        const { modelsMap, modelMaxPromptMap } = await loadNativeModels()
+        setModelsMap(modelsMap)
+        setModelMaxPromptMap(modelMaxPromptMap)
       } catch {
-        toast.error('获取模型参数失败');
+        toast.error('获取模型参数失败')
       }
-    };
+    }
 
     const getAllPoint = async () => {
       try {
-        const res: any = await getAllRule();
+        const res: any = await getAllRule()
         if (res.code === 'SUCCESS') {
-          setPointList(res.data);
+          setPointList(res.data)
         } else {
-          toast.error('获取价格表失败');
+          toast.error('获取价格表失败')
         }
       } catch {
-        toast.error('获取价格表失败');
+        toast.error('获取价格表失败')
       }
-    };
+    }
 
     const getModelPermission = async () => {
       try {
-        const permission = await loadNativeModelPermission();
-        if (permission) setModelNodePermission(permission);
+        const permission = await loadNativeModelPermission()
+        if (permission) setModelNodePermission(permission)
       } catch (e) {
-        console.error('listModelNodeSetting failed:', e);
+        console.error('listModelNodeSetting failed:', e)
       }
-    };
+    }
 
     const getToolPermission = async () => {
       try {
         // data 为空数组时白名单为空，全部工具不可用
-        setToolNodePermission(await loadNativeToolPermission());
+        setToolNodePermission(await loadNativeToolPermission())
       } catch (e) {
-        console.error('listToolNodeSetting failed:', e);
+        console.error('listToolNodeSetting failed:', e)
       }
-    };
+    }
 
-    let cancelled = false;
-    const deferredCleanups: Array<() => void> = [];
+    let cancelled = false
+    const deferredCleanups: Array<() => void> = []
     const scheduleAfterCanvasPaint = (callback: () => void) => {
-      let firstFrameId = 0;
-      let secondFrameId = 0;
-      let idleId: number | null = null;
-      let timeoutId: number | null = null;
+      let firstFrameId = 0
+      let secondFrameId = 0
+      let idleId: number | null = null
+      let timeoutId: number | null = null
 
       const run = () => {
-        if (cancelled) return;
-        callback();
-      };
+        if (cancelled) return
+        callback()
+      }
 
       firstFrameId = window.requestAnimationFrame(() => {
         secondFrameId = window.requestAnimationFrame(() => {
-          if (cancelled) return;
+          if (cancelled) return
           if (typeof window.requestIdleCallback === 'function') {
-            idleId = window.requestIdleCallback(run, { timeout: 2000 });
+            idleId = window.requestIdleCallback(run, { timeout: 2000 })
           } else {
-            timeoutId = window.setTimeout(run, 300);
+            timeoutId = window.setTimeout(run, 300)
           }
-        });
-      });
+        })
+      })
 
       deferredCleanups.push(() => {
-        window.cancelAnimationFrame(firstFrameId);
-        window.cancelAnimationFrame(secondFrameId);
+        window.cancelAnimationFrame(firstFrameId)
+        window.cancelAnimationFrame(secondFrameId)
         if (idleId !== null && typeof window.cancelIdleCallback === 'function') {
-          window.cancelIdleCallback(idleId);
+          window.cancelIdleCallback(idleId)
         }
         if (timeoutId !== null) {
-          window.clearTimeout(timeoutId);
+          window.clearTimeout(timeoutId)
         }
-      });
-    };
+      })
+    }
 
     const initializeAll = async () => {
-      setLoading(true);
+      setLoading(true)
       if (readOnly) {
         try {
           if (canvasData) {
-            setName(canvasData.name || '');
-            setTemp(true);
-            setThumbnailUrl(canvasData.thumbnailUrl || '');
-            setReadOnly(true);
-            init(canvasData);
-            await Promise.all([getModelMap(), getAllPoint()]);
-            void getToneList();
+            setName(canvasData.name || '')
+            setTemp(true)
+            setThumbnailUrl(canvasData.thumbnailUrl || '')
+            setReadOnly(true)
+            init(canvasData)
+            await Promise.all([getModelMap(), getAllPoint()])
+            void getToneList()
             if (embeddedPreview) {
-              const initializedState = useFlowStore.getState();
-              setNodes(initializedState.nodes.map(node => (node.selected ? { ...node, selected: false } : node)));
-              setEdges(initializedState.edges.map(edge => (edge.selected ? { ...edge, selected: false } : edge)));
+              const initializedState = useFlowStore.getState()
+              setNodes(initializedState.nodes.map(node => (node.selected ? { ...node, selected: false } : node)))
+              setEdges(initializedState.edges.map(edge => (edge.selected ? { ...edge, selected: false } : edge)))
             }
           }
         } catch (error) {
-          console.error('Failed to load read-only canvas:', error);
+          console.error('Failed to load read-only canvas:', error)
         } finally {
-          if (!cancelled) setLoading(false);
+          if (!cancelled) setLoading(false)
         }
       } else {
         try {
-          const flowRow = await getCanavasData();
-          if (cancelled) return;
-          setShouldConfirmBeforeUnload(flowRow.temp === true);
-          await Promise.all([getModelMap(), getModelPermission(), getToolPermission()]);
-          let fallbackMap: Record<string, string> = {};
+          const flowRow = await getCanavasData()
+          if (cancelled) return
+          setShouldConfirmBeforeUnload(flowRow.temp === true)
+          await Promise.all([getModelMap(), getModelPermission(), getToolPermission()])
+          let fallbackMap: Record<string, string> = {}
           try {
-            fallbackMap = await fetchSubscriptionModelMap();
+            fallbackMap = await fetchSubscriptionModelMap()
           } catch {
-            fallbackMap = {};
+            fallbackMap = {}
           }
-          if (cancelled) return;
+          if (cancelled) return
           // await 后需读 store 当前快照；此处 hook 闭包可能尚未随 setState 更新
           const migration: ProcessNodesMigrationInput = {
             modelNodePermission: useFlowStore.getState().modelNodePermission,
             subscriptionFallbackMap: fallbackMap,
-          };
-          const replaced = init(flowRow, migration);
+          }
+          const replaced = init(flowRow, migration)
           if (replaced) {
-            toast.success('检测到画布中使用了您未订阅的模型，已自动帮您替换到相似效果的模型');
+            toast.success('检测到画布中使用了您未订阅的模型，已自动帮您替换到相似效果的模型')
           }
           scheduleAfterCanvasPaint(() => {
-            void Promise.all([getToneList(), getAllPoint()]);
-          });
+            void Promise.all([getToneList(), getAllPoint()])
+          })
         } catch (error) {
-          console.error('Failed to load data:', error);
+          console.error('Failed to load data:', error)
         } finally {
-          if (!cancelled) setLoading(false);
+          if (!cancelled) setLoading(false)
         }
       }
-    };
+    }
 
-    initializeAll();
+    initializeAll()
     return () => {
-      cancelled = true;
-      deferredCleanups.forEach(cleanup => cleanup());
-      reset();
-    };
-  }, []);
+      cancelled = true
+      deferredCleanups.forEach(cleanup => cleanup())
+      reset()
+    }
+  }, [])
 
   useEffect(() => {
     if (focusNodes && reactFlowInstance.current) {
-      focusOnNodes(reactFlowInstance, focusNodes);
+      focusOnNodes(reactFlowInstance, focusNodes)
     }
-  }, [focusNodes]);
+  }, [focusNodes])
 
   // 监听强制关闭菜单的全局信号
   useEffect(() => {
-    const handleForceHide = () => setContextMenu({ x: 0, y: 0, show: false });
-    window.addEventListener('canvas:hide-context-menu', handleForceHide);
-    return () => window.removeEventListener('canvas:hide-context-menu', handleForceHide);
-  }, []);
+    const handleForceHide = () => setContextMenu({ x: 0, y: 0, show: false })
+    window.addEventListener('canvas:hide-context-menu', handleForceHide)
+    return () => window.removeEventListener('canvas:hide-context-menu', handleForceHide)
+  }, [])
 
   // 节点列表中新增节点（含多选加号松手后的全量菜单批量连入）
   const handleAddContent = useCallback(
     (type: string, contextMenu?: any) => {
-      if (redirectToLoginForReadOnly()) return;
-      if (!reactFlowInstance.current) return;
-      storeApi.setState({ nodesSelectionActive: false });
-      setContextMenu({ x: 0, y: 0, show: false });
+      if (redirectToLoginForReadOnly()) return
+      if (!reactFlowInstance.current) return
+      storeApi.setState({ nodesSelectionActive: false })
+      setContextMenu({ x: 0, y: 0, show: false })
 
-      const canvasPosition = getNodePosition(reactFlowInstance, contextMenu);
+      const canvasPosition = getNodePosition(reactFlowInstance, contextMenu)
 
       if (ownedReadOnly) {
         const graph = collaboration?.graph
@@ -596,7 +598,7 @@ const CanvasFlow = ({
         if (type === 'text' || type === 'image' || type === 'video' || type === 'audio') action = { type: 'create', nodeType: type, position: canvasPosition }
         else if (isCanvasToolType(type)) action = { type: 'createTool', nodeType: type, position: canvasPosition }
         else return
-        void graph.apply(action, graph.version()).then(([id]) => {
+        void addSharedNode(collaboration, action, ([id]) => {
           if (!id || !reactFlowInstance.current || getCanvasViewBinding()?.collaboration !== collaboration) return
           const current = useFlowStore.getState()
           if (!current.nodes.some(node => node.id === id)) return
@@ -604,34 +606,34 @@ const CanvasFlow = ({
           current.actions.setNodes(current.nodes.map(node => ({ ...node, selected: node.id === id })))
           onReferenceSelection?.()
           onCollaborationNodeSelection?.(id)
-        }).catch(error => toast.error(collaborationMessage(error)))
+        })
         return
       }
       const basic = {
         position: canvasPosition,
         type,
-      };
+      }
 
-      const newNode = applyEmptyMediaNodeDimensions(createNode(modelsMap, basic, modelNodePermission));
-      const multiSourceNodeIds: string[] | undefined = contextMenu?.multiSourceNodeIds;
+      const newNode = applyEmptyMediaNodeDimensions(createNode(modelsMap, basic, modelNodePermission))
+      const multiSourceNodeIds: string[] | undefined = contextMenu?.multiSourceNodeIds
       if (multiSourceNodeIds?.length) {
-        const sourceNodes = nodes.filter(n => multiSourceNodeIds.includes(n.id));
-        const { edges: prepared, failed } = prepareMultiConnectEdges(sourceNodes, newNode.id, [...nodes, newNode], edges, null);
+        const sourceNodes = nodes.filter(n => multiSourceNodeIds.includes(n.id))
+        const { edges: prepared, failed } = prepareMultiConnectEdges(sourceNodes, newNode.id, [...nodes, newNode], edges, null)
         // 菜单新建连入：先清框选残留的边选中态，再批量写入（dragAddNodes 会取消节点选中）
-        setEdges(edges.map(stripEdgeTransientUiState));
-        setSeletion(false);
-        setSelectedMap(null);
-        dragAddNodes([newNode], prepared);
+        setEdges(edges.map(stripEdgeTransientUiState))
+        setSeletion(false)
+        setSelectedMap(null)
+        dragAddNodes([newNode], prepared)
         if (failed.length > 0) {
-          toast.warning(prepared.length === 0 ? `${failed.length} 个节点无法连入该目标` : `${failed.length} 个节点无法连入该目标，其余已连入`);
+          toast.warning(prepared.length === 0 ? `${failed.length} 个节点无法连入该目标` : `${failed.length} 个节点无法连入该目标，其余已连入`)
         }
-        return;
+        return
       }
       if (contextMenu && contextMenu.fromHandle) {
-        const newEdge = createDragEdge(contextMenu.fromHandle, newNode.id);
-        dragAddNode(newNode, newEdge);
+        const newEdge = createDragEdge(contextMenu.fromHandle, newNode.id)
+        dragAddNode(newNode, newEdge)
       } else {
-        addNode([newNode]);
+        addNode([newNode])
       }
     },
     [
@@ -651,7 +653,7 @@ const CanvasFlow = ({
       storeApi,
       setEdges,
       setSeletion],
-  );
+  )
 
   const handleMultiConnectMenu = useCallback((payload: { x: number; y: number; sourceNodeIds: string[] }) => {
     setContextMenu({
@@ -659,45 +661,46 @@ const CanvasFlow = ({
       y: payload.y,
       show: true,
       multiSourceNodeIds: payload.sourceNodeIds,
-    });
-    isConnectEndRef.current = true;
+    })
+    isConnectEndRef.current = true
     setTimeout(() => {
-      isConnectEndRef.current = false;
-    }, 200);
-  }, []);
+      isConnectEndRef.current = false
+    }, 200)
+  }, [])
 
   const clearMultiConnectSelection = useCallback(() => {
-    setSelectedMap(null);
-    setSeletion(false);
-  }, [setSeletion]);
+    setSelectedMap(null)
+    setSeletion(false)
+  }, [setSeletion])
 
-  const { multiConnectActive, multiConnectAnchors, multiConnectToX, multiConnectToY, startMultiConnect } = useMultiConnect(handleMultiConnectMenu, clearMultiConnectSelection);
+  const { multiConnectActive, multiConnectAnchors, multiConnectToX, multiConnectToY,
+    startMultiConnect } = useMultiConnect(handleMultiConnectMenu, clearMultiConnectSelection)
 
   /** 将资产加入画布，支持单个或多个；多个时按 450px 横向间距排列 */
   const handleAddHistory = useCallback(
     async (items: AddHistoryItem[]) => {
-      if (redirectToLoginForReadOnly()) return;
-      if (!reactFlowInstance.current || !items.length) return;
-      storeApi.setState({ nodesSelectionActive: false });
-      const canvasPosition = getCenterPosition(reactFlowInstance.current, true);
-      const NODE_X_OFFSET = defaultWidth + 50;
-      const NODE_Y_OFFSET = defaultHeight + 50;
+      if (redirectToLoginForReadOnly()) return
+      if (!reactFlowInstance.current || !items.length) return
+      storeApi.setState({ nodesSelectionActive: false })
+      const canvasPosition = getCenterPosition(reactFlowInstance.current, true)
+      const NODE_X_OFFSET = defaultWidth + 50
+      const NODE_Y_OFFSET = defaultHeight + 50
 
-      let prevBatchIndex: number | undefined;
-      let indexInBatch = 0;
-      const positionedItems = items.map(item => {
-        const batchIndex = item.index ?? 0;
+      let prevBatchIndex: number | undefined
+      let indexInBatch = 0
+      const positionedItems = items.map((item) => {
+        const batchIndex = item.index ?? 0
         if (prevBatchIndex !== undefined && batchIndex > prevBatchIndex) {
-          indexInBatch = 0;
+          indexInBatch = 0
         }
-        prevBatchIndex = batchIndex;
+        prevBatchIndex = batchIndex
         const position = {
           x: canvasPosition.x + NODE_X_OFFSET * indexInBatch,
           y: canvasPosition.y + NODE_Y_OFFSET * batchIndex,
-        };
-        indexInBatch += 1;
-        return { item, position };
-      });
+        }
+        indexInBatch += 1
+        return { item, position }
+      })
 
       if (ownedReadOnly) {
         const graph = collaboration?.graph
@@ -713,24 +716,24 @@ const CanvasFlow = ({
         return
       }
 
-      const newNodes: Node[] = [];
+      const newNodes: Node[] = []
       for (const { item, position } of positionedItems) {
-        const providedMeasured = item.measured || (item.width && item.height ? { width: item.width, height: item.height } : null);
+        const providedMeasured = item.measured || (item.width && item.height ? { width: item.width, height: item.height } : null)
         const measured = providedMeasured
           ? { width: providedMeasured.width, height: providedMeasured.height, measured: providedMeasured }
-          : await measureMediaNodeSize(item.type, item.value);
+          : await measureMediaNodeSize(item.type, item.value)
         const basic = {
           position,
           type: item.type,
           value: item.value,
           ...(measured || {}),
-        };
-        newNodes.push(createNode(modelsMap, basic, modelNodePermission));
+        }
+        newNodes.push(createNode(modelsMap, basic, modelNodePermission))
       }
-      addNode(newNodes);
+      addNode(newNodes)
     },
     [reactFlowInstance, modelsMap, modelNodePermission, redirectToLoginForReadOnly, ownedReadOnly, collaboration, storeApi, addNode],
-  );
+  )
 
   // 监听节点变化
   const onNodesChange = useCallback(
@@ -742,14 +745,14 @@ const CanvasFlow = ({
       }
       changes = filterProtectedNodeChanges(changes, nodes, edges)
       // 单节点拖拽：对齐吸附 + 辅助线（多选拖动跳过）
-      applyHelperLineSnap(changes, nodes);
+      applyHelperLineSnap(changes, nodes)
 
-      const changedNodes = applyNodeChanges(changes, nodes);
-      const { updateNodes: rawUpdateNodes, deleteNodeIds, positionNodes, manualResizeNodeIds } = processNodeChanges(changes);
-      const manualResizeNodeIdSet = new Set<string>(manualResizeNodeIds);
-      const nextNodes = changedNodes.map(node => {
-        const sourceValue = getMediaDimensionMeta(node)?.sourceValue || getMediaNodeValue(node) || '';
-        if (!manualResizeNodeIdSet.has(node.id) || !sourceValue || !getMediaDimensionPolicy(node.type)) return node;
+      const changedNodes = applyNodeChanges(changes, nodes)
+      const { updateNodes: rawUpdateNodes, deleteNodeIds, positionNodes, manualResizeNodeIds } = processNodeChanges(changes)
+      const manualResizeNodeIdSet = new Set<string>(manualResizeNodeIds)
+      const nextNodes = changedNodes.map((node) => {
+        const sourceValue = getMediaDimensionMeta(node)?.sourceValue || getMediaNodeValue(node) || ''
+        if (!manualResizeNodeIdSet.has(node.id) || !sourceValue || !getMediaDimensionPolicy(node.type)) return node
 
         return {
           ...node,
@@ -761,35 +764,35 @@ const CanvasFlow = ({
               mode: 'manual',
             } satisfies MediaDimensionMeta,
           },
-        };
-      });
-      const updateNodes = rawUpdateNodes.map(item => {
-        if (!manualResizeNodeIdSet.has(item.id)) return item;
-        const node = nextNodes.find(currentNode => currentNode.id === item.id);
+        }
+      })
+      const updateNodes = rawUpdateNodes.map((item) => {
+        if (!manualResizeNodeIdSet.has(item.id)) return item
+        const node = nextNodes.find(currentNode => currentNode.id === item.id)
         return node
           ? {
-              ...item,
-              data: {
-                dimensionMeta: node.data.dimensionMeta,
-              },
-            }
-          : item;
-      });
-      setNodes(nextNodes);
-      invalidateMediaDimensionRequests([...manualResizeNodeIds, ...deleteNodeIds]);
+            ...item,
+            data: {
+              dimensionMeta: node.data.dimensionMeta,
+            },
+          }
+          : item
+      })
+      setNodes(nextNodes)
+      invalidateMediaDimensionRequests([...manualResizeNodeIds, ...deleteNodeIds])
       // 更新选中节点的位置
       if (positionNodes) {
-        selectedMap?.nodes.forEach(node => {
-          positionNodes.forEach(item => {
+        selectedMap?.nodes.forEach((node) => {
+          positionNodes.forEach((item) => {
             if (item.id == node.id) {
-              node.position = item.position;
+              node.position = item.position
             }
-          });
-        });
+          })
+        })
       }
       if (updateNodes.length > 0 || deleteNodeIds.length > 0) {
-        persistNodeChanges(updateNodes, deleteNodeIds);
-        recordSnapshot();
+        persistNodeChanges(updateNodes, deleteNodeIds)
+        recordSnapshot()
       }
     },
     [
@@ -804,69 +807,69 @@ const CanvasFlow = ({
       recordSnapshot,
       selectedMap,
       applyHelperLineSnap],
-  );
+  )
 
   // 监听连线变化
   const onEdgesChange = useCallback(
     (changes: any) => {
-      if (embeddedPreview || readOnly) return;
-      if (redirectToLoginForReadOnly()) return;
+      if (embeddedPreview || readOnly) return
+      if (redirectToLoginForReadOnly()) return
       const newEdges = applyEdgeChanges(filterProtectedEdgeChanges(changes, edges), edges)
-      setEdges(newEdges);
+      setEdges(newEdges)
     },
-    [edges, embeddedPreview, redirectToLoginForReadOnly, readOnly]
-  );
+    [edges, embeddedPreview, redirectToLoginForReadOnly, readOnly],
+  )
 
   // 监听连接操作
   const onConnect = useCallback(
     (params: any) => {
       if (embeddedPreview || readOnly) return
-      if (redirectToLoginForReadOnly()) return;
-      connect(params);
+      if (redirectToLoginForReadOnly()) return
+      connect(params)
     },
     [edges, embeddedPreview, readOnly, redirectToLoginForReadOnly],
-  );
+  )
 
   const isValidConnection = useCallback(
     (connection: Connection | Edge) => {
-      return validateConnection(connection, nodes);
+      return validateConnection(connection, nodes)
     },
-    [nodes]
-  );
+    [nodes],
+  )
 
   const {
     onNodeDragStart: handleStoryboardNodeDragStart,
     onNodeDrag: handleStoryboardNodeDrag,
     onNodeDragStop: handleStoryboardNodeDragStop,
-  } = useStoryboardNodeDrop(redirectToLoginForReadOnly);
+  } = useStoryboardNodeDrop(redirectToLoginForReadOnly)
 
   // 监听连接结束事件
   const onConnectEnd = useCallback(
     (event: any, connectionState: FinalConnectionState) => {
       if (embeddedPreview || readOnly) return
-      if (redirectToLoginForReadOnly()) return;
+      if (redirectToLoginForReadOnly()) return
       // 如果没有连接到节点，则显示上下文菜单
       if (!connectionState.isValid) {
         // 工具节点拖出未连接时不显示右键菜单
         if (connectionState.fromNode?.type?.includes('Tool')) {
-          return;
+          return
         }
         // 获取鼠标位置
-        const { clientX, clientY } = event;
+        const { clientX, clientY } = event
         setContextMenu({
           fromHandle: connectionState.fromHandle,
           x: clientX,
           y: clientY,
           show: true,
-        });
-        isConnectEndRef.current = true;
+        })
+        isConnectEndRef.current = true
         setTimeout(() => {
-          isConnectEndRef.current = false;
-        }, 200);
+          isConnectEndRef.current = false
+        }, 200)
       }
     },
     [embeddedPreview, readOnly, redirectToLoginForReadOnly],
-  );
+  )
 
   // 监听选中变化
   const handleSelectionChange = useCallback(
@@ -874,47 +877,47 @@ const CanvasFlow = ({
       if (readOnly && !collaborativeGraph) return
       // 打印节点日志用于测试
       if (import.meta.env.MODE !== 'production') {
-        console.log('select', params.nodes);
+        console.log('select', params.nodes)
       }
       if (sessionStorage.getItem(CANVAS_NODE_DEBUG_KEY) === '1' && params.nodes.length === 1) {
-        const node = params.nodes[0];
-        const label = `${node.type ?? 'unknown'} · ${node.data.title}`;
-        const color = handlerColorMap[`${node.type}_source` as keyof typeof handlerColorMap];
+        const node = params.nodes[0]
+        const label = `${node.type ?? 'unknown'} · ${node.data.title}`
+        const color = handlerColorMap[`${node.type}_source` as keyof typeof handlerColorMap]
         if (color) {
-          console.info(`%c${label}`, `background:${color};color:#fff;padding:2px 6px;border-radius:4px;font-weight:600`, node);
+          console.info(`%c${label}`, `background:${color};color:#fff;padding:2px 6px;border-radius:4px;font-weight:600`, node)
         } else {
-          console.info(label, node);
+          console.info(label, node)
         }
       }
       // 过滤掉type为'group'的节点，只保留非group类型的节点用于多选
-      const nonGroupNodes = params.nodes.filter((node: Node) => node.type !== 'group');
+      const nonGroupNodes = params.nodes.filter((node: Node) => node.type !== 'group')
 
       if ((collaborativeGraph ? params.nodes : nonGroupNodes).length > 1) {
-        setSeletion(true);
+        setSeletion(true)
       } else {
-        setSeletion(false);
+        setSeletion(false)
       }
       setSelectedMap({
         ...params,
         nodes: nonGroupNodes,
         allNodes: params.nodes, // 用于单选删除组节点操作
-      });
+      })
     },
     [readOnly, collaborativeGraph],
-  );
+  )
 
   const handleDoubleClick = useCallback(
     (event: React.MouseEvent) => {
       if (readOnly && !graphSurface.canInteract) return
-      if (redirectToLoginForReadOnly()) return;
-      const el = event.target as HTMLElement;
+      if (redirectToLoginForReadOnly()) return
+      const el = event.target as HTMLElement
       // 仅允许在画布空白 pane 上触发；节点内部/弹层(Portal)等双击不触发
-      if (!el.closest('.react-flow__pane')) return;
-      if (el.closest('.react-flow__node, .react-flow__panel, .react-flow__minimap')) return;
-      setContextMenu({ x: event.clientX, y: event.clientY, show: true });
+      if (!el.closest('.react-flow__pane')) return
+      if (el.closest('.react-flow__node, .react-flow__panel, .react-flow__minimap')) return
+      setContextMenu({ x: event.clientX, y: event.clientY, show: true })
     },
     [readOnly, graphSurface.canInteract, redirectToLoginForReadOnly],
-  );
+  )
 
   const onSelectionEnd = () => {
     if (collaborativeGraph) {
@@ -927,23 +930,23 @@ const CanvasFlow = ({
           return {
             ...item,
             selected: false,
-          };
+          }
         } else {
-          return item;
+          return item
         }
-      })
-    );
-    onReferenceSelection?.();
-  };
+      }),
+    )
+    onReferenceSelection?.()
+  }
 
   // 点击其他地方隐藏菜单
   const handleClickOutside = useCallback(() => {
     if (isConnectEndRef.current) {
-      isConnectEndRef.current = false;
-      return;
+      isConnectEndRef.current = false
+      return
     }
-    setContextMenu({ x: 0, y: 0, show: false });
-  }, [isConnectEndRef]);
+    setContextMenu({ x: 0, y: 0, show: false })
+  }, [isConnectEndRef])
 
   return (
     <div
@@ -955,7 +958,8 @@ const CanvasFlow = ({
       onDrop={handleDrop}
     >
       {/* TODO: 因未能按期获取到必要的素材资源，暂时隐藏新手引导的功能 */}
-      {/* <div data-onboarding-target={CANVAS_ONBOARDING_TARGETS.center} className='absolute top-0 left-0 w-full h-full flex items-center justify-center'></div> */}
+      {/* <div data-onboarding-target={CANVAS_ONBOARDING_TARGETS.center}
+        className='absolute top-0 left-0 w-full h-full flex items-center justify-center'></div> */}
       <CollaborationResizeContext.Provider value={collaborativeGraph ? graphSurface.resize : null}>
         <ReactFlow
           className={collaborativeGraph ? styles.collaborative : undefined}
@@ -1032,7 +1036,7 @@ const CanvasFlow = ({
         </ReactFlow>
       </CollaborationResizeContext.Provider>
       <MultiConnectionPreview active={multiConnectActive} anchors={multiConnectAnchors} toX={multiConnectToX} toY={multiConnectToY} />
-      {!embeddedPreview && (!ownedReadOnly || graphSurface.canInteract) && (
+      {!embeddedPreview && (!ownedReadOnly || graphSurface.canInteract || graphSurface.gesturePending) && (
         <SideOperations
           basicOnly={ownedReadOnly}
           position={resolvedSideOperationsPosition}
@@ -1052,7 +1056,8 @@ const CanvasFlow = ({
             size='sm'
             variant='secondary'
             className='h-8 shrink-0 rounded-lg bg-neutral-700 px-4 text-sm font-semibold hover:bg-neutral-600'
-            onClick={() => { if (ownedBinding) void ownedBinding.reloadFromUi().catch(error => toast.error(error.message)); else window.location.reload(); }}
+            onClick={() => { if (ownedBinding) void ownedBinding.reloadFromUi().catch(
+              error => toast.error(error.message)); else window.location.reload() }}
           >
             刷新
           </Button>
@@ -1065,11 +1070,12 @@ const CanvasFlow = ({
       {/* 空白提示 */}
       <EmptyPlaceholder show={!contextMenu.show && !nodes.length} />
       {/* TODO: 因未能按期获取到必要的素材资源，暂时隐藏新手引导的功能 */}
-      {/* {!readOnly && !hideHeader && <CanvasOnboardingFloatingButton loading={canvasOnboarding.loading} onRestart={canvasOnboarding.restart} />} */}
+      {/* {!readOnly && !hideHeader && <CanvasOnboardingFloatingButton
+        loading={canvasOnboarding.loading} onRestart={canvasOnboarding.restart} />} */}
       {/* 全屏Loading */}
       <FullscreenLoading loading={loading} />
     </div>
-  );
-};
+  )
+}
 
-export default CanvasFlow;
+export default CanvasFlow

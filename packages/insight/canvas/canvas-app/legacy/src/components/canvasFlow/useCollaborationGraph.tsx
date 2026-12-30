@@ -73,6 +73,7 @@ export function useCollaborationGraph(
   const [edgeSelection, setEdgeSelection] = useState<Map<string, boolean>>(() => new Map())
   const [resizeId, setResizeId] = useState<string>()
   const [gestureActive, setGestureActive] = useState(false)
+  const [gesturePending, setGesturePending] = useState(false)
   const connected = useSyncExternalStore(view?.subscribe ?? subscribeEmpty, () => !!view?.getState().connected && view.getState().status === 'ready', noEdit)
   const canInteract = useSyncExternalStore(view?.subscribe ?? subscribeEmpty, () => !!view?.graph && view.getState().canEdit, noEdit)
   const active = useRef<Active | null>(null)
@@ -83,6 +84,7 @@ export function useCollaborationGraph(
     if (active.current !== current) return
     active.current = null
     setGestureActive(false)
+    setGesturePending(false)
     setGeometry(new Map())
     setResizeId(undefined)
   }, [])
@@ -117,6 +119,7 @@ export function useCollaborationGraph(
       const current: Active = { gesture: view.graph.begin(ids), ids, ready: false, positions: new Map(), finished: false }
       active.current = current
       setGestureActive(true)
+      setGesturePending(true)
       void current.gesture.ready.then(() => {
         if (active.current !== current || current.finished) return
         current.ready = true
@@ -233,6 +236,7 @@ export function useCollaborationGraph(
     resize,
     canInteract,
     gestureActive,
+    gesturePending,
   }
 }
 

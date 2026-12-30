@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { collaborationMessage } from '../error-message'
+import { CollaborationError } from '../protocol'
 import { createVideoEditorBridge } from './bridge'
 import { createVideoDraft, type VideoDraftEntry } from './draft'
 import { videoEditorProjectId } from './identity'
+import { canvasEditorCopy as copy } from '../../locales'
 import type { VideoEditorBridge, VideoEditorModule, VideoEditorProject, VideoEditorSession } from './session'
 
 interface OpenEditor {
@@ -12,6 +14,7 @@ interface OpenEditor {
   bridge: VideoEditorBridge
   close(): void
   arm(): void
+  retainDraft(): boolean
 }
 interface Recovery {
   drafts: VideoDraftEntry[]
@@ -32,6 +35,7 @@ export function VideoEditorControl({ trigger, open, load, theme = 'dark', disabl
   const [error, setError] = useState('')
   const [lost, setLost] = useState(false)
   const [bootError, setBootError] = useState(false)
+  const [saveFailure, setSaveFailure] = useState(false)
   const [recovery, setRecovery] = useState<Recovery>()
   const [exportRecovery, setExportRecovery] = useState<VideoEditorSession['exportRecovery']>()
   const mounted = useRef(true)
@@ -48,6 +52,7 @@ export function VideoEditorControl({ trigger, open, load, theme = 'dark', disabl
     setEditor(undefined)
     setLost(false)
     setBootError(false)
+    setSaveFailure(false)
   }
   const start = async () => {
     if (opening.current) return
@@ -81,7 +86,10 @@ export function VideoEditorControl({ trigger, open, load, theme = 'dark', disabl
           try { return !cacheUnsafe && !drafts.hasPending() }
           catch { return false }
         },
-        saving: drafts.generation,
+        saving: (content) => { drafts.write(content); return drafts.generation() },
+        failed: (failure) => {
+          if (mounted.current) { setError(collaborationMessage(failure)); setSaveFailure(true) }
+        },
         saved: (saved, generation) => {
           try { drafts.saved(saved, generation) }
           catch (failure) { if (mounted.current) setError(collaborationMessage(failure)) }
@@ -114,6 +122,10 @@ export function VideoEditorControl({ trigger, open, load, theme = 'dark', disabl
             arm: () => { observer?.arm(); try { session.recordActivity() } catch (failure) {
               if (mounted.current) setError(collaborationMessage(failure))
             } },
+            retainDraft: () => {
+              observer?.arm(); observer?.capture()
+              return !cacheUnsafe && drafts.hasPending()
+            },
             close: () => { observer?.dispose(); active = false; dispose(); drafts.close() },
           }
           current.current = next
@@ -184,6 +196,21 @@ export function VideoEditorControl({ trigger, open, load, theme = 'dark', disabl
         initialMedia={editor.session.initialMedia} theme={theme} onClose={close} />
       {error && createPortal(<div role='alert' className='fixed left-4 top-4 z-[10001] rounded bg-red-950 p-3 text-white'>{error}</div>, document.body)}
     </div>}
+    {editor && saveFailure && createPortal(<div role='alertdialog' aria-label={copy.saveFailedTitle} className='fixed inset-0 z-[10002] flex items-center justify-center bg-black/70'>
+      <div className='max-w-md rounded-lg bg-[#262626] p-5 text-white'>
+        <p>{copy.saveFailedDescription}</p>
+        <p role='alert'>{error}</p>
+        <div className='mt-4 flex gap-3'>
+          <button type='button' onClick={() => setSaveFailure(false)}>{copy.returnToEditor}</button>
+          <button type='button' onClick={() => {
+            try {
+              if (!editor.retainDraft()) throw new CollaborationError('EDITOR_DRAFT_UNAVAILABLE', copy.draftUnavailable)
+              close()
+            } catch (failure) { setError(collaborationMessage(failure)) }
+          }}>{copy.retainDraftAndClose}</button>
+        </div>
+      </div>
+    </div>, document.body)}
     {editor && lost && createPortal(<div role='alertdialog' aria-label='剪辑编辑权已失效' className='fixed inset-0 z-[10002] flex items-center justify-center bg-black/70'>
       <div className='max-w-md rounded-lg bg-[#262626] p-5 text-white'>
         <p>剪辑编辑权已失效。当前编辑器保留为只读，本地草稿将在重新打开时供恢复。</p>
