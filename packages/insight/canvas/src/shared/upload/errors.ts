@@ -59,8 +59,17 @@ export function toUploadError(error: unknown): UploadError {
     return new UploadError('TIMEOUT', '文件上传超时，请重试', { retryable: true, cause: error })
   }
 
-  if (name === 'TypeError' || /failed to fetch|network/i.test(message)) {
+  // ali-oss rejects unsupported inputs before dispatching put().
+  if (name === 'TypeError' && message === 'Must provide Buffer/Blob/File for put.') {
+    return new UploadError('INVALID_FILE', '无法读取上传文件，请重新选择或导出', { cause: error })
+  }
+
+  if (/failed to fetch|network/i.test(message)) {
     return new UploadError('NETWORK_ERROR', '网络异常，请检查网络后重试', { retryable: true, cause: error })
+  }
+
+  if (name === 'TypeError') {
+    return new UploadError('UPLOAD_FAILED', '上传结果未确认，请先核对素材库', { cause: error })
   }
 
   return new UploadError('UPLOAD_FAILED', message || '文件上传失败', { retryable: true, cause: error })

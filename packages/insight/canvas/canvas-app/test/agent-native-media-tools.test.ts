@@ -17,9 +17,9 @@ const f = vi.hoisted(() => ({
   process: vi.fn(),
   video: vi.fn(),
   director: vi.fn(),
-  sources: { images: [{ value: 'https://example.test/image.png' }], videos: [{ value: 'https://example.test/video.mp4' }],
+  sources: { images: [{ value: 'https://example.test/image.png' }], videos: [{ value: 'https://example.test/video.mp4' }], mediaByTypeCounts: { videos: 1 },
     audios: [{ value: 'https://example.test/audio.wav' }], mediaInputs: [{ kind: 'image', edgeId: 'edge1', value: 'image', title: 'image' }] },
-  state: { selectedId: 'node', locked: true, connected: true } }))
+  state: { selectedId: 'node', locked: true, connected: true, canExecute: true } }))
 vi.mock('@xyflow/react', () => ({ NodeToolbar: ({ children }: { children: ReactNode }) => createElement('section', null, children), Position: { Bottom: 'bottom' } }))
 vi.mock('@/store/flowStore', () => { const useFlowStore = Object.assign((select: (state: object) => unknown) => select({ nodes: [], edges: [], canvasId: '1' }), { getState: () => ({ nodes: [], edges: [] }) }); return { useFlowStore } })
 vi.mock('@/components/canvasFlow/utils/util', () => ({ default: { getSourceMap: () => f.sources } }))
@@ -40,7 +40,12 @@ vi.mock('@/components/canvasFlow/customNode/tool/imageLipSync/ImageLipSyncPrompt
 vi.mock('@/components/canvasFlow/customNode/tool/poseTransfer/PoseTransferPromptModel', () => ({ default: ({ collaborative, onParamsChange, onMediaOrderChange }: { collaborative: boolean; onParamsChange: (v: object) => void; onMediaOrderChange: (v: object[]) => void }) => createElement('div', null,
   createElement('button', { onClick: () => onParamsChange({ aspect_ratio: '16:9' }) }, collaborative ? '姿势' : '个人姿势'),
   createElement('button', { onClick: () => onMediaOrderChange(f.sources.mediaInputs) }, '调整顺序')) }))
-vi.mock('../src/collaboration/videoProcess/VideoProcessControl', () => ({ VideoProcessControl: ({ open }: { open: () => void }) => createElement('button', { onClick: open }, '视频处理') }))
+vi.mock('../src/collaboration/videoProcess/VideoProcessControl', () => ({ VideoProcessControl: ({ open, disabled, canExecute, single }: {
+  open: () => void
+  disabled: boolean
+  canExecute: boolean
+  single: boolean
+}) => createElement('button', { onClick: open, disabled, 'data-execute': String(canExecute), 'data-single': String(single) }, '视频处理') }))
 vi.mock('../src/collaboration/videoEditor/VideoEditorControl', () => ({ VideoEditorControl: ({ open }: { open: () => void }) => createElement('button', { onClick: open }, '音视频剪辑') }))
 vi.mock('../src/collaboration/directorDesk/DirectorDeskControl', () => ({ DirectorDeskControl: ({ open }: { open: () => void }) => createElement('button', { onClick: open }, '导演台') }))
 vi.mock('../src/collaboration/videoEditor/load', () => ({ loadVideoEditor: vi.fn() }))
@@ -60,7 +65,7 @@ const render = async (type: string, editable = true) => {
   await act(async () => root.render(createElement(NativeMediaTools, { node, editable, change: f.change, view, onTryConnect: f.source })))
 }
 beforeEach(() => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); vi.clearAllMocks(); f.state = { selectedId: 'node', locked: true, connected: true }
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); vi.clearAllMocks(); f.state = { selectedId: 'node', locked: true, connected: true, canExecute: true }
   f.current.mockReturnValue(true); f.audioBlob.mockResolvedValue(new Blob(['audio'], { type: 'audio/wav' })); f.exportSave.mockResolvedValue('ok')
   f.exportSession.mockResolvedValue({ isCurrent: f.current, recordActivity: f.activity, save: f.exportSave })
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
@@ -89,6 +94,22 @@ it.each([['videoProcessTool', '视频处理', f.process], ['videoEditorTool', '�
   const button = [...host.querySelectorAll('button')].find(item => item.textContent === label)!
   await act(async () => button.click())
   expect(open).toHaveBeenCalledWith('node')
+})
+
+it('keeps the video parameters editable when the source or execution permission is missing', async () => {
+  const videos = f.sources.videos.splice(0)
+  f.sources.mediaByTypeCounts.videos = 0
+  f.state.canExecute = false
+  try {
+    await render('videoProcessTool')
+    const button = [...host.querySelectorAll('button')].find(item => item.textContent === '视频处理')!
+    expect(button.disabled).toBe(false)
+    expect(button.dataset.execute).toBe('false')
+    expect(button.dataset.single).toBe('false')
+  } finally {
+    f.sources.videos.push(...videos)
+    f.sources.mediaByTypeCounts.videos = 1
+  }
 })
 
 it('cuts audio locally and publishes the result through the original collaborative session', async () => {

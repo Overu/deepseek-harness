@@ -6,15 +6,16 @@ import type { VideoProcessQuote, VideoProcessSession, VideoProcessState } from '
 
 vi.mock('@/components/canvasFlow/components/promptControl/ToolModal', () => ({ default: ({ children }: { children: ReactNode }) => children }))
 vi.mock('@/components/canvasFlow/customNode/tool/videoProcess/VideoProcessPromptModel', () => ({
-  default: ({ onSend, onParamsChange, allowSend, caculatePoint, pointLoading, disabledReason }: {
+  default: ({ onSend, onParamsChange, allowSend, caculatePoint, pointLoading, disabledReason, collaborationPrice }: {
     disabledReason?: string
     onSend(): void
     onParamsChange(v: object): void
     allowSend: boolean
     caculatePoint: number
     pointLoading: boolean
+    collaborationPrice?: ReactNode
   }) => createElement('div', null, disabledReason && createElement('span', { role: 'tooltip' }, disabledReason),
-    createElement('span', null, pointLoading ? '报价中' : String(caculatePoint)),
+    createElement('span', null, pointLoading ? '报价中' : collaborationPrice ?? String(caculatePoint)),
     createElement('button', { onClick: () => onParamsChange({ prompt: '新要求' }) }, '修改参数'),
     createElement('button', { onClick: onSend, disabled: !allowSend }, '发送')),
 }))
@@ -37,8 +38,8 @@ const session: VideoProcessSession = {
   save: vi.fn(), quote: getQuote, submit, close, refresh: vi.fn(), reportError: vi.fn(),
 }
 const open = vi.fn(async () => session)
-const render = (videoUrl = 'video', disabled = false, start = open, params = {}) =>
-  createElement(VideoProcessControl, { nodeId: 'tool', params, videoUrl, mediaInputs: [], status: '', disabled, change, flush, open: start })
+const render = (videoUrl = 'video', disabled = false, start = open, params = {}, single = true, canExecute = true) =>
+  createElement(VideoProcessControl, { nodeId: 'tool', params, videoUrl, mediaInputs: [], status: '', disabled, canExecute, single, change, flush, open: start })
 const button = (label: string) => [...container.querySelectorAll('button')].find(item => item.textContent?.includes(label))!
 const quoteCurrent = () => act(async () => { await vi.advanceTimersByTimeAsync(250) })
 
@@ -65,19 +66,21 @@ it('disables sending without video or edit permission', async () => {
   await act(async () => root.render(render('')))
   await quoteCurrent()
   expect(button('发送').disabled).toBe(true)
+  expect(container.querySelector('fieldset')!.disabled).toBe(false)
+  expect(container.textContent).toContain('请连接视频节点')
+  await act(async () => button('修改参数').click())
+  expect(change).toHaveBeenCalledWith({ prompt: '新要求' })
   await act(async () => root.render(render('video', true)))
   expect(container.querySelector('fieldset')!.disabled).toBe(true)
   expect(getQuote).not.toHaveBeenCalled()
 })
 
-it('retries a failed save and quote with the same parameters when reselected', async () => {
+it('retries a failed save and quote with the same parameters without reselecting', async () => {
   flush.mockRejectedValueOnce(new Error('保存失败'))
   await quoteCurrent()
   expect(open).not.toHaveBeenCalled()
   expect(container.textContent).toContain('保存失败')
-  expect(button('重新试算')).toBeUndefined()
-  await act(async () => root.render(null))
-  await act(async () => root.render(render()))
+  await act(async () => button('重新试算').click())
   await quoteCurrent()
   expect(flush.mock.invocationCallOrder.at(-1)!).toBeLessThan(open.mock.invocationCallOrder[0])
   expect(container.textContent).toContain('7')
@@ -90,12 +93,33 @@ it('shows a rejected membership only above the disabled send control', async () 
   expect(container.querySelector('[role=tooltip]')?.textContent).toBe(message)
   expect(container.textContent?.split(message)).toHaveLength(2)
   expect(container.querySelector('[role=alert]')).toBeNull()
-  expect(button('重新试算')).toBeUndefined()
+  expect(button('重新试算')).toBeDefined()
   expect(button('发送').disabled).toBe(true)
   await act(async () => root.render(render('video', false, open, { modelId: 'other' })))
   await quoteCurrent()
   expect(container.querySelector('[role=tooltip]')).toBeNull()
   expect(button('发送').disabled).toBe(false)
+})
+
+it('keeps parameters editable without execute permission and does not quote', async () => {
+  await act(async () => root.render(render('video', false, open, {}, true, false)))
+  await quoteCurrent()
+  expect(getQuote).not.toHaveBeenCalled()
+  expect(button('发送').disabled).toBe(true)
+  expect(container.querySelector('fieldset')!.disabled).toBe(false)
+  await act(async () => button('修改参数').click())
+  expect(change).toHaveBeenCalledWith({ prompt: '新要求' })
+})
+
+it('only requires a single source for models that require it', async () => {
+  await act(async () => root.render(render('video', false, open, { modelId: 'seedance-2.5' }, false)))
+  await quoteCurrent()
+  expect(getQuote).toHaveBeenCalledTimes(1)
+  await act(async () => root.render(render('video', false, open, { modelId: 'happywan' }, false)))
+  await quoteCurrent()
+  expect(getQuote).toHaveBeenCalledTimes(1)
+  expect(container.textContent).toContain('请只连接一个有效的原视频')
+  expect(button('发送').disabled).toBe(true)
 })
 
 it('rechecks version and price after the user clicks send', async () => {
@@ -104,6 +128,12 @@ it('rechecks version and price after the user clicks send', async () => {
   await act(async () => button('发送').click())
   expect(submit).not.toHaveBeenCalled()
   expect(container.textContent).toContain('重新试算')
+  state = { ...state, version: '8' }
+  await act(async () => button('重新试算').click())
+  await quoteCurrent()
+  expect(button('发送').disabled).toBe(false)
+  await act(async () => button('发送').click())
+  expect(submit).toHaveBeenCalledExactlyOnceWith(quote)
 })
 
 it('does not use an earlier quote after parameters change', async () => {

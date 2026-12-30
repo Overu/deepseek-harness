@@ -25,6 +25,19 @@ function isPsdUrl(value: string): boolean {
   return /\.psd$/i.test(value.split(/[?#]/, 1)[0])
 }
 
+/** Check whether an image is a ready output of a saved image-layering task.
+ * @param data - Data saved on the image node.
+ * @returns Whether the node contains a ready image-layering output.
+ */
+export function isCanvasImageLayerOutput(data: { type?: unknown; params?: unknown }): boolean {
+  if (data.type !== 'tool' || !data.params || typeof data.params !== 'object') return false
+  const output = (data.params as Record<string, unknown>).layerOutput
+  if (!output || typeof output !== 'object') return false
+  const { slot, state, runId, taskId } = output as Record<string, unknown>
+  return state === 'ready' && typeof runId === 'string' && !!runId && typeof taskId === 'string' && !!taskId &&
+    (slot === 'psd' || typeof slot === 'number' && Number.isSafeInteger(slot) && slot >= 0)
+}
+
 /**
  * Reads the saved PSD output on this node and rejects stale task or value associations.
  * @param data Node data read from the current canvas.
@@ -50,7 +63,9 @@ export function readCanvasNodePsdPreview(data: {
     httpUrl(metadata.coverUrl) && metadata.coverUrl !== fileUrl && !isPsdUrl(metadata.coverUrl)
       ? metadata.coverUrl
       : undefined
-  if (data.value !== fileUrl && (!coverUrl || data.value !== coverUrl)) return undefined
+  // Shared delivery stores an empty value when the result has no cover.
+  const sharedWithoutCover = data.value === '' && metadata.coverUrl === undefined && metadata.layerDeliveryVersion === 1
+  if (data.value !== fileUrl && (!coverUrl || data.value !== coverUrl) && !sharedWithoutCover) return undefined
   const previewLayers: CanvasPsdLayer[] = []
   const slots = new Set<number>()
   if (Array.isArray(metadata.previewLayers)) {

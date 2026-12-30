@@ -1,9 +1,8 @@
 import { type RefObject, useEffect, useMemo, useRef, useState } from 'react'
 import { NodeToolbar, Position, type Node } from '@xyflow/react'
 import { useFlowStore } from '@/store/flowStore'
-import SendButton from '@/components/canvasFlow/components/promptControl/SendButton'
 import { PersonalImageLayerPanel } from './PersonalImageLayerPanel'
-import { NativeToolRunControl } from './NativeToolRunControl'
+import { SharedImageLayerRunControl } from './SharedImageLayerRunControl'
 import ToolContent from '@/components/canvasFlow/components/nodeControl/ToolContent'
 import ToolCornerActionButton from '@/components/canvasFlow/components/nodeControl/ToolCornerActionButton'
 import LayerPromptEditor, { type LayerPromptEditorHandle } from './imageLayerControls/LayerPromptEditor'
@@ -162,7 +161,8 @@ export function CollaborativeImageLayer({ node, editable, change, onTryConnect, 
         {valid && current && view && <LayerPromptEditor ref={editor} doc={current} sourceImage={image} sourceDimensions={{ width, height }}
           previewEnabled disabled={!editable} activeRegionId={region} onActiveRegionChange={setRegion} hasStoredPrompt
           onDocChange={next => write(next)} />}
-        {view?.editors && valid && <div className='flex justify-end'><NativeToolRunControl
+        {view?.editors && valid && <SharedImageLayerRunControl
+          quoteKey={JSON.stringify([key, saved])}
           disabled={!editable || !valid || !current || busy || view.getState().canExecute === false}
           open={async () => {
             const instance = editor.current
@@ -171,9 +171,7 @@ export function CollaborativeImageLayer({ node, editable, change, onTryConnect, 
             await view.graph?.flushParameters?.(node.id)
             if (!grant()) throw new Error('节点编辑状态已变化，请重新选择')
             return view.editors!.nativeTool(node.id)
-          }}
-          trigger={({ begin, disabled, busy: quoting }) => <SendButton isExcute={quoting} allowSend={!disabled}
-            caculatePoint={0} quoteBeforeSend onClick={begin} />} /></div>}
+          }} />}
       </div>
     </NodeToolbar>}
   </>

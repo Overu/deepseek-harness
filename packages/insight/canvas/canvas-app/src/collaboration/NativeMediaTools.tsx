@@ -175,7 +175,8 @@ export function NativeMediaTools({ node, editable, change, view, onTryConnect }:
             onMediaOrderChange={reorder} onSend={() => {}} caculatePoint={0} />
         </fieldset>}
         {editors && type === 'videoProcessTool' && <VideoProcessControl nodeId={node.id} params={params} videoUrl={videoUrl} mediaInputs={sources.mediaInputs}
-          status={task} disabled={!canChange || view.getState().canExecute === false || sources.videos.length !== 1}
+          status={task} disabled={!canChange} canExecute={view.getState().canExecute !== false}
+          single={sources.mediaByTypeCounts.videos === 1 && sources.videos.length === 1}
           change={update}
           flush={async () => {
             await view.graph?.flushParameters?.(node.id)

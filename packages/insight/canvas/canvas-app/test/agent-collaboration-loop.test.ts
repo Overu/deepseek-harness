@@ -3,17 +3,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { webcrypto } from 'node:crypto'
 import { act, createElement } from 'react'
 import { createRoot } from 'react-dom/client'
+import { getDefaultParamsForModel } from '../src/collaboration/videoProcess/videoProcessModels'
 import { nodeOperationsFor } from '@/store/nodeOperations'
 import { NativeCollaborationControls } from '../src/collaboration/NativeCollaborationControls'
 import { CanvasCopies } from '../src/collaboration/copies'
 import { addSharedNode } from '../src/collaboration/addSharedNode'
 import * as binding from '../src/canvas-service-binding'
 import { toast } from 'sonner'
+import type { DirectorDeskProject } from '../src/collaboration/directorDesk/types'
 
 const legacy = vi.hoisted(() => ({
   graph: vi.fn(), models: vi.fn(), modelPermission: vi.fn(), tools: vi.fn(), update: vi.fn(),
-  tone: vi.fn(), prices: vi.fn(), dimensions: vi.fn(), publicTones: vi.fn(),
+  tone: vi.fn(), prices: vi.fn(), dimensions: vi.fn(), publicTones: vi.fn(), put: vi.fn(),
 }))
+vi.mock('ali-oss', () => ({ default: class { put = legacy.put } }))
+vi.mock('@/services/upload/mediaMetadata', () => ({ getMediaDurationSeconds: async () => undefined }))
 vi.mock('@/api/workflow', () => ({
   getFlowData: legacy.graph, getModelParams: legacy.models, listModelNodeSetting: legacy.modelPermission,
   listToolNodeSetting: legacy.tools, updateCanvas: legacy.update, saveFlow: vi.fn(), excuteWorkFlow: vi.fn(),
@@ -243,13 +247,14 @@ function createServer(readOnlyActors: string[] = [], personal = false) {
                 else target[key] = copy(value)
               }
             }
-            const requireNode = (id: string, expected?: string) => {
+            const requireNode = (id: string, expected?: string, requireLease = true) => {
               const node = allNodes().find(item => item.id === id)
               if (!node) throw new CollaborationError('NODE_NOT_FOUND', '节点不存在')
               if (expected !== undefined && nodeRevisions[id] !== expected) throw new CollaborationError('NODE_VERSION_CONFLICT', '节点版本已变化')
               const lease = leases.get(id)
               const token = request.lockTokens.find(item => item.nodeId === id)
-              if (lease && lease.holderUserId !== actor) throw new CollaborationError('NODE_LOCKED', '节点正在编辑')
+              if (requireLease && lease && (lease.holderUserId !== actor || lease.holderSessionId !== request.sessionId ||
+                token?.token !== lease.token || token.lockEpoch !== lease.lockEpoch)) throw new CollaborationError('NODE_LOCKED', '节点正在编辑')
               if (request.lockMode === 'PREHELD' && (!lease || lease.holderUserId !== actor || token?.token !== lease.token || token.lockEpoch !== lease.lockEpoch))
                 throw new CollaborationError('LOCK_NOT_OWNED', '需要有效的节点锁')
               return node
@@ -275,7 +280,7 @@ function createServer(readOnlyActors: string[] = [], personal = false) {
                 events.push({ type: 'upsertNode', id: node.id, revision: nextRevision, sortOrder: 0, virtual: next.virtualNodes?.some(item => item.id === node.id), value: copy(node) })
               } else if (op.type === 'createNode') {
                 if (allNodes().some(node => node.id === op.nodeId)) throw new CollaborationError('NODE_ALREADY_EXISTS', '节点已存在')
-                if (op.copyFrom) requireNode(op.copyFrom.nodeId, op.copyFrom.nodeRevision)
+                if (op.copyFrom) requireNode(op.copyFrom.nodeId, op.copyFrom.nodeRevision, false)
                 const node = {
                   ...copy(op.extra ?? {}),
                   id: op.nodeId,
@@ -372,7 +377,9 @@ function createServer(readOnlyActors: string[] = [], personal = false) {
             for (const id of Object.keys(edgeRevisions)) delete edgeRevisions[id]
             Object.assign(edgeRevisions, nextEdgeRevisions)
             version++; committed++
-            const receipt: CommitReceipt = { commandId: request.commandId, status: 'COMMITTED', committedVersion: String(version), eventId: `event-${version}`, nodeRevisions: changed, releasedNodeIds: [], operations: events }
+            const releasedNodeIds = request.operations.flatMap(op => op.type === 'deleteNode' && leases.has(op.nodeId) ? [op.nodeId] : [])
+            for (const id of releasedNodeIds) leases.delete(id)
+            const receipt: CommitReceipt = { commandId: request.commandId, status: 'COMMITTED', committedVersion: String(version), eventId: `event-${version}`, nodeRevisions: changed, releasedNodeIds, operations: events }
             receipts.set(request.commandId, receipt)
             emit({ type: 'canvas.committed', canvasId, payload: { committedVersion: String(version), commandId: request.commandId, operations: events } })
             if (dropNextCommandReply) { dropNextCommandReply = false; throw new CollaborationError('TRANSPORT_UNAVAILABLE', '回执丢失', {}, true) }
@@ -1802,6 +1809,96 @@ describe('shared collaboration with the sidebar closed', () => {
     } finally { context.dispose(); peer.dispose() }
   })
 
+  it('lets the collaborator and Agent share a selected media lease without releasing it', async () => {
+    const server = createServer(); server.seedImage()
+    const owner = createCanvasContext(canvasId, undefined, server.connector('1'))
+    const collaborator = createCanvasContext(canvasId, undefined, server.connector('2'))
+    owner.setOwnership('active'); collaborator.setOwnership('active')
+    try {
+      await owner.initialize('read'); await collaborator.initialize('read')
+      const view = collaborator.collaboration!.view
+      await view.select('media')
+      const agent = createCanvasAgentAdapter(collaborator)
+      const run = (operation: Parameters<typeof agent.execute>[0], id: string) => agent.execute(operation, undefined, id, 'conversation-1')
+      expect(await run({ action: 'canvas.read' }, 'read')).toMatchObject({ status: 'read', version: '8' })
+      expect(await run({ action: 'node.update', expectedVersion: '8', nodeId: 'media', changes: { prompt: '协作者的 Agent' } }, 'edit'))
+        .toMatchObject({ status: 'saved', version: '9' })
+      expect(server.lastRequest()).toMatchObject({ lockMode: 'ATOMIC_EPHEMERAL', lockTokens: [{ nodeId: 'media' }] })
+      expect(view.getState()).toMatchObject({ selectedId: 'media', locked: true })
+      expect(server.lockOwner('media')).toBe('2')
+      await vi.waitFor(() => expect(owner.store.getState().nodes.find(node => node.id === 'media')?.data.params).toMatchObject({ prompt: '协作者的 Agent' }))
+      expect(await run({ action: 'node.add', expectedVersion: '9', node: { type: 'text', changes: { text: '新节点' } } }, 'new'))
+        .toMatchObject({ status: 'saved', version: '10' })
+      expect(server.lastRequest()?.lockTokens).toEqual([])
+      expect(view.getState()).toMatchObject({ selectedId: 'media', locked: true })
+    } finally { owner.dispose(); collaborator.dispose() }
+  })
+
+  it('shares a selected text lease for an Agent edit and still rejects an unsaved draft', async () => {
+    const server = createServer()
+    const context = createCanvasContext(canvasId, undefined, server.connector('2'))
+    context.setOwnership('active')
+    try {
+      await context.initialize('read')
+      const view = context.collaboration!.view
+      await view.select(nodeId)
+      const agent = createCanvasAgentAdapter(context)
+      const run = (operation: Parameters<typeof agent.execute>[0], id: string) => agent.execute(operation, undefined, id, 'conversation-1')
+      await run({ action: 'canvas.read', nodeIds: [nodeId] }, 'read')
+      expect(await run({ action: 'node.update', expectedVersion: '8', nodeId, changes: { text: 'Agent 更新' } }, 'edit'))
+        .toMatchObject({ status: 'saved', version: '9' })
+      expect(server.lastRequest()).toMatchObject({ lockTokens: [{ nodeId }] })
+      expect(view.getState()).toMatchObject({ selectedId: nodeId, locked: true })
+      view.change(nodeId, '尚未保存')
+      expect(await run({ action: 'node.update', expectedVersion: '9', nodeId, changes: { text: '不能覆盖' } }, 'draft'))
+        .toMatchObject({ status: 'rejected', error: { code: 'EDITOR_BUSY' } })
+      expect(server.committed()).toBe(1)
+    } finally { context.dispose() }
+  })
+
+  it('keeps a selected lease when a multi-node Agent operation encounters a peer lock', async () => {
+    const server = createServer(); server.seedImage()
+    const collaborator = createCanvasContext(canvasId, undefined, server.connector('2'))
+    const owner = createCanvasContext(canvasId, undefined, server.connector('1'))
+    collaborator.setOwnership('active'); owner.setOwnership('active')
+    try {
+      await collaborator.initialize('read'); await owner.initialize('read')
+      await collaborator.collaboration!.view.select('media')
+      await owner.collaboration!.view.select('other')
+      const agent = createCanvasAgentAdapter(collaborator)
+      const run = (operation: Parameters<typeof agent.execute>[0], id: string) => agent.execute(operation, undefined, id, 'conversation-1')
+      await run({ action: 'canvas.read' }, 'read')
+      const layout = { action: 'canvas.layout' as const, expectedVersion: '8', nodeIds: ['media', 'other'], mode: 'vertical' as const }
+      expect(await run(layout, 'locked')).toMatchObject({ status: 'rejected', error: { code: 'NODE_BUSY' } })
+      expect(server.committed()).toBe(0)
+      expect(server.lockOwner('media')).toBe('2')
+      await owner.collaboration!.view.release('other')
+      expect(await run(layout, 'unlocked')).toMatchObject({ status: 'saved', version: '9' })
+      expect(server.lastRequest()?.lockTokens).toMatchObject([{ nodeId: 'media' }])
+      expect(collaborator.collaboration!.view.getState()).toMatchObject({ selectedId: 'media', locked: true })
+      expect(server.lockOwner('media')).toBe('2')
+      expect(server.lockOwner('other')).toBeUndefined()
+    } finally { collaborator.dispose(); owner.dispose() }
+  })
+
+  it('clears the selected lease after the Agent deletes that node', async () => {
+    const server = createServer(); server.seedImage()
+    const context = createCanvasContext(canvasId, undefined, server.connector('2'))
+    context.setOwnership('active')
+    try {
+      await context.initialize('read')
+      const view = context.collaboration!.view
+      await view.select('media')
+      const agent = createCanvasAgentAdapter(context)
+      await agent.execute({ action: 'canvas.read', nodeIds: ['media'] }, undefined, 'read', 'conversation-1')
+      expect(await agent.execute({ action: 'node.delete', expectedVersion: '8', nodeIds: ['media'] }, undefined, 'delete', 'conversation-1'))
+        .toMatchObject({ status: 'saved', version: '9' })
+      expect(server.lastRequest()?.lockTokens).toMatchObject([{ nodeId: 'media' }])
+      expect(server.lockOwner('media')).toBeUndefined()
+      expect(view.getState()).toMatchObject({ selectedId: undefined, locked: false })
+    } finally { context.dispose() }
+  })
+
   it('configures collaborative media through the resident Agent with a confirmed read', async () => {
     const model = { model_name: 'fixture', parameters: {
       gen_count: { default: 1, choices: [{ value: 1, label: '1' }] },
@@ -2830,6 +2927,76 @@ describe('shared groups, selections and tool nodes', () => {
     } finally { f.dispose() }
   })
 
+  it('uses the owner permissions for both peers even when the actor can edit personal timelines', async () => {
+    legacy.tools.mockImplementation((_options, scope) => Promise.resolve({
+      code: 'SUCCESS', data: [{ tool_key: 'videoEditorTool', visible: 1, enabled: scope === canvasId ? 0 : 1 }],
+    }))
+    const f = await pair()
+    try {
+      for (const query of [legacy.modelPermission, legacy.tools]) {
+        expect(query.mock.calls.map(([, scope]) => scope)).toEqual([canvasId, canvasId])
+      }
+      for (const view of [f.one, f.two]) {
+        await expect(view.graph!.apply({ type: 'createTool', nodeType: 'videoEditorTool', position: { x: 400, y: 200 } }))
+          .rejects.toMatchObject({ code: 'READ_ONLY' })
+      }
+      expect(f.server.editorProject).not.toHaveBeenCalled()
+    } finally { f.dispose() }
+  })
+  it.each([
+    ['videoEditorTool', 'video', 'video/mp4'], ['videoEditorTool', 'audio', 'audio/mpeg'],
+    ['directorDeskTool', 'image', 'image/png'], ['directorDeskTool', 'video', 'video/mp4'],
+  ] as const)('publishes a collaborator’s %s %s export and connection to both peers', async (nodeType, kind, type) => {
+    legacy.tools.mockResolvedValue({ code: 'SUCCESS', data: [{ tool_key: nodeType, visible: 1, enabled: 1 }] })
+    const f = await pair()
+    const frame = document.body.appendChild(document.createElement('iframe'))
+    try {
+      const [id] = await f.two.graph!.apply({ type: 'createTool', nodeType, position: { x: 100, y: 100 } })
+      const view = frame.contentDocument!.defaultView!
+      const bytes = new Uint8Array([1, 2, 3])
+      const file = new view.File([bytes], 'output.' + ({ image: 'png', video: 'mp4', audio: 'mp3' })[kind], { type })
+      // jsdom lacks Blob.arrayBuffer(), used to identify repeated exports.
+      Object.defineProperty(file, 'arrayBuffer', { value: async () => bytes.buffer })
+      const dir = `1/canvas/${canvasId}/`
+      const url = 'https://example.test/' + dir + file.name
+      legacy.put.mockResolvedValue({ url })
+      legacy.dimensions.mockResolvedValue({ width: 800, height: 450 })
+      vi.stubGlobal('URL', class extends URL {
+        static createObjectURL() { return 'blob:local' }
+        static revokeObjectURL() {}
+      })
+      const transport = vi.fn(async (path: string, init: RequestInit) => {
+        const data = path.endsWith('/upload/sts/token')
+          ? { dir, userId: '2', accessKeyId: 'fixture', accessKeySecret: 'fixture', securityToken: 'fixture',
+            bucket: 'fixture', region: 'oss-cn-hangzhou', expiration: new Date(Date.now() + 60000).toISOString() }
+          : { assetId: '42', fileUrl: url, localExportReceipt: 'a'.repeat(43) }
+        return Response.json({ code: 'SUCCESS', data })
+      })
+      vi.stubGlobal('fetch', transport)
+      if (nodeType === 'videoEditorTool') {
+        const editor = await f.two.editors!.videoEditor(id)
+        await editor.attachExport({ mediaType: kind, url: await editor.upload(file) })
+      } else {
+        const project = { document: { type: 'director', content: { nodes: [], version: 1, environment: {} } }, curves: null } as DirectorDeskProject
+        const editor = await f.two.editors!.directorDesk(id)
+        await editor.export({ file, kind }, project)
+      }
+      expect(legacy.put).toHaveBeenCalledTimes(1)
+      expect(legacy.put.mock.calls[0][1]).toBeInstanceOf(File)
+      expect(transport.mock.calls.map(([path]) => path.split('/upload/')[1])).toEqual(['sts/token', 'asset'])
+      for (const [, init] of transport.mock.calls) {
+        expect(new Headers(init.headers).get('x-canvas-actor')).toBe('2')
+        expect(JSON.parse(String(init.body))).toMatchObject({ canvasId })
+      }
+      for (const client of [f.first, f.peer]) {
+        const { nodes, edges } = client.store.getState()
+        const result = nodes.find(node => node.type === kind && node.data.value === url)
+        expect(result).toBeDefined()
+        expect(nodes.find(node => node.id === id)?.data.value).toBe(url)
+        expect(edges).toContainEqual(expect.objectContaining({ source: id, target: result!.id }))
+      }
+    } finally { frame.remove(); f.dispose() }
+  })
   it('keeps a timeline editable after a peer moves its input and fences stale exports and disconnected saves', async () => {
     legacy.tools.mockResolvedValue({ code: 'SUCCESS', data: [{ tool_key: 'videoEditorTool', visible: 1, enabled: 1 }] })
     const f = await pair()
@@ -2853,19 +3020,26 @@ describe('shared groups, selections and tool nodes', () => {
       expect(f.server.editorProject).toHaveBeenCalledTimes(2)
     } finally { f.dispose() }
   })
-  it('saves video editing mode changes without blocking the canvas', async () => {
+  it.each(['owner', 'collaborator'])('syncs video mode changes by the %s before connecting a source', async (role) => {
     legacy.tools.mockResolvedValue({ code: 'SUCCESS', data: [{ tool_key: 'videoProcessTool', visible: 1, enabled: 1 }] })
     const f = await pair()
     try {
-      const [id] = await f.one.graph!.apply({ type: 'createTool', nodeType: 'videoProcessTool', position: { x: 4, y: 2 } })
-      await f.one.select(id)
-      const params = { algorithmTaskType: 'async_video_editing_create', modelId: 'seedance-2.5',
-        resolution: '720p', duration: -1, prompt: '编辑', aspectRatio: 'auto' }
-      nodeOperationsFor(f.one).change(id, { tool: params })
-      await f.one.graph!.flushParameters!(id)
-      expect(f.peer.store.getState().nodes.find(node => node.id === id)?.data.params).toMatchObject(params)
-      expect(f.one.getState().canEdit).toBe(true)
-      expect(f.one.getState().parameterDraft).toBeUndefined()
+      const view = role === 'owner' ? f.one : f.two
+      const other = role === 'owner' ? f.peer : f.first
+      const [id] = await view.graph!.apply({ type: 'createTool', nodeType: 'videoProcessTool', position: { x: 4, y: 2 } })
+      await view.select(id)
+      expect(view.getState().isOwner).toBe(role === 'owner')
+      for (const mode of ['async_video_extension_create', 'async_video_editing_create'] as const) {
+        const params = getDefaultParamsForModel(mode, 'seedance-2.5', '编辑')
+        nodeOperationsFor(view).change(id, { tool: params })
+        await view.graph!.flushParameters!(id)
+        expect(other.store.getState().nodes.find(node => node.id === id)?.data.params).toMatchObject(params)
+        expect(view.getState().canEdit).toBe(true)
+        expect(view.getState().parameterDraft).toBeUndefined()
+      }
+      await other.collaboration!.refresh()
+      expect(other.store.getState().nodes.find(node => node.id === id)?.data.params)
+        .toMatchObject({ algorithmTaskType: 'async_video_editing_create', duration: -1 })
     } finally { f.dispose() }
   })
 
@@ -3162,7 +3336,7 @@ it('quotes and submits a formal draft through the resident writer and real colla
   } finally { context.dispose() }
 })
 
-it('executes an old image process through the resident writer with no sidebar and holds every affected node during dispatch', async () => {
+it.each([false, true])('executes an image process while selected=%s and holds every affected node during dispatch', async (selected) => {
   legacy.tools.mockResolvedValue({ code: 'SUCCESS', data: [{ tool_key: 'highDefinitionTool', visible: 1, enabled: 1 }] })
   const model = { model_name: 'fixture', parameters: { gen_count: { default: 1, choices: [{ value: 1, label: '1' }] } }, senoir_parameters: {} }
   legacy.models.mockResolvedValue({ code: 'SUCCESS', data: [{ config: JSON.stringify({ image: { text_to_image: { name: 'fixture', models: { fixture: model } } } }) }] })
@@ -3197,6 +3371,7 @@ it('executes an old image process through the resident writer with no sidebar an
   context.setOwnership('active'); peer.setOwnership('active')
   try {
     await context.initialize('read'); await peer.initialize('read')
+    if (selected) await context.collaboration!.view.select('media')
     const agent = createCanvasAgentAdapter(context)
     await agent.execute({ action: 'canvas.read', nodeIds: ['media'] }, undefined, 'read', 'original-chat')
     const before = server.snapshot('1').graph.nodes.length
@@ -3210,7 +3385,8 @@ it('executes an old image process through the resident writer with no sidebar an
     expect(dispatches).toBe(1)
     expect(server.committed()).toBe(1)
     expect(peer.store.getState().nodes.some(node => node.id === plan.nodeId)).toBe(true)
-    expect(context.collaboration!.view.getState().selectedId).toBeUndefined()
+    expect(context.collaboration!.view.getState().selectedId).toBe(selected ? 'media' : undefined)
+    expect(server.lockOwner('media')).toBe(selected ? '1' : undefined)
     expect(context.runs.get('old:run')).toMatchObject({ operationId: 'old:run', phase: 'submitted' })
     expect(legacy.update).not.toHaveBeenCalled()
   } finally { context.dispose(); peer.dispose() }

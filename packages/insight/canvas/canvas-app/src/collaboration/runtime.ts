@@ -386,7 +386,12 @@ export function createCollaboration(api: CanvasCollaborationApi, connector: Canv
       ids.some(id => !proof.targets.has(id) || proof.targets.get(id) !== nodeDependencies(projected, id))
     )
       throw conflict()
-    if (ids.some(id => state().ownedLeases[id] && !reserved.has(id))) throw new CanvasAgentError('NODE_BUSY', '节点正在编辑，请稍后重试')
+    if (ids.some((id) => {
+      const current = state()
+      const lease = current.ownedLeases[id]
+      return lease && !reserved.has(id) &&
+        (current.selectedNodeId !== id || lease.holderSessionId !== current.session?.sessionId)
+    })) throw new CanvasAgentError('NODE_BUSY', '节点正在编辑，请稍后重试')
   }
   const agentProcesses = createAgentProcesses(tools, {
     snapshot: () => projected, catalog: owner.catalog, tracker: owner.tracker, storage, prefix: key + ':agent-process:',
@@ -1073,6 +1078,7 @@ export function createCollaboration(api: CanvasCollaborationApi, connector: Canv
   ) {
     const proof = reads.get(sessionId)
     const targets = new Set<string>()
+    let borrowed: NodeLease[] = []
     function verify() {
       assertLive()
       check()
@@ -1082,7 +1088,16 @@ export function createCollaboration(api: CanvasCollaborationApi, connector: Canv
       if (processOps && !projected.permissions.canExecute) throw new CollaborationError('READ_ONLY', '当前账号不可执行工具')
       for (const id of targets) {
         if (!proof.targets.has(id) || proof.targets.get(id) !== nodeDependencies(projected, id)) throw conflict()
-        if (reserved.has(id) || state().ownedLeases[id]) throw new CanvasAgentError('NODE_BUSY', '节点正在编辑，请稍后重新读取')
+        const current = state()
+        const lease = current.ownedLeases[id]
+        if (reserved.has(id) || (lease && (current.selectedNodeId !== id || lease.holderSessionId !== current.session?.sessionId)))
+          throw new CanvasAgentError('NODE_BUSY', '节点正在编辑，请稍后重新读取')
+      }
+      for (const lease of borrowed) {
+        const current = state()
+        const active = current.ownedLeases[lease.nodeId]
+        if (current.selectedNodeId !== lease.nodeId || current.session?.sessionId !== lease.holderSessionId ||
+            active?.token !== lease.token || active.lockEpoch !== lease.lockEpoch) throw conflict()
       }
     }
     verify()
@@ -1116,8 +1131,18 @@ export function createCollaboration(api: CanvasCollaborationApi, connector: Canv
     if (!operations.length) return { version, operations, unchanged: true }
     for (const op of operations) if (op.type === 'createNode') await sizeMaterial(op)
     verify()
+    const affected = new Set(Object.keys(expectedNodeRevisions))
+    for (const op of operations) {
+      if (op.type === 'patchNode' || op.type === 'deleteNode') affected.add(op.nodeId)
+      if (op.type === 'reorderEdges') affected.add(op.targetNodeId)
+    }
+    borrowed = Object.values(state().ownedLeases).filter(lease => affected.has(lease.nodeId))
+    verify()
     const result = await commit({ baseVersion: version, operations, expectedNodeRevisions, lockMode: 'ATOMIC_EPHEMERAL' },
-      identity, [], verify, { sessionId, requestId })
+      identity, borrowed, verify, { sessionId, requestId })
+    for (const lease of borrowed) {
+      if (result.releasedNodeIds.includes(lease.nodeId)) model.forgetLease(lease.nodeId, lease.lockEpoch)
+    }
     if (proof && reads.get(sessionId) === proof && projected.collaborationVersion === result.committedVersion) {
       const unchanged = [...proof.targets].filter(([id, prior]) => prior === nodeDependencies(projected, id))
       reads.set(sessionId, { version: result.committedVersion, targets: new Map(unchanged) })

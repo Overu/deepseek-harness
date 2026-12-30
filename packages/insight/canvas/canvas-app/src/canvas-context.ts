@@ -363,10 +363,12 @@ export function createCanvasContext(
     check()
   }
 
-  async function loadConfiguration(currentEpoch: number, requestOptions: CanvasRequestOptions) {
+  async function loadConfiguration(currentEpoch: number, requestOptions: CanvasRequestOptions, sharedCanvasId?: string) {
     stages.models = stages.modelPermission = stages.toolPermission = { status: 'loading' }; publish()
     const configured = await Promise.allSettled([
-      loadNativeModels(requestOptions), loadNativeModelPermission(requestOptions), loadNativeToolPermission(requestOptions),
+      loadNativeModels(requestOptions),
+      loadNativeModelPermission(requestOptions, sharedCanvasId),
+      loadNativeToolPermission(requestOptions, sharedCanvasId),
     ]); assertAlive(currentEpoch)
     const keys = ['models', 'modelPermission', 'toolPermission'] as const
     configured.forEach((result, index) => {
@@ -478,7 +480,7 @@ export function createCanvasContext(
             },
           })
           // A collaborative snapshot already owns node content. Only load the native model catalog.
-          await Promise.all([collaboration.start(), loadConfiguration(currentEpoch, requestOptions)])
+          await Promise.all([collaboration.start(), loadConfiguration(currentEpoch, requestOptions, canvasId)])
           assertAlive(currentEpoch)
           stages.graph = { status: 'ready', empty: !store.getState().nodes.length }
           stages.persistence = { status: 'ready' }

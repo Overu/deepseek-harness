@@ -3,6 +3,7 @@ import type { CanvasSnapshot, EditOperation } from '../src/collaboration/protoco
 import type { ToolLease } from '../src/collaboration/specialty'
 import type { DirectorDeskProject } from '../src/collaboration/directorDesk/types'
 import { CanvasAgentError } from '../../src/shared/canvas-agent-protocol'
+import { toUploadError } from '../../src/shared/upload/errors'
 import { createTestLockManager } from './lock-manager-fixture'
 
 const mocks = vi.hoisted(() => ({
@@ -259,6 +260,28 @@ it('allows retry when graph planning fails before the command is sent', async ()
   await editor.attachExport({ url, mediaType: 'video' })
   expect(mocks.register).toHaveBeenCalledTimes(1)
   expect(lease.commit).toHaveBeenCalledTimes(1)
+})
+
+it('allows retry after the SDK rejects the file before dispatch', async () => {
+  const cause = new TypeError('Must provide Buffer/Blob/File for put.')
+  const failure = toUploadError(cause)
+  expect(failure).toMatchObject({ code: 'INVALID_FILE', cause })
+  mocks.upload.mockRejectedValueOnce(failure)
+  const editor = createDirectorSession(lease)
+  await expect(editor.export({ file: png(), kind: 'image' }, project)).rejects.toBe(failure)
+  expect(editor.exportRecovery?.pending).toBe(false)
+  await expect(editor.export({ file: png(), kind: 'image' }, project)).resolves.toBeUndefined()
+  expect(mocks.upload).toHaveBeenCalledTimes(2)
+})
+
+it.each([['Failed to fetch', 'NETWORK_ERROR'], ['unexpected SDK failure', 'UPLOAD_FAILED']])('retains upload uncertainty for %s', async (message, code) => {
+  const failure = toUploadError(new TypeError(message))
+  expect(failure.code).toBe(code)
+  mocks.upload.mockRejectedValueOnce(failure)
+  const editor = createVideoEditorSession(lease)
+  await expect(editor.upload(file())).rejects.toBe(failure)
+  await expect(editor.upload(file())).rejects.toMatchObject({ code: 'UPLOAD_RESULT_UNKNOWN' })
+  expect(mocks.upload).toHaveBeenCalledTimes(1)
 })
 
 it('does not repeat an upload whose result is unknown', async () => {

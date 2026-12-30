@@ -72,14 +72,14 @@ export async function loadNativeModels(options?: CanvasRequestOptions) {
   return util.transformModelMapWithPromptLimit(config)
 }
 
-export async function loadNativeModelPermission(options?: CanvasRequestOptions) {
-  const res: any = await listModelNodeSetting(options)
+export async function loadNativeModelPermission(options?: CanvasRequestOptions, sharedCanvasId?: string) {
+  const res: any = await listModelNodeSetting(options, sharedCanvasId)
   if (res?.code !== 'SUCCESS' || !Array.isArray(res.data)) throw new Error('获取模型权限失败')
   return res.data.length ? normalizeModelNodeSettings(res.data) : null
 }
 
-export async function loadNativeToolPermission(options?: CanvasRequestOptions) {
-  const res: any = await listToolNodeSetting(options)
+export async function loadNativeToolPermission(options?: CanvasRequestOptions, sharedCanvasId?: string) {
+  const res: any = await listToolNodeSetting(options, sharedCanvasId)
   if (res?.code !== 'SUCCESS' || !Array.isArray(res.data)) throw new Error('获取工具权限失败')
   return mergeDevToolAllowlist(normalizeToolNodeSettings(res.data))
 }
