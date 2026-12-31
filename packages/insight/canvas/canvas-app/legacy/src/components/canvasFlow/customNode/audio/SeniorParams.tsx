@@ -5,6 +5,7 @@ import { SelectChoiceWithOption } from './SelectChoice';
 import { useMemo } from 'react';
 import { createAgentEditorDebounce } from '../../../../../../src/agent-editor-debounce';
 import { InputLimit, TextareaLimit } from './InputLimit';
+import { getCanvasViewBinding } from '../../../../../../src/canvas-service-binding'
 
 interface SeniorParamsProps {
   nodeId: string;
@@ -52,8 +53,15 @@ export const TtsSeniorParams = ({ params, seniorParamsOption, onSelectChange }: 
 };
 
 export const CoverSeniorParams = ({ nodeId, params, instrumental, seniorParamsOption, onSelectChange }: CoverSeniorParamsProps) => {
-  const persistTitle = useMemo(() => createAgentEditorDebounce(`${nodeId}:title`, (value: string) => onSelectChange('seniorParams', { title: value }), 500), [nodeId, onSelectChange]);
-  const persistLyrics = useMemo(() => createAgentEditorDebounce(`${nodeId}:lyrics`, (value: string) => onSelectChange('seniorParams', { lyrics: value }), 500), [nodeId, onSelectChange]);
+  const collaborative = !!getCanvasViewBinding()?.collaboration
+  const persistTitle = useMemo(() => {
+    const update = (value: string) => onSelectChange('seniorParams', { title: value })
+    return collaborative ? update : createAgentEditorDebounce(`${nodeId}:title`, update, 500)
+  }, [nodeId, onSelectChange, collaborative])
+  const persistLyrics = useMemo(() => {
+    const update = (value: string) => onSelectChange('seniorParams', { lyrics: value })
+    return collaborative ? update : createAgentEditorDebounce(`${nodeId}:lyrics`, update, 500)
+  }, [nodeId, onSelectChange, collaborative])
   if (!isMusicCover(params)) {
     return null;
   }
@@ -78,8 +86,15 @@ export const CoverSeniorParams = ({ nodeId, params, instrumental, seniorParamsOp
 
 // 先分成两个组件，看后续需求是否有变化
 export const GenSeniorParams = ({ nodeId, params, seniorParamsOption, instrumental, onSelectChange }: GenSeniorParamsProps) => {
-  const persistTitle = useMemo(() => createAgentEditorDebounce(`${nodeId}:title`, (value: string) => onSelectChange('seniorParams', { title: value }), 500), [nodeId, onSelectChange]);
-  const persistLyrics = useMemo(() => createAgentEditorDebounce(`${nodeId}:lyrics`, (value: string) => onSelectChange('seniorParams', { lyrics: value }), 500), [nodeId, onSelectChange]);
+  const collaborative = !!getCanvasViewBinding()?.collaboration
+  const persistTitle = useMemo(() => {
+    const update = (value: string) => onSelectChange('seniorParams', { title: value })
+    return collaborative ? update : createAgentEditorDebounce(`${nodeId}:title`, update, 500)
+  }, [nodeId, onSelectChange, collaborative])
+  const persistLyrics = useMemo(() => {
+    const update = (value: string) => onSelectChange('seniorParams', { lyrics: value })
+    return collaborative ? update : createAgentEditorDebounce(`${nodeId}:lyrics`, update, 500)
+  }, [nodeId, onSelectChange, collaborative])
   if (!isMusicGen(params)) {
     return null;
   }

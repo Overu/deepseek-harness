@@ -9,8 +9,13 @@ const exec = (callId = 'import-1', session = 'session-1', images = [image]) => (
 function fixture(overrides = {}) {
   const definitions = new Map(), calls = [], cleanups = []
   const ctx = { sessionQuery: { observeSession: async sessionId => ({ header: { id: sessionId, createdAt: 0 }, events: [], [Symbol.dispose]() {} }) }, tools: { register: definition => { definitions.set(definition.name, definition); return () => {} } }, effect: fn => { cleanups.push(fn()) }, attachments: { readImage: async ref => { calls.push(['read-image', ref.attachmentId]); return { ref, data: new Uint8Array([1, 2, 3]) } } } }
-  const bridge = { ensureContext: async (...input) => { calls.push(['prepare', ...input]); return { canvasId: input[1], readiness: { version: '18' } } },
-    dispatch: async (_target, request, operation) => { calls.push(['dispatch', request, operation]); return operation.action === 'canvas.read' ? { status: 'read', consistency: 'confirmed', nodes: [{ id: 'source', type: 'image', outputs: ['https://cdn.example.com/result.png'], truncatedFields: [] }] } : { status: 'saved', canvasId: id, version: '19', affectedNodeIds: ['asset-node'], unchanged: false } }, ...overrides.bridge }
+  const fallbackDispatch = async (_target, request, operation) => { calls.push(['dispatch', request, operation]); return operation.action === 'canvas.read' ? { status: 'read', consistency: 'confirmed', nodes: [{ id: 'source', type: 'image', outputs: ['https://cdn.example.com/result.png'], truncatedFields: [] }] } : { status: 'saved', canvasId: id, version: '19', affectedNodeIds: ['asset-node'], unchanged: false } }
+  const bridge = { ...overrides.bridge,
+    ensureContext: overrides.bridge?.ensureContext ?? (async (...input) => { calls.push(['prepare', ...input]); return { canvasId: input[1], connectionId: 'connection', contextId: 'context', readiness: { version: '18' } } }),
+    dispatch: async (target, request, operation, signal) => operation.action === 'asset.preflight'
+      ? overrides.preflight ? overrides.preflight(target, request, operation, signal) : { status: 'asset_ready', canvasId: target.canvasId, version: operation.expectedVersion }
+      : (overrides.bridge?.dispatch ?? fallbackDispatch)(target, request, operation, signal),
+  }
   const api = { getIdentity: async () => { calls.push(['identity']); return { userId: '123', token: 'private-token' } },
     uploadMedia: async stored => { calls.push(['upload', stored.ref.attachmentId]); return { ...stored.ref, url } },
     registerMedia: async (...input) => { calls.push(['register', ...input]); return { status: 'registered' } }, ...overrides.api }
@@ -91,8 +96,29 @@ test('invalid inputs and stale version stop before material upload; absent sourc
   const missing = await f.run('canvas_asset_import', { ...args, source: { type: 'attachment', attachmentId: 'other' } }, exec('missing'))
   assert.equal(missing.error.code, 'ASSET_NOT_FOUND'); assert(!f.calls.some(value => value[0] === 'read-image'))
 })
+test('unsupported or older canvas rejects import before reading attachments or uploading', async () => {
+  for (const code of ['UNSUPPORTED_NODE', 'INVALID_ARGUMENT']) {
+    const calls = []
+    const f = fixture({ preflight: async () => ({ status: 'rejected', canvasId: id, version: '18', effect: 'none', error: { code, message: 'unsupported', retry: 'developer_fix' } }),
+      api: { uploadMedia: async () => { calls.push('upload'); throw new Error('unexpected upload') } } })
+    f.ctx.attachments.readImage = async () => { calls.push('read'); throw new Error('unexpected read') }
+    const result = await f.run('canvas_asset_import', args)
+    assert.equal(result.error.code, code)
+    assert.deepEqual(calls, [])
+    assert(!f.calls.some(value => value[0] === 'dispatch' || value[0] === 'register'))
+  }
+})
+test('rechecks the target after reading the attachment and before uploading', async () => {
+  let supported = true
+  const f = fixture({ preflight: async () => supported ? { status: 'asset_ready', canvasId: id, version: '18' }
+    : { status: 'rejected', canvasId: id, version: '18', effect: 'none', error: { code: 'UNSUPPORTED_NODE', message: 'changed', retry: 'developer_fix' } } })
+  f.ctx.attachments.readImage = async ref => { supported = false; return { ref, data: new Uint8Array([1, 2, 3]) } }
+  const result = await f.run('canvas_asset_import', args)
+  assert.equal(result.error.code, 'UNSUPPORTED_NODE')
+  assert(!f.calls.some(value => value[0] === 'upload' || value[0] === 'dispatch' || value[0] === 'register'))
+})
 test('changed identity after upload refuses canvas dispatch but preserves uploaded material', async () => {
-  let reads = 0; const f = fixture({ api: { getIdentity: async () => ({ userId: ++reads === 1 ? '123' : '456', token: 'private-token' }) } })
+  let reads = 0; const f = fixture({ api: { getIdentity: async () => ({ userId: ++reads <= 2 ? '123' : '456', token: 'private-token' }) } })
   const result = await f.run('canvas_asset_import', args)
   assert.equal(result.status, 'rejected'); assert.equal(result.error.code, 'AUTH_REQUIRED'); assert.equal(result.asset.url, url)
   assert(!f.calls.some(value => value[0] === 'dispatch' || value[0] === 'register'))

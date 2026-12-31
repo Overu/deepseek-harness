@@ -10,6 +10,7 @@ export interface CanvasContextInput { canvasId: string
   signal?: AbortSignal }
 
 export interface CanvasExecuteInput { canvasId: string
+  sessionId?: string
   expectedContextId?: string
   operation: CanvasOperation
   requestId?: string
@@ -36,6 +37,8 @@ export interface CanvasServiceRuntimeBase<ViewBinding = unknown> {
   subscribeReadiness(canvasId: string, listener: (state: FrameReadiness) => void): () => void
   reloadContext(input: CanvasContextInput): Promise<CanvasContextInfo>
   closeContext(canvasId: string): Promise<void>
+  /** Drop the specified failed context only if it has never loaded a canvas. */
+  closeFailedInvitationContext?(canvasId: string, contextId: string): Promise<boolean>
   dispose(): void
 }
 export interface CanvasRuntimeHandle {

@@ -1,4 +1,6 @@
 /** Electron Main uses the same in-memory sender without creating a Host context. */
+import { createRequire } from 'node:module'
+import { DesktopPolicy } from './preference.ts'
 import { InsightDelivery } from './delivery.ts'
 
 /** Resolve a standard Logs endpoint into its Metrics sibling.
@@ -26,23 +28,28 @@ function integer(name: string, fallback: number): number {
 /**
  * Create Main telemetry when both deployment credentials are configured. The caller owns
  * shutdown and accepts loss of unexported records.
- * @param options - account-independent application version and environment.
+ * @param options - application version, environment and optional Electron user-data directory.
  * @returns a Main sender, or undefined when the collector has not been configured.
  */
 export async function createInsightDesktopTelemetry(options: {
   serviceVersion: string
   environment?: string
+  userData?: string
 }): Promise<InsightDelivery | undefined> {
   const endpoint = process.env.DSH_INSIGHT_ANALYTICS_OTLP_URL
   const authorization = process.env.DSH_INSIGHT_ANALYTICS_AUTHORIZATION
   if (!endpoint || !authorization) return undefined
   if (!options.serviceVersion.trim()) throw new TypeError('Insight desktop telemetry requires an application version')
-  return InsightDelivery.create({
+  const userData = options.userData ?? (createRequire(import.meta.url)('electron') as {
+    app: { getPath(name: 'userData'): string }
+  }).app.getPath('userData')
+  const policy = new DesktopPolicy(userData, () => { sender.revoke() })
+  const sender: InsightDelivery = await InsightDelivery.create({
     endpoint, authorization,
     metricsEndpoint: insightMetricsEndpoint(endpoint, process.env.DSH_INSIGHT_ANALYTICS_METRICS_URL),
     serviceName: process.env.DSH_INSIGHT_ANALYTICS_SERVICE_NAME || 'insight-desktop', serviceVersion: options.serviceVersion,
     ...(options.environment === undefined ? {} : { environment: options.environment }),
-    enabled: () => true, onWarning: (message) =>{  process.emitWarning(message) },
+    policy, enabled: () => policy.canSend(), onWarning: (message) => { process.emitWarning(message) },
     maxQueueSize: integer('MAX_QUEUE_SIZE', 2048), maxQueueBytes: integer('MAX_QUEUE_BYTES', 16777216),
     maxExportAttempts: integer('MAX_EXPORT_ATTEMPTS', 3),
     maxExportBatchSize: integer('MAX_EXPORT_BATCH_SIZE', 512), maxRequestBytes: integer('MAX_REQUEST_BYTES', 4000000),
@@ -52,4 +59,5 @@ export async function createInsightDesktopTelemetry(options: {
     retentionMillis: integer('RETENTION_MILLIS', 86400000), maxHistoryBytes: integer('MAX_HISTORY_BYTES', 2097152),
     sampleIntervalMillis: integer('SAMPLE_INTERVAL_MILLIS', 1000),
   })
+  return sender
 }

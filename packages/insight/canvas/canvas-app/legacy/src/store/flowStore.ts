@@ -1,4 +1,5 @@
 import { getCanvasViewBinding, type CanvasViewBinding } from '../../../src/canvas-service-binding';
+import { nodeOperationsFor } from './nodeOperations'
 import { useStore } from 'zustand';
 import { toast } from 'sonner';
 import { createFlowStoreApi, type FlowState, type FlowStoreApi } from './flowStoreCore';
@@ -42,12 +43,19 @@ function useDefaultFlowStore<T>(selector: (state: FlowState) => T): T;
 function useDefaultFlowStore<T>(selector?: (state: FlowState) => T): FlowState | T {
   return useStore<FlowStoreApi, FlowState | T>(currentFlowApi(), selector ?? (state => state));
 }
-export const useFlowStore: typeof useDefaultFlowStore & FlowStoreApi = Object.assign(useDefaultFlowStore, {
-  getState: () => (currentFlowApi()).getState(),
-  getInitialState: () => (currentFlowApi()).getInitialState(),
-  setState: ((...args: any[]) => (currentFlowApi()).setState(...args as [any])) as FlowStoreApi['setState'],
-  subscribe: ((listener: Parameters<FlowStoreApi['subscribe']>[0]) => (currentFlowApi()).subscribe(listener)),
-});
+function nodeOperations() {
+  const view = getCanvasViewBinding()?.collaboration
+  return view ? nodeOperationsFor(view) : undefined
+}
+
+export const useFlowStore: typeof useDefaultFlowStore & FlowStoreApi & { nodeOperations: typeof nodeOperations } =
+  Object.assign(useDefaultFlowStore, {
+    nodeOperations,
+    getState: () => (currentFlowApi()).getState(),
+    getInitialState: () => (currentFlowApi()).getInitialState(),
+    setState: ((...args: any[]) => (currentFlowApi()).setState(...args as [any])) as FlowStoreApi['setState'],
+    subscribe: ((listener: Parameters<FlowStoreApi['subscribe']>[0]) => (currentFlowApi()).subscribe(listener)),
+  });
 
 export const syncCanvasVersionNumber = (canvasId: string, versionNumber?: CanvasVersionNumber) => {
   if (typeof versionNumber !== 'number' && typeof versionNumber !== 'string') return;

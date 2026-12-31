@@ -1,4 +1,4 @@
-/** Owner-only confirmation and one-shot export of a complete conversation. */
+/** Owner-only confirmation and one-shot export of selected turns or a full Session ZIP. */
 import { randomBytes } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-connection'
@@ -6,6 +6,7 @@ import type {} from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-session-query'
 import type {} from '@insight-ai/desktop-integration/host'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import { exportTurns, previewTurns } from './selection.ts'
 import { ShareFailure } from './failure.ts'
 import { publish, resolveSite, type Config } from './site.ts'
 import { captureSession, exportSession } from './transcript.ts'
@@ -20,12 +21,14 @@ function json(value: object, status = 200) {
   return Response.json(value, { status, headers: { 'cache-control': 'no-store' } })
 }
 
-interface Ticket {
+type Ticket = {
   scope: string
   sessionId: SessionId
-  counts: ReadonlyMap<SessionId, number>
   expires: number
-}
+} & (
+  | { format: 'session-turns'; fingerprint: string }
+  | { format: 'session-zip'; counts: ReadonlyMap<SessionId, number> }
+)
 
 /** Register owner-only routes, dropping all unfinished confirmations on disposal.
  * @param ctx - Current Cordis host scope.
@@ -43,13 +46,15 @@ export function apply(ctx: Context, config: Config): void {
   async function handle(request: Request, operation: 'prepare' | 'publish') {
     if (!site || !enabled()) throw new ShareFailure('unavailable')
     const identity = ctx.get('insightAccount')
-    // A client that disclosed only a text snapshot cannot confirm a full Session ZIP.
-    if (request.headers.get('x-insight-share') !== 'session-zip'
+    const format = request.headers.get('x-insight-share')
+    const selectable = format === 'session-turns'
+    if ((!selectable && format !== 'session-zip')
       || request.headers.get('content-type')?.split(';')[0] !== 'application/json') throw new ShareFailure('forbidden')
+    const publishFields = selectable ? 3 : 2
     const body: unknown = await request.json()
     if (!body || typeof body !== 'object' || !('sessionId' in body) || typeof body.sessionId !== 'string'
       || !/^[A-Za-z0-9_-]{1,256}$/u.test(body.sessionId)
-      || Object.keys(body).length !== (operation === 'prepare' ? 1 : 2)) throw new ShareFailure('invalid')
+      || Object.keys(body).length !== (operation === 'prepare' ? 1 : publishFields)) throw new ShareFailure('invalid')
     const sessionId = SessionId(body.sessionId)
     const scope = account()
     if (pending.has(sessionId)) throw new ShareFailure('busy')
@@ -59,7 +64,9 @@ export function apply(ctx: Context, config: Config): void {
       if (account() !== scope) throw new ShareFailure('changed')
     }
     if (operation === 'prepare') {
-      const counts = await captureSession(ctx, sessionId, signal)
+      const snapshot = selectable
+        ? await previewTurns(ctx, sessionId, signal)
+        : { counts: await captureSession(ctx, sessionId, signal) }
       check()
       for (const [id, entry] of tickets) {
         if (entry.expires <= Date.now()) tickets.delete(id)
@@ -67,7 +74,12 @@ export function apply(ctx: Context, config: Config): void {
       const oldest = tickets.keys().next()
       if (tickets.size >= 128 && !oldest.done) tickets.delete(oldest.value)
       const ticket = randomBytes(24).toString('base64url')
-      tickets.set(ticket, { sessionId, scope, counts, expires: Date.now() + site.ticketLifetimeMs })
+      const base = { sessionId, scope, expires: Date.now() + site.ticketLifetimeMs }
+      if ('turns' in snapshot) {
+        tickets.set(ticket, { ...base, format: 'session-turns', fingerprint: snapshot.fingerprint })
+        return json({ ticket, turns: snapshot.turns })
+      }
+      tickets.set(ticket, { ...base, format: 'session-zip', counts: snapshot.counts })
       return json({ ticket })
     }
     if (!('ticket' in body) || typeof body.ticket !== 'string') throw new ShareFailure('invalid')
@@ -75,9 +87,17 @@ export function apply(ctx: Context, config: Config): void {
     tickets.delete(body.ticket)
     if (!entry || entry.expires <= Date.now()) throw new ShareFailure('expired')
     if (entry.sessionId !== sessionId || entry.scope !== scope) throw new ShareFailure('changed')
+    // A missing selection or a protocol switch must never widen the scope to the full log.
+    if (entry.format !== format) throw new ShareFailure('invalid')
     pending.add(sessionId)
     try {
-      const archive = await exportSession(ctx, sessionId, entry.counts, signal)
+      let archive: Uint8Array<ArrayBuffer>
+      if (entry.format === 'session-turns') {
+        if (!('selection' in body) || !Array.isArray(body.selection)) throw new ShareFailure('invalid')
+        archive = await exportTurns(ctx, sessionId, entry.fingerprint, body.selection, signal)
+      } else {
+        archive = await exportSession(ctx, sessionId, entry.counts, signal)
+      }
       check()
       const url = await publish(site, archive, signal, identity && {
         check,

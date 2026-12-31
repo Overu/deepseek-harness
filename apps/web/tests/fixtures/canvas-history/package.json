@@ -4,8 +4,9 @@
   "private": true,
   "type": "module",
   "main": "index.js",
-  "exports": { ".": "./index.js" },
+  "exports": { ".": "./index.js", "./client": "./client.js" },
   "dsh": {
-    "bundle": { "patch": "./cordis.patch.yml" }
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": { "platform": "web", "immediately": true }
   }
 }

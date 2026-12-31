@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 const store = vi.hoisted(() => ({ update: vi.fn(), nodes: [] as Array<{ id: string; data: Record<string, any> }> }));
-vi.mock('@/store/flowStore', () => ({ useFlowStore: Object.assign((selector: (state: unknown) => unknown) => selector({ isSelection: false, modelsMap: {}, actions: { updateNodeData: store.update } }), { getState: () => ({ nodes: store.nodes }) }) }));
+vi.mock('@/store/flowStore', () => ({ useFlowStore: Object.assign((selector: (state: unknown) => unknown) => selector({ nodes: store.nodes, isSelection: false, modelsMap: {}, actions: { updateNodeData: store.update } }), { getState: () => ({ nodes: store.nodes }) }) }))
 vi.mock('@xyflow/react', () => ({ Handle: () => null, NodeToolbar: () => null, Position: { Top: 'top', Bottom: 'bottom' }, NodeResizer: () => null, useUpdateNodeInternals: () => vi.fn() }));
 vi.mock('../legacy/src/components/canvasFlow/hooks', () => ({ default: { useNodeResizeObserver: () => undefined, useNodeOperations: () => ({}), useHandleSend: () => ({}), useTopNodeToolbarVisible: () => false } }));
 vi.mock('../legacy/src/components/canvasFlow/utils/util', () => ({ default: {} }));

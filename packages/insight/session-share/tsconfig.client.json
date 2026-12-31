@@ -21,6 +21,9 @@
       "path": "../../client/ui-conversation/tsconfig.client.json"
     },
     {
+      "path": "../../client/ui-primitives/tsconfig.json"
+    },
+    {
       "path": "../../client/ui-slots/tsconfig.json"
     },
     {

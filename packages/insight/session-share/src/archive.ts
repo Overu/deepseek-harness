@@ -4,10 +4,12 @@ import { ShareFailure } from './host/failure.ts'
 
 /** Maximum ZIP size before adding the OSS encryption envelope. */
 export const MAX_ARCHIVE = 64 * 1024 * 1024
-const MAX_OUTPUT = 128 * 1024 * 1024
+/** Maximum expanded size of all archive entries. */
+export const MAX_OUTPUT = 128 * 1024 * 1024
 /** Maximum number of logs and attachments in a shared ZIP. */
 export const MAX_FILES = 4096
-const MAX_EVENTS = 100_000
+/** Maximum event count across all shared logs. */
+export const MAX_EVENTS = 100_000
 const decoder = new TextDecoder('utf-8', { fatal: true })
 
 interface Entry {

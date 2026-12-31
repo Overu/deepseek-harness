@@ -6,7 +6,7 @@ import type { JobOutcome } from '@deepseek-ai/dsh-jobs'
 import type {} from '@deepseek-ai/dsh-user-questions'
 import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { CanvasAgentError, MAX_MESSAGE_BYTES, parseCanvasOperation, type CanvasOperationResult, type GenerationCounts,
-  type RunReceipt, type UnknownReceipt, type CanvasRunOutput, type CanvasSingleRunOutput,
+  type RunPreflightReceipt, type RunReceipt, type UnknownReceipt, type CanvasRunOutput, type CanvasSingleRunOutput,
   type ToolRejection } from '../shared/canvas-agent-protocol.ts'
 import type { CanvasRunState } from '../shared/canvas-run-protocol.ts'
 import type { CanvasResultBinding } from '../shared/canvas-result-source.ts'
@@ -114,14 +114,14 @@ export function registerCanvasRunTools(ctx: Context, bridge: CanvasHostBridge, {
       if (!jobs) throw new CanvasAgentError('CONTEXT_NOT_READY', '当前对话缺少后台任务服务，尚未提交生成')
       const target = await bridge.ensureContext(session, id, 'run', request + ':prepare', exec.signal)
       ready()
-      const generations: GenerationCounts[] = [], versions: string[] = []
+      const generations: GenerationCounts[] = [], versions: string[] = [], quotes: RunPreflightReceipt['quote'][] = []
       for (let index = 0; index < nodeIds.length; index++) {
         const preflight = await bridge.dispatch(target, nodeIds.length === 1 ? request + ':preflight' : `${request}:preflight:${index}`,
           { action: 'node.preflight', nodeId: nodeIds[index], expectedVersion: String(args.expectedVersion) }, exec.signal)
         ready()
         if (preflight.status === 'rejected') return { ...preflight, requestId: request, address }
         if (preflight.status !== 'preflight') throw new CanvasAgentError('CONTEXT_NOT_READY', '未取得可信生成预检，尚未提交')
-        generations.push(preflight.generation); versions.push(preflight.version)
+        generations.push(preflight.generation); versions.push(preflight.version); quotes.push(preflight.quote)
       }
       const available = MAX_BRIDGE_INFLIGHT - busy.size
       if (available <= 0) return { status: 'paused', requestId: request, canvasId: id, address, nodeIds, results: [],
@@ -133,7 +133,16 @@ export function registerCanvasRunTools(ctx: Context, bridge: CanvasHostBridge, {
       const total = sum(usage.generation, generation)
       if (!Number.isSafeInteger(total.images) ||
  !Number.isSafeInteger(total.videos)) throw new CanvasAgentError('INVALID_ARGUMENT', '生成数量超出可信计数范围')
-      await confirmCanvasVolume(ctx, exec, generation, total)
+      const submittedQuotes = quotes.slice(0, batchNodeIds.length)
+      const shared = submittedQuotes.filter(item => item.shared)
+      if (shared.length && shared.length !== submittedQuotes.length)
+        throw new CanvasAgentError('VERSION_CONFLICT', '画布协议已变化，请重新读取后再生成')
+      const maxPoints = shared.reduce((points, item) => points + item.points, 0)
+      if (!Number.isSafeInteger(maxPoints)) throw new CanvasAgentError('RUN_REJECTED', '生成报价无效，请重新试算')
+      const quotas = shared.flatMap(item => item.remainingQuota == null ? [] : [item.remainingQuota])
+      await confirmCanvasVolume(ctx, exec, generation, total, maxPoints ? {
+        canvasId: id, maxPoints, remaining: quotas.length ? Math.min(...quotas) : undefined,
+      } : undefined)
       ready()
       if (batchNodeIds.some(nodeId => busy.has(JSON.stringify([id, nodeId])))) throw new CanvasAgentError('NODE_BUSY',
         '节点已有正在跟踪的生成，请等待现有任务')
@@ -304,14 +313,21 @@ export function registerCanvasRunTools(ctx: Context, bridge: CanvasHostBridge, {
       const request = requestId('canvas_run', exec)
       let id: CanvasId | undefined
       try {
-        const args = argumentsObject(input, ['canvasId', 'nodeIds', 'expectedVersion']); id = idOf(args)
+        const args = argumentsObject(input, ['canvasId', 'nodeId', 'nodeIds', 'expectedVersion']); id = idOf(args)
+        const legacy = 'nodeId' in args
+        if (legacy && 'nodeIds' in args) throw new CanvasAgentError('INVALID_ARGUMENT', 'nodeId不能与nodeIds混用')
+        const normalized = legacy ? { canvasId: args.canvasId, nodeIds: [args.nodeId], expectedVersion: args.expectedVersion } : args
         const fingerprint = bridgeFingerprint(args), old = calls.get(request)
-        if (old) { if (old.fingerprint !== fingerprint) throw new CanvasAgentError('DUPLICATE_REQUEST_MISMATCH',
-          '相同生成调用的目标或参数不同'); return JSON.stringify(await old.promise) }
+        if (old) {
+          if (old.fingerprint !== fingerprint) throw new CanvasAgentError('DUPLICATE_REQUEST_MISMATCH', '相同生成调用的目标或参数不同')
+          const result = await old.promise
+          return JSON.stringify(legacy && 'results' in result && result.results.length === 1 ? result.results[0] : result)
+        }
         if (calls.size >= MAX_BRIDGE_RECORDS) throw new CanvasAgentError('BRIDGE_OVERLOADED', '生成调用回执缓存已达上限')
-        const promise = runBatch(args, exec, request).catch((cause: unknown) => reject(request, cause, id)); calls.set(request, {
+        const promise = runBatch(normalized, exec, request).catch((cause: unknown) => reject(request, cause, id)); calls.set(request, {
           fingerprint, promise })
-        return JSON.stringify(await promise)
+        const result = await promise
+        return JSON.stringify(legacy && 'results' in result && result.results.length === 1 ? result.results[0] : result)
       } catch (cause) { return JSON.stringify(reject(request, cause, id)) }
     } }))
 }

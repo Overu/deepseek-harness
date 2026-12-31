@@ -1,3 +1,7 @@
+import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
+import { CanvasInvitationDialog, invitationNS, invitationZh, invitationEn } from './CanvasInvitationDialog.tsx'
+import { createCanvasInvitations } from './canvas-invitations.ts'
+import { listenForCanvasInvitations } from './canvas-invitation-entry.ts'
 import { createCanvasOpener } from './canvas-open.ts'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { CanvasCreatedLinks } from './CanvasCreatedLinks.tsx'
@@ -25,7 +29,7 @@ import { toReferenceItems } from '../shared/canvas-node-references.ts'
 
 const PACKAGE_ID = '@insight-ai/desktop-canvas-plugin'
 
-export const inject = ['slots', 'sidebarRightTabs', 'sidebarRight', 'uiConversation', 'locale']
+export const inject = ['slots', 'sidebarRightTabs', 'sidebarRight', 'uiConversation', 'conversation', 'sessions', 'locale']
 
 export function apply(ctx: Context): void {
   registerCanvasReferenceMessageViews(ctx)
@@ -55,13 +59,35 @@ export function apply(ctx: Context): void {
     }),
   }, CanvasCreatedLinks)), 'desktop-canvas: created canvas entry')
   ctx.effect(() => installCanvasRuntime(), 'desktop-canvas: service runtime')
-  const opener = createCanvasOpener({ currentSession: () => { const id = ctx.sidebarRight.mounted.getSnapshot()
-    return id === undefined ? undefined : String(id) },
-  open: (id, nodeId, navigationId) => {
-    const canvasId = parseCanvasId(id)
-    if (!canvasId) throw new CanvasAgentError('INVALID_ARGUMENT', '画布地址无效')
-    ctx.sidebarRight.openResource(canvasAddress(canvasId), { params: {
-      nodeId, selectNode: false, navigationId } }) } })
+  const currentSession = () => ctx.sidebarRight.mounted.getSnapshot()
+  const invitations = createCanvasInvitations({
+    session: currentSession,
+    open: address => ctx.sidebarRight.openResource(address, { params: { invitationId: randomUUID() } }),
+    reference: (id) => {
+      const session = currentSession()
+      if (session === undefined) return false
+      const binding = ctx.sessions.binding(session)
+      if (!binding) return false
+      const input = ctx.conversation.input.for(binding.ctx)
+      const quote = ctx.locale.bind(invitationNS)('canvasReference', { id })
+      return input.state.getSnapshot().draft.includes(quote) || input.insertQuote(quote)
+    },
+  })
+  ctx.effect(() => ctx.locale.register(invitationNS, { zh: invitationZh, en: invitationEn }), 'desktop-canvas: invitation copy')
+  ctx.effect(() => ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+    name: 'shell.overlay', id: PACKAGE_ID + '-invitation', locale: invitationNS, inject: () => ({ invitations }),
+  }, CanvasInvitationDialog)), 'desktop-canvas: invitation dialog')
+  ctx.effect(() => {
+    const stop = listenForCanvasInvitations(window.document, currentSession, invitations.route)
+    return () => { stop(); invitations.close() }
+  }, 'desktop-canvas: invitation links')
+  ctx.on('connection/reset', invitations.close)
+  const opener = createCanvasOpener({ currentSession,
+    open: (id, nodeId, navigationId) => {
+      const canvasId = parseCanvasId(id)
+      if (!canvasId) throw new CanvasAgentError('INVALID_ARGUMENT', '画布地址无效')
+      ctx.sidebarRight.openResource(canvasAddress(canvasId), { params: {
+        nodeId, selectNode: false, navigationId } }) } })
   ctx.effect(() => () =>{  opener.dispose() }, 'desktop-canvas: opener')
   const bridge = createCanvasClientBridge({ openCanvas: (session, canvas, node) => opener.open(session, canvas, node),
     origin: window.location.origin, getRuntime: async () => {
@@ -90,6 +116,7 @@ export function apply(ctx: Context): void {
   ctx.effect(() => {
     let sessionId: SessionId | undefined, release: (() => void) | undefined
     const sync = () => {
+      invitations.sessionChanged()
       const next = ctx.sidebarRight.mounted.getSnapshot()
       if (next === sessionId) return
       release?.(); release = undefined; sessionId = next
@@ -111,7 +138,7 @@ export function apply(ctx: Context): void {
   }), 'desktop-canvas: tab type')
   registerCanvasMessageLinks(ctx)
   ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
-    name: 'sidebar.right.pane.tab', key: PACKAGE_ID,
+    name: 'sidebar.right.pane.tab', key: PACKAGE_ID, locale: invitationNS,
     inject: sessionId => ({ references, referenceSessionId: String(sessionId),
       reportPageView: (view: InsightPageView) => { ctx.get('insightAnalytics')?.track('page_view', view) },
       onCanvasNavigation: (id: string,

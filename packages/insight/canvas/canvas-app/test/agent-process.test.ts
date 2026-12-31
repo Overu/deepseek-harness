@@ -171,3 +171,12 @@ it('balance refresh failure cannot change a completed processing receipt', async
   expect(await f.run(p)).toMatchObject({ status: 'process_submitted' });
   expect(f.runs.get('process-one')?.phase).toBe('completed');
 });
+
+it('rejects virtual sources before an Agent processing quote or upload', async () => {
+  const f = fixture()
+  const [node] = f.store.getState().nodes
+  f.store.setState({ nodes: [{ ...node, data: { ...node.data, virtual: true } }] })
+  await expect(f.plan('image_upscale')).rejects.toMatchObject({ code: 'UNSUPPORTED_NODE' })
+  expect(api.request).not.toHaveBeenCalled()
+  expect(api.update).not.toHaveBeenCalled()
+})

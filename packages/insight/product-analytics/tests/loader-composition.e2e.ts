@@ -51,6 +51,8 @@ it('exports account-bound Logs and Metrics through RPC and preserves identity on
     }] }] },
   })
   const payloads = JSON.stringify(captures.map(capture => capture.body))
+  expect(payloads).not.toContain('blocked-log')
+  expect(payloads).not.toContain('"sum":999')
   for (const key of ['environment', 'app_version', 'platform', 'client_type']) {
     expect(payloads).not.toContain(`"key":"${key}"`)
   }

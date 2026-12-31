@@ -37,7 +37,7 @@ export function stateOf(context: CanvasContext): ProcessState {
     });
     return state;
 }
-export function fail(code: 'INVALID_ARGUMENT' | 'CONFIGURATION_ERROR' | 'NODE_NOT_FOUND' | 'NODE_BUSY' | 'VERSION_CONFLICT' | 'RUN_REJECTED', message: string): never {
+export function fail(code: 'UNSUPPORTED_NODE' | 'INVALID_ARGUMENT' | 'CONFIGURATION_ERROR' | 'NODE_NOT_FOUND' | 'NODE_BUSY' | 'VERSION_CONFLICT' | 'RUN_REJECTED', message: string): never {
     throw Object.assign(new CanvasAgentError(code, message), { requestPhase: 'not_sent' });
 }
 export const urlOf = (value: unknown): value is string => {
@@ -57,6 +57,7 @@ export function sourceOf(context: CanvasContext, input: ProcessInput): string {
     if (!node) {
         fail('NODE_NOT_FOUND', '来源节点不存在');
     }
+  if (node.data.virtual === true) fail('UNSUPPORTED_NODE', '虚拟节点不能用作处理素材')
     if (node.type !== PROCESS_DEFINITIONS[input.kind].input) {
         fail('INVALID_ARGUMENT', '来源节点的素材类型与处理不匹配');
     }
@@ -112,35 +113,45 @@ export function readProcessCapabilities(context: CanvasContext, selectedKind?: P
             return { kind, label: definition.label, input: definition.input, available, ...(reason ? { reason } : {}), params };
         }) };
 }
-export async function preflightProcess(context: CanvasContext, input: ProcessInput, expectedVersion: string, signal?: AbortSignal): Promise<ProcessPlanReceipt> {
-    return context.guard.run(async () => {
-        if (String(context.store.getState().versionNumber) !== expectedVersion) {
-            fail('VERSION_CONFLICT', '画布已变化，请重新读取');
-        }
-        const capability = readProcessCapabilities(context, input.kind, input.params?.model).processes.find(p => p.kind === input.kind)!;
-        if (!capability.available) {
-            fail('CONFIGURATION_ERROR', capability.reason!);
-        }
-        const sourceUrl = sourceOf(context, input), params: Plan['params'] = {};
-        for (const field of capability.params) {
-            const supplied = input.params?.[field.field as keyof NonNullable<ProcessInput['params']>];
-            const selected = supplied ?? field.default;
-            if (selected === undefined || !field.choices.some(v => Object.is(v, selected))) {
-                fail('INVALID_ARGUMENT', '参数不在当前可用选项中：' + field.field);
-            }
-            params[field.field] = selected;
-        }
-        if (input.kind === 'image_layering' && input.params?.model) {
-            const catalog = layerCatalog(context, input.params.model);
-            for (const key of ['num_layers', 'resolution'] as const) {
-                const choices = catalog.choices(key);
-                const selected = input.params[key] ?? catalog.defaults[key];
-                if (!choices.some((v: any) => Object.is(v, selected))) {
-                    fail('INVALID_ARGUMENT', '参数与所选分层模型不兼容');
-                }
-                params[key] = selected;
-            }
-        }
+/** Resolve the original process parameters without quoting, writing the graph or consuming capacity. */
+export function resolveProcessParameters(context: CanvasContext, input: ProcessInput) {
+  const capability = readProcessCapabilities(context, input.kind, input.params?.model).processes.find(p => p.kind === input.kind)!;
+  if (!capability.available) {
+    fail('CONFIGURATION_ERROR', capability.reason!);
+  }
+  const sourceUrl = sourceOf(context, input), params: Plan['params'] = {};
+  for (const field of capability.params) {
+    const supplied = input.params?.[field.field as keyof NonNullable<ProcessInput['params']>];
+    const selected = supplied ?? field.default;
+    if (selected === undefined || !field.choices.some(v => Object.is(v, selected))) {
+      fail('INVALID_ARGUMENT', '参数不在当前可用选项中：' + field.field);
+    }
+    params[field.field] = selected;
+  }
+  if (input.kind === 'image_layering' && input.params?.model) {
+    const catalog = layerCatalog(context, input.params.model);
+    for (const key of ['num_layers', 'resolution'] as const) {
+      const choices = catalog.choices(key);
+      const selected = input.params[key] ?? catalog.defaults[key];
+      if (!choices.some((v: any) => Object.is(v, selected))) {
+        fail('INVALID_ARGUMENT', '参数与所选分层模型不兼容');
+      }
+      params[key] = selected;
+    }
+  }
+  return { sourceUrl, params }
+}
+export async function preflightProcess(
+  context: CanvasContext,
+  input: ProcessInput,
+  expectedVersion: string,
+  signal?: AbortSignal,
+): Promise<ProcessPlanReceipt> {
+  return context.guard.run(async () => {
+    if (String(context.store.getState().versionNumber) !== expectedVersion) {
+      fail('VERSION_CONFLICT', '画布已变化，请重新读取')
+    }
+    const { sourceUrl, params } = resolveProcessParameters(context, input)
         const options = { ...context.requestOptions(), signal, silentError: true, receiptMode: 'agent' as const };
         const capacity = await toolUtil.isAllowCapacity(() => undefined, options);
         if (!capacity) {

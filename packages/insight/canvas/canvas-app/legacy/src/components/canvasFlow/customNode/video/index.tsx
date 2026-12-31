@@ -1,6 +1,7 @@
 import { Handle, NodeToolbar, Position, NodeResizer, useUpdateNodeInternals } from '@xyflow/react';
 import VideoPromptModel from './VideoPromptModel';
 import NodeOperation from '../../components/nodeControl/NodeOperation';
+import { useMediaResults } from '../../components/nodeControl/useMediaResults'
 import ProductList from '../../components/nodeControl/ProductList';
 import UploadModal from '../../components/uploadControl/UploadModal';
 import UploadContent from '../../components/nodeControl/UploadContent';
@@ -24,6 +25,10 @@ import type { CameraMovementParam } from './cameraMovementTypes';
 
 import { applyMediaModelTypeChange } from '../../utils/mediaNodeModelUtil';
 import { calculateAspectRatioNodeDimensions } from '../../utils/mediaDimensions';
+import { getCanvasViewBinding } from '../../../../../../src/canvas-service-binding'
+import { SeedanceFormalControl } from '../../../../../../src/collaboration/SeedanceFormalControl'
+import { PersonalSeedanceFormalControl } from '../../../../../../src/collaboration/PersonalSeedanceFormalControl'
+import { CollaborationRunControls } from '../../../../../../src/collaboration/RunControls'
 
 const nodeType = 'video';
 // [media-node-model-unification] modelType 切换保留参数；同系列则同步切 model
@@ -53,17 +58,29 @@ const VideoNode = (props: any) => {
   const [focus, setFocus] = useState(false);
   const [allowLocal, setAllowLocal] = useState(true);
   const [displayValue, setDisplayValue] = useState<string | undefined>(value);
-  const [displayProduct, setDisplayProduct] = useState<productItem[]>(product ?? []);
+  const [displayProduct, setDisplayProduct] = useState<productItem[]>(Array.isArray(product) ? product : [])
   const nodeRef = useRef<any>(null);
   const isSelection = useFlowStore(state => state.isSelection);
   const modelsMap = useFlowStore(state => state.modelsMap);
   const { updateNode, updateNodeData } = useFlowStore(state => state.actions);
   const modelNodePermission = useFlowStore(state => state.modelNodePermission);
 
-  const { handleCopy, handleDelete, handleEdit, handleChangePrompt, handleChangeTitleStyle, handleAddNextNode } = useNodeOperations(id, data);
+  const {
+    handleCopy,
+    handleDelete,
+    handleEdit,
+    handleChangePrompt,
+    handleChangeTitleStyle,
+    handleAddNextNode,
+    handleNativeSelectChange,
+    handleCascadeChange: handleNativeCascadeChange,
+  } = useNodeOperations(id, data)
+  const collaboration = getCanvasViewBinding()?.collaboration
+  const sharedFormal = !!collaboration && !!(data.params?.seedanceDraftSource || data.params?.draft_task_id)
+  const confirmedNode = useFlowStore(state => state.nodes.find(node => node.id === id))
   const { isExcute, handleSend } = useHandleSend(id, setIsSingleExcute);
   useNodeResizeObserver(nodeRef, id, updateNodeInternals);
-  const currentUrl = displayValue ?? value;
+  const currentUrl = collaboration ? value : displayValue ?? value
   useVideoNodeDimensions(id, currentUrl, width, height, time);
   const buttonScale = useButtonScale();
 
@@ -74,30 +91,29 @@ const VideoNode = (props: any) => {
     return height || defaultHeight;
   }, [height]);
 
-  const otherProduct = useMemo(() => {
-    const current = displayValue ?? value;
-    return displayProduct.filter((item: productItem) => item.value !== current);
-  }, [displayProduct, displayValue, value]);
-
-  const previewUrls = useMemo(() => {
-    if (displayProduct.length > 0) {
-      return displayProduct.map((item: productItem) => item.value);
-    }
-    return [displayValue ?? value];
-  }, [displayProduct, displayValue, value]);
+  const { otherProduct, previewUrls, canSet, handleSet } = useMediaResults(
+    id,
+    currentUrl,
+    collaboration ? product : displayProduct,
+    contentType,
+    (url, results) => {
+      setDisplayValue(url)
+      setDisplayProduct(results)
+      updateNodeData(id, { ...data, value: url, product: results })
+    })
 
   const promptModalVisible = useMemo(() => {
-    return !isSelection && selected && !isNonGenerativeMedia(contentType);
-  }, [isSelection, selected, contentType]);
+    return !sharedFormal && !isSelection && selected && !isNonGenerativeMedia(contentType)
+  }, [sharedFormal, isSelection, selected, contentType])
 
   // NodeResizer / NodeOperation 共用显隐：单选且未在编辑标题时显示；只读预览不展示操作栏与缩放
-  const nodeControlVisible = useTopNodeToolbarVisible(!focus && !isSelection && selected);
+  const nodeControlVisible = useTopNodeToolbarVisible(!focus && !isSelection && selected, id)
   useEffect(() => {
     setDisplayValue(value);
   }, [value]);
 
   useEffect(() => {
-    setDisplayProduct(product ?? []);
+    setDisplayProduct(Array.isArray(product) ? product : [])
   }, [product]);
 
   useEffect(() => {
@@ -117,7 +133,7 @@ const VideoNode = (props: any) => {
   const prevMediaCountsRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!promptModalVisible) {
+    if (collaboration || !promptModalVisible) {
       prevMediaCountsRef.current = null;
       return;
     }
@@ -142,7 +158,7 @@ const VideoNode = (props: any) => {
       });
       const newModelType = resolveVideoModelTypeOnInputChange(imageTypeCount, videoTypeCount, audioTypeCount)
       const mismatch = getVideoModelTypeMismatchReason(String(params.modelType || ''), imageTypeCount, videoTypeCount > 0 || audioTypeCount > 0)
-      const switchModel = mismatch && newModelType !== params.modelType;
+      const switchModel = nodeData.modelParamsReadOnly !== true && mismatch && newModelType !== params.modelType
       if (!switchModel && newPrompt === params.prompt) return;
 
       let nextParams = { ...params };
@@ -158,7 +174,7 @@ const VideoNode = (props: any) => {
     return useFlowStore.subscribe((state, prev) => {
       if (state.nodes !== prev.nodes || state.edges !== prev.edges) syncInputMedia();
     });
-  }, [promptModalVisible, id]);
+  }, [promptModalVisible, id, collaboration])
 
   const getEmptyNodeAspectRatioDimensions = (aspectRatio: string) => {
     if (value || tempFile) return null;
@@ -193,6 +209,8 @@ const VideoNode = (props: any) => {
   };
 
   const handleSelectChange = (key: string, value: string | number | boolean | CameraMovementParam, ignore?: boolean) => {
+    if (data.modelParamsReadOnly === true) return
+    if (collaboration) return handleNativeSelectChange(key, value)
     let params = { ...data.params };
     if (key === 'modelType') {
       params = applyMediaModelTypeChange(modelsMap, nodeType, String(value), data.params);
@@ -209,6 +227,8 @@ const VideoNode = (props: any) => {
   };
 
   const handleCascadeChange = (changeParams: Record<string, string>) => {
+    if (data.modelParamsReadOnly === true) return
+    if (collaboration) return handleNativeCascadeChange(changeParams)
     updateNodeParams({ ...data.params, ...changeParams });
   };
 
@@ -226,22 +246,6 @@ const VideoNode = (props: any) => {
     setModalVisible(true);
   };
 
-  const handleSet = (url: string) => {
-    setDisplayValue(url);
-    let newProduct = [...(product ?? [])];
-    const index = newProduct.findIndex(item => item.value === url);
-    if (index !== -1) {
-      const [movedItem] = newProduct.splice(index, 1);
-      newProduct = [movedItem, ...newProduct];
-    }
-    setDisplayProduct(newProduct);
-    updateNodeData(id, {
-      ...data,
-      value: url,
-      product: newProduct,
-    });
-  };
-
   const toggoleProduct = () => {
     setShowProduct(!showProduct);
   };
@@ -253,27 +257,27 @@ const VideoNode = (props: any) => {
         minWidth={value ? minWidth : defaultWidth}
         minHeight={minHeight}
         keepAspectRatio={true}
-        isVisible={nodeControlVisible && data.dimensionMeta?.status !== 'pending'}
+        isVisible={nodeControlVisible && !collaboration && data.dimensionMeta?.status !== 'pending'}
       />
       {handlers.map((item: Handler) => {
         return <Handle type={item.type} position={item.position} id={item.id} style={item.style} key={item.id} />;
       })}
-      {displayValue && !tempFile ? (
+      {currentUrl && !tempFile ? (
         <div className='relative border border-white/25 rounded-2xl w-full h-full'>
-          <VideoPlayer url={displayValue} pauseWhileRunning={status === 'running'} playOnHover onPreview={() => setPreviewVisible(true)}></VideoPlayer>
-          {displayProduct.length > 1 ? (
+          <VideoPlayer url={currentUrl} pauseWhileRunning={status === 'running'} playOnHover onPreview={() => setPreviewVisible(true)}></VideoPlayer>
+          {previewUrls.length > 1 ? (
             <div
-              className='absolute top-2 right-2 bg-black/45 text-white text-sm rounded-lg cursor-pointer w-20 h-8 flex items-center justify-center gap-2'
+              className='nodrag absolute top-2 right-2 bg-black/45 text-white text-sm rounded-lg cursor-pointer w-20 h-8 flex items-center justify-center gap-2'
               onClick={toggoleProduct}
               style={{ transform: `scale(${buttonScale})`, transformOrigin: 'top right' }}
             >
               <div>{showProduct ? '收起' : '展开'}</div>
-              <div>{displayProduct.length}</div>
+              <div>{previewUrls.length}</div>
               {showProduct ? <ChevronLeft size={16}></ChevronLeft> : <ChevronRight size={16}></ChevronRight>}
             </div>
           ) : null}
-          {showProduct && (
-            <ProductList type={nodeType} width={actualWidth} height={actualHeight} list={otherProduct} previewUrls={previewUrls} nodeId={id} onSet={handleSet}></ProductList>
+          {showProduct && otherProduct.length > 0 && (
+            <ProductList type={nodeType} width={actualWidth} height={actualHeight} list={otherProduct} previewUrls={previewUrls} nodeId={id} canSet={canSet && status !== 'running'} onSet={handleSet}></ProductList>
           )}
         </div>
       ) : (
@@ -283,6 +287,7 @@ const VideoNode = (props: any) => {
       )}
       <NodeTitle
         name={title}
+        nodeId={id}
         nodeType={nodeType}
         selected={selected}
         titleStyle={titleStyle}
@@ -291,6 +296,13 @@ const VideoNode = (props: any) => {
         onFocus={() => setFocus(true)}
         onBlur={() => setFocus(false)}
       ></NodeTitle>
+      {collaboration && status !== 'running' && <SeedanceFormalControl nodeId={id} view={collaboration} />}
+      {!collaboration && status !== 'running' && <PersonalSeedanceFormalControl nodeId={id} url={currentUrl} />}
+      {collaboration && sharedFormal && !currentUrl && status !== 'running' && confirmedNode && <NodeToolbar nodeId={id} isVisible position={Position.Right} align='start'>
+        <CollaborationRunControls view={collaboration} node={confirmedNode}
+          renderTrigger={(enabled, busy, quote) => <button type='button' disabled={!enabled || busy} onClick={quote}
+            className='nodrag rounded bg-black/70 px-2 py-1 text-xs text-white disabled:opacity-50'>生成正片</button>} />
+      </NodeToolbar>}
       <StatusOverlay status={status} errorMsg={errorMsg} type={nodeType} id={id} />
       <NodeToolbar isVisible={nodeControlVisible} position={Position.Top} align='center' offset={36}>
         <NodeOperation
@@ -298,6 +310,7 @@ const VideoNode = (props: any) => {
           nodeId={id}
           url={currentUrl}
           status={status}
+          onPreview={() => setPreviewVisible(true)}
           previewUrls={previewUrls}
           contentType={contentType}
           onAddNextTool={toolType => handleAddNextNode(nodeType, toolType, position)}
@@ -308,7 +321,7 @@ const VideoNode = (props: any) => {
       </NodeToolbar>
       {promptModalVisible && (
         <NodeToolbar isVisible={promptModalVisible} position={Position.Bottom} align='center'>
-          <ReadOnlyPromptGuard>
+          <ReadOnlyPromptGuard nodeId={id}>
             <VideoPromptModel
               isExcute={isExcute}
               props={props}
@@ -321,7 +334,7 @@ const VideoNode = (props: any) => {
           </ReadOnlyPromptGuard>
         </NodeToolbar>
       )}
-      {modalVisible &&
+      {!collaboration && modalVisible &&
         createPortal(
           <UploadModal
             accept={nodeType}

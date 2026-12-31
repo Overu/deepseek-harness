@@ -3,6 +3,7 @@ import { useFlowStore } from '@/store/flowStore';
 import { interruptWorkFlow } from '@/api/workflow';
 import { toast } from 'sonner';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { getCanvasViewBinding } from '../../../../../../src/canvas-service-binding'
 import GroupToolbar from './GroupToolbar';
 import NodeTitle from '../../components/nodeControl/NodeTitle';
 import hooks from '../../hooks';
@@ -13,6 +14,7 @@ const { useNodeOperations, useTopNodeToolbarVisible } = hooks;
 
 const Group = (props: any) => {
   const { id, data, selected } = props;
+  const collaboration = getCanvasViewBinding()?.collaboration
   const { taskInfo = {}, title, titleStyle } = data;
   const { status, taskId } = taskInfo;
   const { ungroupNodes, excuteGroup, updateNodeStatus } = useFlowStore(state => state.actions);
@@ -96,6 +98,7 @@ const Group = (props: any) => {
     >
       <NodeTitle
         name={title || '组'}
+        nodeId={id}
         nodeType={nodeType}
         selected={selected}
         titleStyle={titleStyle}
@@ -104,9 +107,9 @@ const Group = (props: any) => {
         onFocus={() => setFocus(true)}
         onBlur={() => setFocus(false)}
       />
-      <NodeToolbar isVisible={topToolbarVisible} position={Position.Top} align='center' offset={36}>
+      {!collaboration && <NodeToolbar isVisible={topToolbarVisible} position={Position.Top} align='center' offset={36}>
         <GroupToolbar id={id} status={status} onExecute={handleExcute} onUngroup={handleUnGroup} />
-      </NodeToolbar>
+      </NodeToolbar>}
     </div>
   );
 };

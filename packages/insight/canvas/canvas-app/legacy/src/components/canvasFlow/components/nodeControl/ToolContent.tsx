@@ -91,6 +91,14 @@ const tipMap: Record<string, TipConfig> = {
     pulseAnimation: true,
     tryConnect: true,
   },
+  videoProcessTool: {
+    type: 'button',
+    tip: ({ tryConnectLabel }) => tryConnectLabel,
+    leftControl: true,
+    topControl: true,
+    pulseAnimation: true,
+    tryConnect: true,
+  },
   audioClipTool: {
     type: 'button',
     tip: ({ tryConnectLabel }) => tryConnectLabel,

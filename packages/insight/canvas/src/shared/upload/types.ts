@@ -15,6 +15,14 @@ export interface UploadPolicy {
 }
 
 export interface UploadOptions {
+  /** Bind credentials and refreshes to this desktop account when present. */
+  actorUserId?: string
+  /** Require the desktop account to remain in this service environment. */
+  actorEnvironment?: string
+  /** Request upload credentials for this shared canvas. */
+  canvasId?: string
+  /** Require the credentials to name the confirmed canvas owner. */
+  canvasOwnerId?: string
   policy?: UploadPolicy
   strategy?: UploadStrategy
   signal?: AbortSignal

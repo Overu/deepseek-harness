@@ -69,6 +69,8 @@ The [smoke test](tests/center-install-smoke.mjs) reads the center source from `.
 
 The account Host owns accepted work, so closing the center page or replacing its bundle leaves the operation running. The [local protocol](src/shared/center-update.ts) uses `/insight/center-update` and `protocolVersion: 1`. Only the authenticated owner can call these routes. The center submits the `candidateId` returned by a check. Account credentials and download URLs stay in the Host.
 
+The updater accepts compressed `dsh-insight-plugin-center` archives up to and including 100 MiB for installation, updates, and recovery. Recommendations and recovery records use the same size limit. The Host stops a download if it exceeds the declared size and verifies the exact byte count and SHA-256 before staging the archive. The independently distributed center enforces its own limits for plugins in its catalog.
+
 | Source | Responsibility |
 | --- | --- |
 | [Harness client](src/host/plugin-center-api.ts) | Resolve the authorized `INSIGHT` recommendation, recheck its identity before download, and verify the TGZ size and SHA-256 digest. |

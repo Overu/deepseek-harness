@@ -1,5 +1,8 @@
-import { useMemo } from 'react';
-import { ChevronsDown } from 'lucide-react';
+import { getCanvasViewBinding } from '../../../../../../src/canvas-service-binding'
+import { CollaborationUpload } from '../../../../../../src/collaboration/CollaborationUpload'
+import { CollaborationLibraryPicker } from '../../../../../../src/collaboration/LibraryPicker'
+import { useFlowStore } from '@/store/flowStore'
+import { UploadChoices } from './UploadChoices'
 import fileUtil from '@/utils/file';
 import useFileUpload from '@/hooks/useFileUpload';
 import UploadPreview from '@/components/common/fileControl/UploadPreview';
@@ -21,7 +24,7 @@ interface UploadContentProps {
   onClick: () => void;
 }
 
-const UploadContent = ({ type, selected, nodeId, tempFile, onOk = () => {}, onClick }: UploadContentProps) => {
+const PersonalUpload = ({ type, selected, nodeId, tempFile, onOk = () => {}, onClick }: UploadContentProps) => {
   const uploadMediaType = resolveUploadMediaType(type);
   const { mediaFile, fileInputRef, acceptConfig, handleInputChange, handleDelete, handleRetry, triggerFileInput } = useFileUpload({
     type: uploadMediaType,
@@ -29,51 +32,6 @@ const UploadContent = ({ type, selected, nodeId, tempFile, onOk = () => {}, onCl
     tempFile,
     assetLibrarySync: nodeId ? { nodeId } : undefined,
   });
-
-  // 根据 type 确定显示的文本
-  const getTips = () => {
-    switch (type) {
-      case 'audio':
-        return {
-          localEntry: '本地上传音频',
-          localTip: '不能超过20M',
-          assetEntry: '从资产库上传音频',
-        };
-      case 'video':
-        return {
-          localEntry: '本地上传视频',
-          localTip: '不能超过200M',
-          assetEntry: '从资产库上传视频',
-        };
-      case 'panoramaTool':
-        return {
-          localEntry: '本地上传全景图',
-          localTip: '不能超过20M',
-          assetEntry: '从资产库上传全景图',
-        };
-      case 'image':
-        return {
-          localEntry: '本地上传图片',
-          localTip: '不能超过20M',
-          assetEntry: '从资产库上传图片',
-        };
-      case 'text':
-      default:
-        return {
-          icon: 'icon-text',
-          localEntry: '点击此处输入文本',
-        };
-    }
-  };
-
-  const tips = getTips();
-  const typeText = useMemo(() => {
-    if (type == 'image') return '图片';
-    if (type == 'video') return '视频';
-    if (type == 'audio') return '音频';
-    if (type == 'text') return '文本';
-    if (type == 'panoramaTool') return '全景图';
-  }, [type]);
 
   const handleClick = () => {
     if (type == 'text') {
@@ -91,36 +49,29 @@ const UploadContent = ({ type, selected, nodeId, tempFile, onOk = () => {}, onCl
           <UploadPreview mediaFile={mediaFile} onDelete={handleDelete} onRetry={handleRetry} />
         </div>
       ) : (
-        <div className={`w-full h-full p-6 flex flex-col justify-between rounded-2xl gap-10`}>
-          <div className='z-[1] flex-1 mb-8 w-full flex flex-col items-center justify-center'>
-            <div
-              className={`peer group w-60 h-16 mb-4 pl-4 rounded-[10px] bg-white/10 flex items-center justify-between gap-3 cursor-pointer duration-200 ring-white ${selected ? 'opacity-20' : ''} hover:bg-white/20 hover:ring-2 hover:opacity-100`}
-              onClick={handleClick}
-            >
-              <div className={`iconfont text-3xl ${tips.icon ? tips.icon : 'icon-upload1'}`}></div>
-              <div className='flex-1 border-l border-white/65 flex flex-col items-center justify-center'>
-                <div className='text-base text-white'>{tips.localEntry}</div>
-                <div className='hidden text-sm text-white/65 group-hover:block'>{tips.localTip}</div>
-              </div>
-            </div>
-            {type !== 'text' ? (
-              <div
-                className={`peer w-60 h-16 rounded-[10px] pl-4 bg-white/10 flex items-center justify-between gap-3 cursor-pointer duration-200 ring-white ${selected ? 'opacity-20' : ''} hover:bg-white/20 hover:ring-2 hover:opacity-100`}
-                onClick={onClick}
-              >
-                <div className={`iconfont text-3xl icon-folder-upload`}></div>
-                <div className='flex-1 text-base text-white border-l border-white/65 text-center'>{tips.assetEntry}</div>
-              </div>
-            ) : null}
-            <div className='absolute bottom-6 left-0 right-0 peer-hover:opacity-20 flex items-center justify-center gap-2 duration-200'>
-              <div className='text-white'>由此输入你的指令AI生成{typeText}</div>
-              <ChevronsDown size={18} color='#fff' />
-            </div>
-          </div>
-        </div>
+        <UploadEntries type={type} selected={selected} onLocal={handleClick} onClick={onClick} />
       )}
     </div>
   );
 };
 
-export default UploadContent;
+function UploadEntries({ type, selected, nodeId, onLocal, onClick }: UploadContentProps & { onLocal?: () => void }) {
+  const view = type === 'text' ? undefined : getCanvasViewBinding()?.collaboration
+  const node = useFlowStore(state => view ? state.nodes.find(item => item.id === nodeId) : undefined)
+  if (view && (!node || node.data.type === 'tool' || ('editable' in node && node.editable === false))) return null
+  const sharedClass = ' nodrag disabled:pointer-events-none'
+  return <UploadChoices type={type} selected={selected}>
+    {({ local, library, localClass, libraryClass }) => view && node ? <>
+      <CollaborationUpload view={view} node={node} className={localClass + sharedClass}>{local}</CollaborationUpload>
+      <CollaborationLibraryPicker view={view} node={node} className={libraryClass + sharedClass}>{library}</CollaborationLibraryPicker>
+    </> : <>
+      <div className={localClass} onClick={onLocal}>{local}</div>
+      {type !== 'text' && <div className={libraryClass} onClick={onClick}>{library}</div>}
+    </>}
+  </UploadChoices>
+}
+
+export default function UploadContent(props: UploadContentProps) {
+  if (props.type === 'text') return <UploadEntries {...props} onLocal={props.onClick} />
+  return getCanvasViewBinding()?.collaboration ? <UploadEntries {...props} /> : <PersonalUpload {...props} />
+}

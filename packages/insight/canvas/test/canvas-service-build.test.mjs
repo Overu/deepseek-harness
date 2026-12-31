@@ -58,7 +58,7 @@ test('build audit does not eagerly follow optional UI chunks, while preserving t
 })
 
 test('real Client apply owns the service effect independently of tabs/input slots and does not open a canvas', async () => {
-  const result = await build({ entryPoints: [new URL('../src/client/index.ts', import.meta.url).pathname], bundle: true, write: false, format: 'cjs', platform: 'browser', jsx: 'automatic', external: ['react', 'react/*', '@deepseek-ai/*'] })
+  const result = await build({ entryPoints: [new URL('../src/client/index.ts', import.meta.url).pathname], bundle: true, write: false, format: 'cjs', platform: 'browser', jsx: 'automatic', external: ['react', 'react/*', '@deepseek-ai/*', '@insight-ai/desktop-integration/client'] })
   const host = { location: { origin: 'http://127.0.0.1:3000' }, document: new EventTarget() }
   let opened = 0
   const effects = new Map()
@@ -93,8 +93,58 @@ test('existing authenticated page handler serves the fixed service script withou
   }
 })
 
+test('accepted invitations quote the confirmed ID only in the active conversation, without sending the draft', async () => {
+  const result = await build({ entryPoints: [new URL('../src/client/index.ts', import.meta.url).pathname], bundle: true,
+    write: false, format: 'cjs', platform: 'browser', jsx: 'automatic', external: ['react', 'react/*', '@deepseek-ai/*', '@insight-ai/desktop-integration/client'] })
+  const entries = [], effects = new Map(), mounted = mountedSession('session-1')
+  const host = { location: { origin: 'http://127.0.0.1:3000' }, document: new EventTarget() }
+  const canvasId = '9007199254740993', opened = [], quotes = [], dictionaries = new Map()
+  const binding = { ctx: {} }
+  let draft = '修改第一个文本节点'
+  const sandbox = { window: host, URL, crypto, AbortController, AbortSignal, clearTimeout, setTimeout, module: { exports: {} },
+    require: name => name === '@deepseek-ai/dsh-util-crypto' ? { randomUUID: () => crypto.randomUUID() } : ({}),
+    fetch: async url => {
+      if (url.endsWith('/identity')) return Response.json({ userId: '7', environment: 'test' })
+      if (url.endsWith('/preview')) return Response.json({ code: 'OK', data: { canvasId, canvasName: 'untrusted title',
+        expiresAt: '2030-01-01T00:00:00Z', relationship: quotes.length ? 'MEMBER' : 'PENDING',
+        permission: 'EDITOR', canExecute: false, canBackup: false } })
+      if (url.endsWith('/accept')) return Response.json({ code: 'OK', data: { canvasId } })
+      throw new Error('Unexpected request')
+    },
+  }
+  sandbox.exports = sandbox.module.exports
+  vm.runInNewContext(result.outputFiles[0].text, sandbox)
+  sandbox.module.exports.apply({
+    on: () => () => {}, uiConversation: { events: { register: () => () => {} } },
+    locale: { register(ns, dict) { dictionaries.set(ns, dict.zh); return () => {} },
+      bind: ns => (key, params) => dictionaries.get(ns)[key].replace('{id}', params.id) },
+    sessions: { binding: id => id === 'session-1' ? binding : undefined },
+    conversation: { input: { for(ctx) {
+      assert.equal(ctx, binding.ctx)
+      return { state: { getSnapshot: () => ({ draft }) },
+        insertQuote(text) { quotes.push(text); draft += '\n> ' + text; return true } }
+    } } },
+    effect(callback, label) { if (label !== 'desktop-canvas: session bridge') effects.set(label, callback()) },
+    sidebarRightTabs: { register: () => () => {} }, slots: clientSlots(entries),
+    sidebarRight: { mounted, openResource: address => opened.push(address) },
+  })
+  try {
+    const { invitations } = entries.find(entry => entry.options.name === 'shell.overlay').options.inject()
+    for (const token of ['first', 'second']) {
+      invitations.route('session-1', 'https://www-test.dynsight.net/canvas-invite#token=' + token)
+      await new Promise(resolve => setImmediate(resolve))
+      assert.equal(invitations.getSnapshot().phase, 'ready')
+      await invitations.respond('accept')
+      assert.equal(invitations.getSnapshot(), undefined)
+    }
+    assert.deepEqual(opened, Array(2).fill('dsh-resource://canvas/' + canvasId))
+    assert.deepEqual(quotes, ['协同画布（ID ' + canvasId + '）'])
+    assert.equal(draft, '修改第一个文本节点\n> 协同画布（ID ' + canvasId + '）')
+  } finally { for (const dispose of [...effects.values()].reverse()) dispose?.() }
+})
+
 test('real Client binds the on-screen session without input or canvas mounts, and releases only on session changes', async () => {
-  const result = await build({ entryPoints: [new URL('../src/client/index.ts', import.meta.url).pathname], bundle: true, write: false, format: 'cjs', platform: 'browser', jsx: 'automatic', external: ['react', 'react/*', '@deepseek-ai/*'] })
+  const result = await build({ entryPoints: [new URL('../src/client/index.ts', import.meta.url).pathname], bundle: true, write: false, format: 'cjs', platform: 'browser', jsx: 'automatic', external: ['react', 'react/*', '@deepseek-ai/*', '@insight-ai/desktop-integration/client'] })
   const effects = new Map(), entries = [], posts = [], mounted = mountedSession()
   let opened = 0, attaches = 0
   const host = { location: { origin: 'http://127.0.0.1:3000' }, document: new EventTarget() }
@@ -139,7 +189,7 @@ test('real Client binds the on-screen session without input or canvas mounts, an
 
 
 test('real Client opens assistant canvas links only from the active session and until unload', async () => {
-  const result = await build({ entryPoints: [new URL('../src/client/index.ts', import.meta.url).pathname], bundle: true, write: false, format: 'cjs', platform: 'browser', jsx: 'automatic', external: ['react', 'react/*', '@deepseek-ai/*'] })
+  const result = await build({ entryPoints: [new URL('../src/client/index.ts', import.meta.url).pathname], bundle: true, write: false, format: 'cjs', platform: 'browser', jsx: 'automatic', external: ['react', 'react/*', '@deepseek-ai/*', '@insight-ai/desktop-integration/client'] })
   const effects = new Map(), entries = [], navigations = [], definitions = []
   const host = { location: { origin: 'http://127.0.0.1:3000' }, document: new EventTarget() }
   let onScreen

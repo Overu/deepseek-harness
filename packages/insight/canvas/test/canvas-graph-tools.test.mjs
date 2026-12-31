@@ -85,6 +85,53 @@ test('edge add/delete/reconnect/reorder pass IDs and full input order without ra
     assert.deepEqual(f.calls.at(-1)[3], { action: 'edge.' + action, expectedVersion: '3', ...fields })
   }
 })
+
+test('historical raw node and edge calls retain complete operations and single receipts', async () => {
+  const f = fixture()
+  const connection = { sourceNodeId: 'n1', targetNodeId: 'n2' }
+  const cases = [
+    ['canvas_node_edit', 'add', { node: { type: 'text', changes: { text: 'hello' } } }],
+    ['canvas_node_edit', 'update', { nodeId: 'n1', changes: { text: 'hello' } }],
+    ['canvas_node_edit', 'configure', { nodeId: 'n1', configuration: { model: 'legal' } }],
+    ['canvas_node_edit', 'delete', { nodeIds: ['n1', 'n2'] }],
+    ['canvas_edges', 'add', { connection }],
+    ['canvas_edges', 'delete', { edgeIds: ['e1', 'e2'] }],
+    ['canvas_edges', 'reconnect', { edgeId: 'e1', connection }],
+    ['canvas_edges', 'reorder', { targetNodeId: 'n2', edgeIds: ['e2', 'e1'] }],
+  ]
+  for (const [name, action, fields] of cases) {
+    const callId = name + action
+    const input = { canvasId: id, expectedVersion: '3', action, ...fields }
+    const invoke = () => f.definitions.get(name).execute(input, exec(callId)).then(JSON.parse)
+    const before = f.calls.length, first = await invoke()
+    assert.equal(first.status, 'saved')
+    assert.deepEqual(first.affectedEdgeIds, saved.affectedEdgeIds)
+    assert.equal(first.completed, undefined)
+    assert.deepEqual(f.calls.at(-1)[3], { action: (name === 'canvas_node_edit' ? 'node.' : 'edge.') + action,
+      expectedVersion: '3', ...fields })
+    assert.deepEqual(await invoke(), first)
+    assert.equal(f.calls.length, before + 2)
+  }
+})
+
+test('historical calls reject mixed formats before dispatch and retain unknown results', async () => {
+  const unknown = { status: 'submission_unknown', canvasId: id, version: null, phase: 'save', affectedNodeIds: [],
+    error: { code: 'SUBMISSION_UNKNOWN', message: 'unknown', retry: 'read_first' } }
+  const f = fixture({ dispatch: async () => unknown })
+  for (const [name, input] of [
+    ['canvas_node_edit', { canvasId: id, expectedVersion: '3', action: 'delete', nodeIds: ['n1'], ops: [{ op: 'remove', nodeId: 'n1' }] }],
+    ['canvas_edges', { canvasId: id, expectedVersion: '3', action: 'delete', edgeIds: ['e1'], ops: [{ op: 'remove', edgeId: 'e1' }] }],
+  ]) {
+    const result = JSON.parse(await f.definitions.get(name).execute(input, exec(name)))
+    assert.equal(result.status, 'rejected')
+    assert.equal(result.error.code, 'INVALID_ARGUMENT')
+  }
+  assert.equal(f.calls.length, 0)
+  const result = JSON.parse(await f.definitions.get('canvas_node_edit').execute(
+    { canvasId: id, expectedVersion: '3', action: 'delete', nodeIds: ['n1', 'n2'] }, exec('unknown')))
+  assert.equal(result.status, 'submission_unknown')
+  assert.equal(result.error.retry, 'never_auto')
+})
 test('invalid branch fields, unsafe config, unversioned pages and forged routing stop before bridge', async () => {
   const f = fixture()
   for (const [name, input] of [

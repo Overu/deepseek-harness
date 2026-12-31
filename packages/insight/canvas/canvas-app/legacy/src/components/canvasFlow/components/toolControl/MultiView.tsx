@@ -16,6 +16,9 @@ interface MultiViewProps {
   onLayerClick: (imageList: string[] | undefined, params: Params) => void; // 点击图层按钮回调
   onParamsChange: (params: Params) => void; // 组件销毁时同步参数回调
   permissionDisabled?: boolean;
+  hideSend?: boolean
+  renderSend?: (allowed: boolean) => React.ReactNode
+  onInteractiveChange?: (params: Params) => void
 }
 
 interface Params {
@@ -93,6 +96,9 @@ const MultiView: React.FC<MultiViewProps> = ({
   onLayerClick,
   onParamsChange,
   permissionDisabled = false,
+  hideSend = false,
+  renderSend,
+  onInteractiveChange,
 }) => {
   // 状态管理
   const [params, setParams] = useState<Params>({
@@ -112,6 +118,8 @@ const MultiView: React.FC<MultiViewProps> = ({
 
   // 使用 Ref 实时追踪最新参数，用于销毁时的回调
   const paramsRef = useRef<Params>(params);
+  const onInteractiveChangeRef = useRef(onInteractiveChange)
+  onInteractiveChangeRef.current = onInteractiveChange
   useEffect(() => {
     paramsRef.current = params;
   }, [params]);
@@ -329,11 +337,10 @@ const MultiView: React.FC<MultiViewProps> = ({
       if (next === current) return;
 
       // 同步 UI 参数 + 相机位置
-      setParams(prev => {
-        const newParams = { ...prev, zoom: next };
-        paramsRef.current = newParams;
-        return newParams;
-      });
+      const newParams = { ...paramsRef.current, zoom: next }
+      paramsRef.current = newParams
+      setParams(newParams)
+      onInteractiveChangeRef.current?.(newParams)
       updateCameraFromParams(paramsRef.current.horizontal, paramsRef.current.vertical, next);
     };
     renderer.domElement.addEventListener('wheel', handleWheel, { passive: false });
@@ -348,11 +355,13 @@ const MultiView: React.FC<MultiViewProps> = ({
       const vDeg = Math.round(90 - THREE.MathUtils.radToDeg(sphere.phi));
       const zVal = radiusToZoom(sphere.radius);
 
-      setParams({
+      const next = {
         horizontal: hDeg,
         vertical: vDeg,
         zoom: zVal,
-      });
+      }
+      setParams(next)
+      onInteractiveChangeRef.current?.(next)
     };
     controls.addEventListener('change', handleCameraChange);
 
@@ -382,7 +391,7 @@ const MultiView: React.FC<MultiViewProps> = ({
     }, 100);
 
     return () => {
-      onParamsChange(paramsRef.current);
+      if (!onInteractiveChange) onParamsChange(paramsRef.current)
       cancelAnimationFrame(aniId);
       window.removeEventListener('resize', handleResize);
       renderer.domElement.removeEventListener('wheel', handleWheel as any);
@@ -409,12 +418,14 @@ const MultiView: React.FC<MultiViewProps> = ({
     const nextValue = key === 'zoom' ? clampZoomLevel(value) : value;
     const newParams = { ...params, [key]: nextValue };
     setParams(newParams);
+    onInteractiveChange?.(newParams)
     updateCameraFromParams(newParams.horizontal, newParams.vertical, newParams.zoom);
   };
 
   const handleReset = () => {
     const resetValues: Params = { horizontal: 0, vertical: 0, zoom: 5 };
     setParams(resetValues);
+    onInteractiveChange?.(resetValues)
     updateCameraFromParams(resetValues.horizontal, resetValues.vertical, resetValues.zoom);
   };
 
@@ -471,7 +482,14 @@ const MultiView: React.FC<MultiViewProps> = ({
             <RefreshCw size={14} />
             重置
           </button>
-          <SendButton isExcute={isExcute} allowSend={allowSend} caculatePoint={caculatePoint} onClick={handleSend} />
+          {renderSend
+            ? renderSend(allowSend && !isExcute)
+            : !hideSend && <SendButton
+              isExcute={isExcute}
+              allowSend={allowSend}
+              caculatePoint={caculatePoint}
+              onClick={handleSend}
+            />}
         </div>
       </div>
     </div>

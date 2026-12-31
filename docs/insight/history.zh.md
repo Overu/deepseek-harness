@@ -10,6 +10,12 @@ P6 已于 2026-11-03 结束。[收口记录](history/p6-closeout.md)固定本次
 
 | 问题 | 冻结来源 |
 | --- | --- |
+| 第二十一至二十五阶段合并交付了哪些能力，哪些限制影响验收？ | [画布同步收口与验收记录](history/2026-12-24-canvas-sync-closeout.md) |
+| 第十九阶段后，窗口、宿主工具和跨版本工程还缺什么，先修什么？ | [画布最终功能缺口与实施建议](history/2026-12-24-canvas-final-gap-review.md) |
+| 前十二阶段后，哪些能力仍受协同模式、旧调用或数据格式限制？ | [画布能力复核与后续同步建议](history/2026-12-24-canvas-parity-review.md) |
+| 画布窗口与宿主 Agent 如何共享协同编辑会话，并兼容旧调用和旧对话？ | [客户端画布协同接入设计与协议验证](history/2026-12-23-canvas-collaboration-design.md) |
+| 哪些数据在跨版本保存时有风险，客户端如何接入协同？ | [跨版本数据验证与协同接入方案](history/2026-12-23-canvas-compatibility.md) |
+| 客户端画布如何吸收基线改进并保留宿主 Agent 工具能力？ | [画布能力对照与同步策略](history/2026-12-23-canvas-sync.md) |
 | DSH 0.2.2-rc.1 基线升级遇到哪些问题，哪些仍待处理？ | [基线升级问题记录](history/2026-11-11-dsh-v0.2.2-rc.1-upgrade.md) |
 | P6 何时结束，源码与安装包以什么为准，遗留项如何移交？ | [P6 收口记录](history/p6-closeout.md) |
 | 为什么从 Shell/Core 迁移，当时看重哪些能力？ | [能力盘点](history/shell/analysis/2026-10-08-business-capability-inventory.md)、[执行设计](history/shell/analysis/2026-10-28-dsh-insight-execution-report.md) |

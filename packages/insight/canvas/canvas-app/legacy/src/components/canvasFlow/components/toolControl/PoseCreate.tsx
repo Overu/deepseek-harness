@@ -13,6 +13,7 @@ interface PoseCreateExposedMethods {
 
 interface PoseCreateProps {
   // onImageSelect: (url: string) => void;
+  onExport?: (file: File) => Promise<string>
   createMode: string;
   onSuccess: (url: string) => void;
   uploadStatus: (status: 'running' | 'success' | 'failure' | 'interrupt') => void;
@@ -21,112 +22,113 @@ interface PoseCreateProps {
   imageList?: string[]; // 传入的图片列表
 }
 
-const PoseCreate = forwardRef<PoseCreateExposedMethods, PoseCreateProps>(({ createMode, onSuccess, onChangeMode, imageList }, ref) => {
-  const [toolVisible, setToolVisible] = useState(false);
-  const tabValue = useMemo(() => {
-    if (!createMode) {
-      return 'userDefined';
-    } else {
-      return createMode;
-    }
-  }, [createMode]);
+const PoseCreate = forwardRef<PoseCreateExposedMethods, PoseCreateProps>(
+  ({ createMode, onExport, onSuccess, onChangeMode, imageList }, ref) => {
+    const [toolVisible, setToolVisible] = useState(false);
+    const tabValue = useMemo(() => {
+      if (!createMode) {
+        return 'userDefined';
+      } else {
+        return createMode;
+      }
+    }, [createMode]);
 
-  const handleButtonClick = useCallback(() => {
-    setToolVisible(true);
-  }, []);
+    const handleButtonClick = useCallback(() => {
+      setToolVisible(true);
+    }, []);
 
-  const handleValueChange = (value: string) => {
-    if (value === createMode) {
-      return;
-    }
-    if (value === 'consult' && !imageList?.length) {
-      return;
-    }
-    if (value === 'userDefined' && imageList?.length) {
-      return;
-    }
-    onChangeMode(value);
-  };
+    const handleValueChange = (value: string) => {
+      if (value === createMode) {
+        return;
+      }
+      if (value === 'consult' && !imageList?.length) {
+        return;
+      }
+      if (value === 'userDefined' && imageList?.length) {
+        return;
+      }
+      onChangeMode(value);
+    };
 
-  const onHandleImage = (imageUrl: string) => {
-    onSuccess(imageUrl);
-    setToolVisible(false);
-  };
+    const onHandleImage = (imageUrl: string) => {
+      onSuccess(imageUrl);
+      setToolVisible(false);
+    };
 
-  // 用useImperativeHandle暴露内部方法给父组件
-  useImperativeHandle(
-    ref,
-    () => ({
-      intoEdit: handleButtonClick,
-    }),
-    [handleButtonClick]
-  );
+    // 用useImperativeHandle暴露内部方法给父组件
+    useImperativeHandle(
+      ref,
+      () => ({
+        intoEdit: handleButtonClick,
+      }),
+      [handleButtonClick]
+    );
 
-  const getImageFlag = () => {
-    return imageList?.length;
-  };
+    const getImageFlag = () => {
+      return imageList?.length;
+    };
 
-  return (
-    <>
-      <Tabs defaultValue='userDefined' className='w-full p-1' value={tabValue} onValueChange={handleValueChange}>
-        <TabsList className='w-full bg-[#262626] p-0 h-auto'>
-          <TabsTrigger
-            value='userDefined'
-            className='p-0  rounded-lg data-[state=active]:bg-[#ffffff40]'
-            onMouseEnter={e => e.stopPropagation()}
-            onMouseLeave={e => e.stopPropagation()}
-          >
-            {/* 自定义姿势 */}
-            <TooltipProvider>
-              <Tooltip delayDuration={100} disableHoverableContent={false}>
-                <TooltipTrigger asChild>
-                  <p className='py-1 px-6'>自定义姿势</p>
-                </TooltipTrigger>
-                {getImageFlag() ? (
-                  <TooltipContent>
-                    <p>请删除图片再试试吧</p>
-                  </TooltipContent>
-                ) : (
-                  ''
-                )}
-                {/* <TooltipContent>
+    return (
+      <>
+        <Tabs defaultValue='userDefined' className='w-full p-1' value={tabValue} onValueChange={handleValueChange}>
+          <TabsList className='w-full bg-[#262626] p-0 h-auto'>
+            <TabsTrigger
+              value='userDefined'
+              className='p-0  rounded-lg data-[state=active]:bg-[#ffffff40]'
+              onMouseEnter={e => e.stopPropagation()}
+              onMouseLeave={e => e.stopPropagation()}
+            >
+              {/* 自定义姿势 */}
+              <TooltipProvider>
+                <Tooltip delayDuration={100} disableHoverableContent={false}>
+                  <TooltipTrigger asChild>
+                    <p className='py-1 px-6'>自定义姿势</p>
+                  </TooltipTrigger>
+                  {getImageFlag() ? (
+                    <TooltipContent>
+                      <p>请删除图片再试试吧</p>
+                    </TooltipContent>
+                  ) : (
+                    ''
+                  )}
+                  {/* <TooltipContent>
                   <p>请删除图片再试试吧</p>
                 </TooltipContent> */}
-              </Tooltip>
-            </TooltipProvider>
-          </TabsTrigger>
-          <TabsTrigger
-            value='consult'
-            className='p-0  rounded-lg data-[state=active]:bg-[#ffffff40]'
-            onMouseEnter={e => e.stopPropagation()}
-            onMouseLeave={e => e.stopPropagation()}
-          >
-            {/* 自定义姿势 */}
-            <TooltipProvider>
-              <Tooltip delayDuration={100}>
-                <TooltipTrigger asChild>
-                  <p className='py-1 px-6'>姿势参考</p>
-                </TooltipTrigger>
-                {!getImageFlag() ? (
-                  <TooltipContent>
-                    <p>请接入1张图片再试试吧</p>
-                  </TooltipContent>
-                ) : (
-                  ''
-                )}
-                {/* <TooltipContent>
+                </Tooltip>
+              </TooltipProvider>
+            </TabsTrigger>
+            <TabsTrigger
+              value='consult'
+              className='p-0  rounded-lg data-[state=active]:bg-[#ffffff40]'
+              onMouseEnter={e => e.stopPropagation()}
+              onMouseLeave={e => e.stopPropagation()}
+            >
+              {/* 自定义姿势 */}
+              <TooltipProvider>
+                <Tooltip delayDuration={100}>
+                  <TooltipTrigger asChild>
+                    <p className='py-1 px-6'>姿势参考</p>
+                  </TooltipTrigger>
+                  {!getImageFlag() ? (
+                    <TooltipContent>
+                      <p>请接入1张图片再试试吧</p>
+                    </TooltipContent>
+                  ) : (
+                    ''
+                  )}
+                  {/* <TooltipContent>
                   <p>请接入1张图片再试试吧</p>
                 </TooltipContent> */}
-              </Tooltip>
-            </TooltipProvider>
-          </TabsTrigger>
-          {/* <TabsTrigger value="consult" className='py-1 px-6 w-1/2 rounded-lg data-[state=active]:bg-[#ffffff40]'>
+                </Tooltip>
+              </TooltipProvider>
+            </TabsTrigger>
+            {/* <TabsTrigger value="consult" className='py-1 px-6 w-1/2 rounded-lg data-[state=active]:bg-[#ffffff40]'>
             姿势参考
           </TabsTrigger> */}
-        </TabsList>
-      </Tabs>
+          </TabsList>
+        </Tabs>
 
-      {toolVisible &&
+        {toolVisible &&
         createPortal(
           <div
             className='fixed inset-0 top-0 left-0 w-full h-full bg-black p-4'
@@ -144,13 +146,14 @@ const PoseCreate = forwardRef<PoseCreateExposedMethods, PoseCreateProps>(({ crea
               onClose={() => {
                 setToolVisible(false);
               }}
+              onExport={onExport}
               backgroundImage={imageList?.[0]}
             ></Posture>
           </div>,
           document.body
         )}
-    </>
-  );
-});
+      </>
+    );
+  });
 
 export default memo(PoseCreate);

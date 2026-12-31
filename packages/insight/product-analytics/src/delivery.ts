@@ -30,8 +30,20 @@ export interface InsightDeliveryOptions {
   readonly maxHistoryBytes: number
   readonly userId?: string
   readonly enabled: () => boolean
+  /** Optional process-local policy checked before admission and every export. */
+  readonly policy?: InsightDeliveryPolicy
   readonly onWarning: (message: string) => void
   readonly sampleIntervalMillis?: number
+}
+
+/** Process-local admission and export policy owned by the sender. */
+export interface InsightDeliveryPolicy {
+  /** @param account - trusted account supplied with the observation. @returns whether to admit it. */
+  accept(account: InsightTelemetryAccountContext | undefined): boolean
+  /** @returns whether queued observations may be exported. */
+  canSend(): boolean
+  /** Release policy resources after sender shutdown. */
+  dispose(): void
 }
 
 type ResourceSnapshot = Readonly<Record<string, string>>
@@ -81,7 +93,8 @@ export class InsightDelivery implements InsightTelemetrySink {
   historyIncomplete = false
   private readonly pending: Pending[] = []
   private readonly history: { input: InsightLogInput; bytes: number }[] = []
-  private readonly abort = new AbortController()
+  private abort = new AbortController()
+  private generation = 0
   private bytes = 0
   private historyBytes = 0
   private exporting: Promise<void> | undefined
@@ -131,6 +144,7 @@ export class InsightDelivery implements InsightTelemetrySink {
    * @param account - trusted Main account state copied at occurrence; omitted uses the fixed Host account.
    */
   record(input: InsightLogInput, account?: InsightTelemetryAccountContext): void {
+    if (this.closing || this.options.policy?.accept(account) === false || !this.enabled()) return
     if (!Number.isFinite(input.timestamp)) throw new TypeError('Insight log must contain a finite timestamp')
     const id = input.id ?? brandString<InsightAnalyticsEventId>(randomUUID())
     const context = this.captureContext(account)
@@ -145,6 +159,7 @@ export class InsightDelivery implements InsightTelemetrySink {
    * @param account - trusted Main account state copied at occurrence; omitted uses the fixed Host account.
    */
   metric(input: InsightMetricInput, account?: InsightTelemetryAccountContext): void {
+    if (this.closing || this.options.policy?.accept(account) === false || !this.enabled()) return
     if (!Number.isFinite(input.value) || !Number.isFinite(input.timestamp)) throw new TypeError('Insight metric must contain finite values')
     const id = input.id ?? brandString<InsightAnalyticsEventId>(randomUUID())
     const context = this.captureContext(account)
@@ -155,17 +170,32 @@ export class InsightDelivery implements InsightTelemetrySink {
   /** Attempt queued exports once. @returns when this attempt finishes. */
   async flush(): Promise<void> {
     if (this.closed) return
+    if (!this.canSend()) return
     if (this.exporting) return this.exporting
     this.clearTimer()
-    const operation = this.drain()
+    const generation = this.generation
+    const operation = this.drain(generation, this.abort.signal)
     this.exporting = operation
     try { await operation } finally {
-      this.exporting = undefined
-      if (!this.closing && this.pending.length) {
-        this.clearTimer()
-        this.schedule(this.options.retryDelayMillis)
+      if (this.exporting === operation) {
+        this.exporting = undefined
+        if (!this.closing && this.pending.length) {
+          this.clearTimer()
+          this.schedule(this.options.retryDelayMillis)
+        }
       }
     }
+  }
+
+  /** Discard queued observations and cancel the current export without closing the sender. */
+  revoke(): void {
+    this.generation++
+    this.clearTimer()
+    this.pending.length = 0
+    this.bytes = 0
+    this.abort.abort()
+    this.abort = new AbortController()
+    this.exporting = undefined
   }
 
   /** Stop intake and make a bounded final export attempt. @returns when shutdown finishes. */
@@ -255,8 +285,8 @@ export class InsightDelivery implements InsightTelemetrySink {
     }
   }
 
-  private async drain(): Promise<void> {
-    while (this.pending.length && !this.stopped()) {
+  private async drain(generation: number, signal: AbortSignal): Promise<void> {
+    while (this.pending.length && !this.stopped(generation)) {
       const first = this.pending[0]
       if (!first) break
       let items: Pending[] = [first]
@@ -264,13 +294,13 @@ export class InsightDelivery implements InsightTelemetrySink {
         const batch = this.nextBatch(first)
         items = batch.items
         for (const payload of batch.payloads) {
-          if (this.stopped()) return
-          await this.request(batch.kind, payload)
+          if (this.stopped(generation) || !this.canSend() || this.stopped(generation)) return
+          await this.request(batch.kind, payload, signal)
         }
-        if (this.stopped()) return
+        if (this.stopped(generation)) return
         this.remove(items)
       } catch (error) {
-        if (this.stopped()) return
+        if (this.stopped(generation)) return
         const reason = error instanceof DeliveryFailure ? error.reason : 'network'
         this.warn('Insight telemetry export failed')
         for (const item of items) {
@@ -361,16 +391,16 @@ export class InsightDelivery implements InsightTelemetrySink {
       dataPoints: [{ ...point, startTimeUnixNano: nano(input.timestamp), asDouble: input.value }] } }
   }
 
-  private async request(kind: 'log' | 'metric', body: string): Promise<void> {
+  private async request(kind: 'log' | 'metric', body: string, signal: AbortSignal): Promise<void> {
     if (Buffer.byteLength(body) > this.options.maxRequestBytes) throw new DeliveryFailure('request-limit', 'Insight OTLP request exceeds the configured byte limit')
     const timeout = AbortSignal.timeout(this.options.timeoutMillis)
     let response: Response
     try {
       response = await fetch(kind === 'log' ? this.options.endpoint : this.options.metricsEndpoint, {
         method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: this.options.authorization }, body,
-        redirect: 'error', signal: AbortSignal.any([this.abort.signal, timeout]),
+        redirect: 'error', signal: AbortSignal.any([signal, timeout]),
       })
-    } catch (error) { throw this.transportFailure(error, timeout) }
+    } catch (error) { throw this.transportFailure(error, timeout, signal) }
     if (!response.ok) {
       try { await response.body?.cancel() } catch (_error) { /* The HTTP rejection already establishes an unknown delivery outcome. */ }
       throw new DeliveryFailure('http', `Insight collector HTTP ${response.status}`)
@@ -392,7 +422,7 @@ export class InsightDelivery implements InsightTelemetrySink {
         }
         text += decoder.decode()
       } catch (error) {
-        throw error instanceof DeliveryFailure ? error : this.transportFailure(error, timeout)
+        throw error instanceof DeliveryFailure ? error : this.transportFailure(error, timeout, signal)
       } finally { reader.releaseLock() }
     }
     let result: unknown = {}
@@ -412,12 +442,18 @@ export class InsightDelivery implements InsightTelemetrySink {
     }
   }
 
-  private transportFailure(cause: unknown, timeout: AbortSignal): DeliveryFailure {
-    const reason = this.abort.signal.aborted ? 'shutdown' : timeout.aborted ? 'timeout' : 'network'
+  private transportFailure(cause: unknown, timeout: AbortSignal, signal: AbortSignal): DeliveryFailure {
+    const reason = signal.aborted ? 'shutdown' : timeout.aborted ? 'timeout' : 'network'
     return new DeliveryFailure(reason, 'Insight collector transport did not return an acknowledgement', { cause })
   }
 
-  private stopped(): boolean { return this.closed }
+  private stopped(generation: number): boolean { return this.closed || this.generation !== generation }
+
+  private canSend(): boolean {
+    if (this.options.policy?.canSend() !== false) return true
+    this.revoke()
+    return false
+  }
 
   private warn(message: string): void {
     try { this.options.onWarning(message) } catch (_error) { process.emitWarning(message) }
@@ -436,6 +472,7 @@ export class InsightDelivery implements InsightTelemetrySink {
       this.closed = true; this.abort.abort()
       this.pending.length = 0; this.bytes = 0
       this.history.length = 0; this.historyBytes = 0
+      this.options.policy?.dispose()
     }
   }
 }

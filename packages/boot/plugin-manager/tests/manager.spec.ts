@@ -1,5 +1,5 @@
 /** Persistent manager behavior through a real profile Include and Loader. */
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
@@ -1158,7 +1158,7 @@ it('refuses replacing a profile-required bundle before pnpm, including identifia
   expect(pnpm).not.toHaveBeenCalled()
 })
 
-it('allows a valid local archive whose manifest does not name a required bundle to reach pnpm', async () => {
+it('allows a local archive at 100 MiB to reach pnpm and refuses one byte more', async () => {
   const { manager, dir } = await fixture('live', false, undefined, { requiredBundles: ['extra'] })
   const pnpm = vi.spyOn(operations, 'runProfilePnpm').mockResolvedValue({
     exitCode: 1, output: 'expected test stop', truncated: false, logPath: join(dir, 'pnpm.log'), kind: 'unknown',
@@ -1169,7 +1169,11 @@ it('allows a valid local archive whose manifest does not name a required bundle 
     tarEntry('package/package.json', Buffer.from(JSON.stringify({ name: 'harmless' }))),
     Buffer.alloc(1024),
   ])))
+  const limit = 100 * 1024 * 1024
+  truncateSync(tarball, limit)
   expect(await manager.installBundle(tarball)).toMatchObject({ application: 'failed', packageResult: { exitCode: 1 } })
+  truncateSync(tarball, limit + 1)
+  expect(await manager.installBundle(tarball)).toMatchObject({ error: { code: 'profile-required' } })
   expect(pnpm).toHaveBeenCalledOnce()
 })
 

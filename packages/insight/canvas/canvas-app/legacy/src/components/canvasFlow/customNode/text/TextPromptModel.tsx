@@ -1,3 +1,4 @@
+import ModelParamControls from '../../components/promptControl/ModelParamControls'
 import { Textarea } from '@/components/ui/textarea';
 import { useState, useEffect, memo, useCallback, useMemo } from 'react';
 import InputParams from '../../components/promptControl/InputParams';
@@ -6,7 +7,8 @@ import { useFlowStore } from '@/store/flowStore';
 import util from '../../utils/util';
 import type { SelectParam, ModelItem, MediaInputItem } from '../../utils/util';
 import hooks from '../../hooks';
-import SendButton from '../../components/promptControl/SendButton';
+import { NativePromptSend } from '../../components/promptControl/NativePromptSend'
+import { getCanvasViewBinding } from '../../../../../../src/canvas-service-binding'
 import { buildFieldChoiceMeta, buildModelOptionMeta, isBasicNodePermissionBlocked } from '../../utils/modelPermission';
 import { useAutoResizeHeight } from '@/hooks/useAutoResizeHeight';
 import Check from '../../components/promptControl/Check';
@@ -32,6 +34,7 @@ interface PromptModelProps {
 
 const TextPromptModel = ({ isExcute, props, status, onChangePrompt, onSelectChange, onCascadeChange, onSend, onEnter = () => {}, onLeave = () => {} }: PromptModelProps) => {
   const { data, type, id } = props;
+  const collaborative = !!getCanvasViewBinding()?.collaboration
   const { modelsMap, modelNodePermission } = useFlowStore(state => state);
   const models = modelsMap[type as keyof typeof modelsMap];
   const category = String(type);
@@ -69,10 +72,15 @@ const TextPromptModel = ({ isExcute, props, status, onChangePrompt, onSelectChan
   const permissionBlocked = useMemo(() => isBasicNodePermissionBlocked(modelNodePermission, category, data.params), [modelNodePermission, category, data.params]);
 
   const queryEnabled = allowSend && !permissionBlocked;
-  const { data: cost, isFetching: pointLoading, isSuccess: pointSuccess, isError: pointError, error: pointErrorObj } = useNodeCostQuery(id, data.params, queryEnabled);
+  const {
+    data: cost,
+    isFetching: pointLoading,
+    isSuccess: pointSuccess,
+    isError: pointError,
+  } = useNodeCostQuery(id, data.params, queryEnabled)
   const caculatePoint = cost?.caculatePoint ?? 0;
-  const sendDisabledReason = pointError ? pointErrorObj?.message : disabledReason;
-  const allowSendEffective = queryEnabled && pointSuccess && !pointLoading;
+  const sendDisabledReason = disabledReason
+  const allowSendEffective = queryEnabled && (collaborative || (pointSuccess && !pointLoading))
 
   useEffect(() => {
     if (models) {
@@ -128,12 +136,12 @@ const TextPromptModel = ({ isExcute, props, status, onChangePrompt, onSelectChan
 
   return (
     <div
-      className='grid w-max min-w-[672px] grid-cols-[minmax(0,1fr)] rounded-2xl border border-white/10 bg-[#262626] p-4 z-10'
+      className='grid w-max min-w-[672px] grid-cols-[minmax(0,1fr)] rounded-2xl border border-outline-default dark:border-border bg-popover p-4 z-10'
       style={{ userSelect: 'none' }}
       onMouseEnter={onEnter}
       onMouseLeave={onLeave}
     >
-      <InputParams textMap={textMap} imageMap={[]} mediaMap={mediaInputs} onMediaOrderChange={handleEdgeOrderChange} />
+      <InputParams nodeId={id} textMap={textMap} imageMap={[]} mediaMap={mediaInputs} onMediaOrderChange={handleEdgeOrderChange} />
       <div className='mb-2 min-w-0 [contain:inline-size]'>
         <Textarea
           ref={editorRef}
@@ -151,7 +159,7 @@ const TextPromptModel = ({ isExcute, props, status, onChangePrompt, onSelectChan
       </div>
 
       <div className='flex items-center justify-between gap-2 nodrag'>
-        <div className='flex flex-wrap'>
+        <ModelParamControls readOnly={data.modelParamsReadOnly === true} className='flex flex-wrap'>
           <Selection options={modelsOption} label='模型' value={data.params.model} onChange={value => handleChange('model', value)} optionMeta={modelOptionMeta} />
           {otherParams.map(item =>
             item.type === 'switch' ? (
@@ -173,17 +181,20 @@ const TextPromptModel = ({ isExcute, props, status, onChangePrompt, onSelectChan
               />
             )
           )}
-        </div>
+        </ModelParamControls>
 
         <div className='flex gap-2 shrink-0'>
-          <SendButton
+          <NativePromptSend
+            collaborationQuoteEnabled={queryEnabled}
+            id={id}
+            flushPrompt={flushPrompt}
             isExcute={isExcute}
             allowSend={allowSendEffective}
             caculatePoint={caculatePoint}
             originalPoint={cost?.originalPoints}
             onClick={handleSend}
             disabledReason={sendDisabledReason}
-            pointLoading={pointLoading}
+            pointLoading={pointLoading || pointError}
           />
         </div>
       </div>

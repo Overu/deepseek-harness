@@ -15,6 +15,8 @@ interface HighDefinitionVideoProps {
   execute: boolean; // 执行状态
   onLayerClick: (videoList: string[] | undefined, params: Params) => void; // 点击回调
   permissionDisabled?: boolean;
+  hideSend?: boolean
+  renderSend?: (allowed: boolean) => React.ReactNode
 }
 
 const selectList = [
@@ -51,6 +53,8 @@ const HighDefinitionVideo: React.FC<HighDefinitionVideoProps> = ({
   execute, // apiStatus,
   onLayerClick,
   permissionDisabled = false,
+  hideSend = false,
+  renderSend,
 }) => {
   const [selectOptions] = useState([...selectList]);
   const [selectValue, setSelectValue] = useState(initialResolution || '720p');
@@ -90,8 +94,15 @@ const HighDefinitionVideo: React.FC<HighDefinitionVideoProps> = ({
           ))}
         </SelectContent>
       </Select>
-      <Separator className='mx-2 bg-white h-4' orientation='vertical' />
-      <SendButton isExcute={execute} allowSend={allowSend} caculatePoint={caculatePoint} onClick={() => onLayerClick(videoList, params)} pointLoading={pointLoading} />
+      {renderSend ? <><Separator className='mx-2 bg-white h-4' orientation='vertical' />{renderSend(allowSend)}</> : !hideSend && <><Separator className='mx-2 bg-white h-4' orientation='vertical' />
+        <SendButton
+          isExcute={execute}
+          allowSend={allowSend}
+          caculatePoint={caculatePoint}
+          onClick={() => onLayerClick(videoList, params)}
+          pointLoading={pointLoading}
+        />
+      </>}
     </div>
   );
 };

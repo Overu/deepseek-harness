@@ -123,7 +123,7 @@ async function writeOnce(directory: string, filename: string, bytes: Buffer, sig
 
 /** Encrypt a frozen export and release its key only after exact HTTP readback.
  * @param site - Validated viewer and write target.
- * @param body - Validated Session ZIP from the Host export route.
+ * @param body - Validated Session ZIP for the confirmed scope.
  * @param signal - Request and plugin lifetime.
  * @param authority - Desktop account access, required for OSS.
  * @returns A viewer URL containing the key in its fragment.

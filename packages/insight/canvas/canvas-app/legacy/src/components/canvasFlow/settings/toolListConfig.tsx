@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { WandSparkles, Layers, Film, Hd, PersonStanding, Box, ImageUpscale, ScanLine, Table, Type, Mic, Scissors, Bike, Globe, Grid2X2 } from 'lucide-react';
+import { WandSparkles, Layers, Film, Hd, PersonStanding, Box, ImageUpscale, ScanLine, Table, Type, Mic, Scissors, Bike, Globe, Grid2X2, Clapperboard } from 'lucide-react'
 
 /** 工具适用的节点类型：仅图片节点 / 仅视频节点 / 文本节点 / 音频节点 / 二者均可 */
 export type ToolApplicableNodeKind = 'image' | 'video' | 'text' | 'audio';
@@ -26,6 +26,33 @@ export function getToolGiftMediaType(gift?: string): ToolGiftMediaType {
 }
 
 export const TOOL_LIST: ToolListItem[] = [
+  {
+    type: 'videoProcessTool',
+    title: '视频处理',
+    tip: '视频延长 / 视频编辑',
+    gift: 'https://web-gpt-assets-cdn.idealead.com/static-assets-tool/gif/asset-a6c64261fb3233be.gif?x-oss-process=image/format,webp',
+    icon: <Clapperboard size={20} aria-hidden='true' />,
+    applicableTo: ['video'],
+    abbreviation: '视频处理',
+  },
+  {
+    type: 'videoEditorTool',
+    title: '音视频剪辑',
+    tip: '多轨剪辑、资产选材与导出',
+    gift: 'https://web-gpt-assets.oss-cn-guangzhou.aliyuncs.com/base-platform/test/images/tool/videoEditorTool.gif',
+    icon: <Clapperboard size={20} />,
+    applicableTo: ['video', 'audio'],
+    abbreviation: '剪辑',
+    forceVisible: true,
+  },
+  {
+    type: 'directorDeskTool',
+    title: '3D 导演台',
+    tip: '摆位、运镜并输出图片或视频',
+    gift: 'https://web-gpt-assets-cdn.idealead.com/static-assets-tool/gif/3ddirector-df720ad599fd28dc.gif',
+    icon: <Box size={20} />,
+    applicableTo: [],
+  },
   {
     type: 'poseTool',
     title: '姿势生成器',

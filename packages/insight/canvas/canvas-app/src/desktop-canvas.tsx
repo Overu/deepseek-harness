@@ -11,9 +11,11 @@ import { useWorkflowTabGuard } from '../legacy/src/hooks/useWorkflowTabGuard'
 import type { WorkflowTabStatus } from '../legacy/src/hooks/workflowTabOwnership'
 import { CanvasViewNavigation } from './canvas-view-navigation'
 import { createCanvasReferenceBridge } from './canvas-reference-bridge'
+import { useNativeTextSelection } from './collaboration/nativeTextSelection'
 
 function CanvasSurface({ status, binding, sideOperationsPosition }: { status: WorkflowTabStatus; binding?: CanvasViewBinding; sideOperationsPosition?: 'left' | 'right' }) {
   const canvasRef = useRef<HTMLDivElement>(null)
+  const selectText = useNativeTextSelection(binding?.collaboration)
   const references = useRef<ReturnType<typeof createCanvasReferenceBridge> | undefined>(undefined)
   useEffect(() => {
     if (!binding || status !== 'active' || window.parent === window) return
@@ -35,7 +37,10 @@ function CanvasSurface({ status, binding, sideOperationsPosition }: { status: Wo
   if (status === 'inactive') return <div className="flex h-screen items-center justify-center bg-black text-white">此画布已在其他标签页打开，请刷新后继续编辑</div>
   return <div ref={canvasRef} style={{ height: '100vh', width: '100%', position: 'relative' }}>
     <ReactFlowProvider><CanvasFlow hideHeader sideOperationsPosition={sideOperationsPosition}
-      onReferenceSelection={() => references.current?.select()} />{binding && <CanvasViewNavigation binding={binding} />}</ReactFlowProvider>
+      readOnly={!!binding?.collaboration} ownedReadOnly={!!binding?.collaboration}
+      onReferenceSelection={() => references.current?.select()}
+      onCollaborationNodeSelection={selectText} />
+    {binding && <CanvasViewNavigation binding={binding} />}</ReactFlowProvider>
   </div>
 }
 function OwnedCanvas({ binding, sideOperationsPosition }: { binding: CanvasViewBinding; sideOperationsPosition?: 'left' | 'right' }) {

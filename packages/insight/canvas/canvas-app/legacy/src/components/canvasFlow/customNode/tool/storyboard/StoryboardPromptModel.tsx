@@ -1,5 +1,5 @@
 import { Textarea } from '@/components/ui/textarea';
-import { memo, useCallback, useMemo } from 'react';
+import { memo, useCallback, useMemo, type ReactNode } from 'react'
 import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/ui/select';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { useFlowStore } from '@/store/flowStore';
@@ -26,6 +26,9 @@ interface InputConnections {
 }
 
 interface PromptModelProps {
+  nodeId?: string
+  readOnly?: boolean
+  generateControl?: (enabled: boolean, flush: () => void) => ReactNode
   isExcute: boolean;
   status: string;
   mode: StoryboardMode;
@@ -52,6 +55,9 @@ interface ModeOption {
 const STORYBOARD_TOOL_TYPE = 'storyboardTool';
 
 const StoryboardPromptModel = ({
+  nodeId,
+  readOnly = false,
+  generateControl,
   isExcute,
   status,
   mode,
@@ -140,12 +146,19 @@ const StoryboardPromptModel = ({
 
   return (
     <div className='grid w-max min-w-[672px] grid-cols-[minmax(0,1fr)] p-4' style={{ userSelect: 'none' }}>
-      <InputParams textMap={textMap} imageMap={imageMap} mediaMap={mediaInputs} onMediaOrderChange={handleEdgeOrderChange as any} />
+      <InputParams
+        nodeId={nodeId}
+        textMap={textMap}
+        imageMap={imageMap}
+        mediaMap={mediaInputs}
+        onMediaOrderChange={handleEdgeOrderChange as any}
+      />
 
       {mode !== 'video_understand' && (
         <div className='mb-2 min-w-0 [contain:inline-size]'>
           <Textarea
             ref={editorRef}
+            disabled={readOnly}
             value={prompt}
             onKeyDown={e => e.stopPropagation()}
             onChange={e => {
@@ -161,7 +174,7 @@ const StoryboardPromptModel = ({
 
       <div className='flex items-center justify-between gap-2 nodrag'>
         <div className='flex flex-1 min-w-0 items-center gap-2'>
-          <Select value={mode} onValueChange={value => onSelectChange('mode', value)}>
+          <Select value={mode} disabled={readOnly} onValueChange={value => onSelectChange('mode', value)}>
             <SelectTrigger className={`${styles.customSelect} ${styles.hideSelectIcon} shrink-0`}>
               <span className='truncate'>{selectedModeLabel}</span>
               <span className='flex items-center text-white/60' aria-hidden>
@@ -210,7 +223,14 @@ const StoryboardPromptModel = ({
         </div>
 
         <div className='flex gap-2 shrink-0'>
-          <SendButton isExcute={isExcute} allowSend={allowSendEffective} caculatePoint={caculatePoint} pointLoading={pointLoading} onClick={handleSend} />
+          {generateControl ? generateControl(!isExcute && allowSendEffective, flushPrompt) :
+            <SendButton
+              isExcute={isExcute}
+              allowSend={allowSendEffective}
+              caculatePoint={caculatePoint}
+              pointLoading={pointLoading}
+              onClick={handleSend}
+            />}
         </div>
       </div>
     </div>

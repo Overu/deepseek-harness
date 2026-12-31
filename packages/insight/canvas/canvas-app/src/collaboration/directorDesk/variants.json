@@ -1,0 +1,22 @@
+{
+  "masculine": {
+    "url": "https://web-gpt-assets-cdn.idealead.com/static-assets-tool/glb/grab3d-director-mannequin-masculine-3fc83f64e1e2d7da.glb?v=1",
+    "sha256": "3fc83f64e1e2d7daeea13da6a92753cefe4038d40a66f06b56c68d4a6c51037c"
+  },
+  "feminine": {
+    "url": "https://web-gpt-assets-cdn.idealead.com/static-assets-tool/glb/grab3d-director-mannequin-feminine-dd736578942b42f4.glb?v=1",
+    "sha256": "dd736578942b42f4c1f4341427f80df06f6b7d90d40cc69ad0d8b47d143277d1"
+  },
+  "broad": {
+    "url": "https://web-gpt-assets-cdn.idealead.com/static-assets-tool/glb/grab3d-director-mannequin-broad-36f994f0ba599c86.glb?v=1",
+    "sha256": "36f994f0ba599c8601ce8c866940614c615fa78b6a8372adce9df626e6b013b2"
+  },
+  "slim": {
+    "url": "https://web-gpt-assets-cdn.idealead.com/static-assets-tool/glb/grab3d-director-mannequin-slim-1270abe61ad26f15.glb?v=1",
+    "sha256": "1270abe61ad26f15d36309aa0ca8e594bbe7db1f6dff61509c8e515af93c1e47"
+  },
+  "child": {
+    "url": "https://web-gpt-assets-cdn.idealead.com/static-assets-tool/glb/grab3d-director-mannequin-child-5f1667263887caa8.glb",
+    "sha256": "5f1667263887caa8af4bf4f46ddc59231db46ea693d186d0e20cab5ef8e9b93a"
+  }
+}
