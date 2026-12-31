@@ -26,6 +26,7 @@ vi.mock('@/components/canvasFlow/components/promptControl/SendButton', () => ({
   default: ({ allowSend, caculatePoint, onClick }: { allowSend: boolean; caculatePoint: number; onClick(): void }) =>
     createElement('button', { disabled: !allowSend, onClick }, `发送 ${caculatePoint}`),
 }))
+import toolStyles from '@/components/canvasFlow/customNode/tool/index.module.less'
 import { CollaborativeImageLayer } from '../src/collaboration/imageLayer'
 
 const quote: ToolQuote = { canvas_version: '8', discounted_points: 7, original_points: 7, discount_applied: false,
@@ -78,4 +79,16 @@ it('does not open a session when the selected collaborator loses the node lock d
   await act(async () => { await vi.advanceTimersByTimeAsync(250) })
   expect(fixture.open).not.toHaveBeenCalled()
   expect(fixture.submit).not.toHaveBeenCalled()
+})
+
+it('restores the tool background when the layer input is disconnected', async () => {
+  expect(container.firstElementChild?.classList.contains(toolStyles.tool)).toBe(false)
+  const edges = fixture.edges
+  fixture.edges = []
+  try {
+    await act(async () => root.render(createElement(CollaborativeImageLayer, {
+      node, view, editable: true, change: vi.fn(), onTryConnect: vi.fn(),
+    })))
+    expect(container.firstElementChild?.classList.contains(toolStyles.tool)).toBe(true)
+  } finally { fixture.edges = edges }
 })

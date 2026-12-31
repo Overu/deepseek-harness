@@ -45,6 +45,7 @@ import PanoramaTool from './customNode/tool/panorama'
 import AnimationEdge from './customeEdge/AnimationEdge'
 import ConnectionLine from './customeEdge/ConectionLine'
 import DefaultLine from './customeEdge/DefaultLine'
+import { SharedEdgeGraph } from './customeEdge/EdgeDeleteControl'
 import { useFlowStore } from '@/store/flowStore'
 import { getFlowData, fetchTone, getAllRule } from '@/api/workflow'
 import { loadNativeModels, loadNativeModelPermission, loadNativeToolPermission } from '../../../../src/canvas-initialization'
@@ -960,81 +961,83 @@ const CanvasFlow = ({
       {/* TODO: 因未能按期获取到必要的素材资源，暂时隐藏新手引导的功能 */}
       {/* <div data-onboarding-target={CANVAS_ONBOARDING_TARGETS.center}
         className='absolute top-0 left-0 w-full h-full flex items-center justify-center'></div> */}
-      <CollaborationResizeContext.Provider value={collaborativeGraph ? graphSurface.resize : null}>
-        <ReactFlow
-          className={collaborativeGraph ? styles.collaborative : undefined}
-          nodes={collaborativeGraph ? graphSurface.nodes : nodes}
-          edges={flowEdges}
-          nodeTypes={CANVAS_NODE_TYPES}
-          edgeTypes={CANVAS_EDGE_TYPES}
-          onNodesChange={collaborativeGraph ? graphSurface.onNodesChange : onNodesChange}
-          onEdgesChange={collaborativeGraph ? graphSurface.onEdgesChange : onEdgesChange}
-          onConnect={collaborativeGraph ? graphSurface.onConnect : onConnect}
-          isValidConnection={isValidConnection}
-          onNodeDragStart={collaborativeGraph ? graphSurface.startDrag : handleStoryboardNodeDragStart}
-          onNodeDrag={collaborativeGraph ? undefined : handleStoryboardNodeDrag}
-          onNodeDragStop={collaborativeGraph ? graphSurface.stopDrag : handleStoryboardNodeDragStop}
-          onSelectionDragStart={collaborativeGraph ? graphSurface.startSelectionDrag : undefined}
-          onSelectionDragStop={collaborativeGraph ? graphSurface.stopSelectionDrag : undefined}
-          onConnectEnd={onConnectEnd}
-          onNodeClick={(_, node) => { onReferenceSelection?.(); const task = node.data.taskInfo
-            const running = task && typeof task === 'object' && 'status' in task && task.status === 'running'
-            const editable = (isCanvasToolType(node.type) || ['text', 'image', 'video', 'audio'].includes(node.type ?? '')) && node.data.type !== 'tool' &&
+      <SharedEdgeGraph.Provider value={graphSurface.canInteract ? collaboration?.graph : undefined}>
+        <CollaborationResizeContext.Provider value={collaborativeGraph ? graphSurface.resize : null}>
+          <ReactFlow
+            className={collaborativeGraph ? styles.collaborative : undefined}
+            nodes={collaborativeGraph ? graphSurface.nodes : nodes}
+            edges={flowEdges}
+            nodeTypes={CANVAS_NODE_TYPES}
+            edgeTypes={CANVAS_EDGE_TYPES}
+            onNodesChange={collaborativeGraph ? graphSurface.onNodesChange : onNodesChange}
+            onEdgesChange={collaborativeGraph ? graphSurface.onEdgesChange : onEdgesChange}
+            onConnect={collaborativeGraph ? graphSurface.onConnect : onConnect}
+            isValidConnection={isValidConnection}
+            onNodeDragStart={collaborativeGraph ? graphSurface.startDrag : handleStoryboardNodeDragStart}
+            onNodeDrag={collaborativeGraph ? undefined : handleStoryboardNodeDrag}
+            onNodeDragStop={collaborativeGraph ? graphSurface.stopDrag : handleStoryboardNodeDragStop}
+            onSelectionDragStart={collaborativeGraph ? graphSurface.startSelectionDrag : undefined}
+            onSelectionDragStop={collaborativeGraph ? graphSurface.stopSelectionDrag : undefined}
+            onConnectEnd={onConnectEnd}
+            onNodeClick={(_, node) => { onReferenceSelection?.(); const task = node.data.taskInfo
+              const running = task && typeof task === 'object' && 'status' in task && task.status === 'running'
+              const editable = (isCanvasToolType(node.type) || ['text', 'image', 'video', 'audio'].includes(node.type ?? '')) && node.data.type !== 'tool' &&
             !running && !('editable' in node && node.editable === false) && !isVirtualNode(node)
-            onCollaborationNodeSelection?.(editable ? node.id : null) }}
-          onPaneClick={() => onCollaborationNodeSelection?.(null)}
-          onEdgeClick={() => onCollaborationNodeSelection?.(null)}
-          onSelectionEnd={onSelectionEnd}
-          selectionOnDrag={!readOnly || collaborativeGraph}
-          // 可写：中键/右键平移；只读：左键拖拽改为平移画布（不再框选）
-          panOnDrag={readOnly && !collaborativeGraph ? [0, 1, 2] : [1, 2]}
-          panOnScroll={true}
-          panOnScrollMode={PanOnScrollMode.Free}
-          onSelectionChange={handleSelectionChange}
-          onInit={onInit}
-          onDoubleClick={handleDoubleClick}
-          connectionLineComponent={ConnectionLine}
-          zoomOnDoubleClick={false}
-          zoomOnScroll={false}
-          deleteKeyCode={[]}
-          nodesDraggable={!readOnly || (collaborativeGraph && (graphSurface.canInteract || graphSurface.gestureActive))}
-          nodesConnectable={!readOnly || (collaborativeGraph && graphSurface.canInteract)}
-          elementsSelectable
-          nodesFocusable
-          edgesFocusable={!readOnly || collaborativeGraph}
-          connectionRadius={100}
-          selectionMode={isCtrlPressed ? SelectionMode.Full : SelectionMode.Partial}
-          fitView
-          fitViewOptions={{
-            padding: 0.5,
-            duration: 500,
-          }}
-          minZoom={0.1}
-          defaultViewport={{ x: 0, y: 0, zoom: 1 }}
-        >
-          <Background style={{ background: '#000000' }} color='#999999' variant={BackgroundVariant.Dots} />
-          {collaborativeGraph && <CollaborationGraphActions
-            onReferenceSelection={onReferenceSelection}
-            onGraphSelection={onCollaborationNodeSelection}
-          />}
-          <HelperLines lines={helperLines} highlighted={helperLinesHighlighted} />
-          {/* 框选操作栏 */}
-          <NodeToolbar isVisible={!readOnly && selectedNodeIds && selectedNodeIds.length > 1} position={Position.Top} nodeId={selectedNodeIds} align='center'>
-            <SelectionOperation selectedNodes={selectedMap?.nodes}
-              onGroup={handleGroup} onExcuteSuccess={() => setSelectedMap(null)}></SelectionOperation>
-          </NodeToolbar>
-          {/* 多选右侧加号：批量拖拽连线（拖拽中隐藏，由预览层跟随鼠标） */}
-          <NodeToolbar
-            isVisible={!readOnly && !!selectedNodeIds && selectedNodeIds.length > 1 && !multiConnectActive}
-            position={Position.Right}
-            nodeId={selectedNodeIds}
-            align='center'
+              onCollaborationNodeSelection?.(editable ? node.id : null) }}
+            onPaneClick={() => onCollaborationNodeSelection?.(null)}
+            onEdgeClick={() => onCollaborationNodeSelection?.(null)}
+            onSelectionEnd={onSelectionEnd}
+            selectionOnDrag={!readOnly || collaborativeGraph}
+            // 可写：中键/右键平移；只读：左键拖拽改为平移画布（不再框选）
+            panOnDrag={readOnly && !collaborativeGraph ? [0, 1, 2] : [1, 2]}
+            panOnScroll={true}
+            panOnScrollMode={PanOnScrollMode.Free}
+            onSelectionChange={handleSelectionChange}
+            onInit={onInit}
+            onDoubleClick={handleDoubleClick}
+            connectionLineComponent={ConnectionLine}
+            zoomOnDoubleClick={false}
+            zoomOnScroll={false}
+            deleteKeyCode={[]}
+            nodesDraggable={!readOnly || (collaborativeGraph && (graphSurface.canInteract || graphSurface.gestureActive))}
+            nodesConnectable={!readOnly || (collaborativeGraph && graphSurface.canInteract)}
+            elementsSelectable
+            nodesFocusable
+            edgesFocusable={!readOnly || collaborativeGraph}
+            connectionRadius={100}
+            selectionMode={isCtrlPressed ? SelectionMode.Full : SelectionMode.Partial}
+            fitView
+            fitViewOptions={{
+              padding: 0.5,
+              duration: 500,
+            }}
+            minZoom={0.1}
+            defaultViewport={{ x: 0, y: 0, zoom: 1 }}
           >
-            <SelectionConnectHandle onPointerDown={e => startMultiConnect(e, selectedMap?.nodes)} />
-          </NodeToolbar>
-          <CanvasOperation instance={reactFlowInstance} readOnly={ownedReadOnly} collaboration={collaboration}></CanvasOperation>
-        </ReactFlow>
-      </CollaborationResizeContext.Provider>
+            <Background style={{ background: '#000000' }} color='#999999' variant={BackgroundVariant.Dots} />
+            {collaborativeGraph && <CollaborationGraphActions
+              onReferenceSelection={onReferenceSelection}
+              onGraphSelection={onCollaborationNodeSelection}
+            />}
+            <HelperLines lines={helperLines} highlighted={helperLinesHighlighted} />
+            {/* 框选操作栏 */}
+            <NodeToolbar isVisible={!readOnly && selectedNodeIds && selectedNodeIds.length > 1} position={Position.Top} nodeId={selectedNodeIds} align='center'>
+              <SelectionOperation selectedNodes={selectedMap?.nodes}
+                onGroup={handleGroup} onExcuteSuccess={() => setSelectedMap(null)}></SelectionOperation>
+            </NodeToolbar>
+            {/* 多选右侧加号：批量拖拽连线（拖拽中隐藏，由预览层跟随鼠标） */}
+            <NodeToolbar
+              isVisible={!readOnly && !!selectedNodeIds && selectedNodeIds.length > 1 && !multiConnectActive}
+              position={Position.Right}
+              nodeId={selectedNodeIds}
+              align='center'
+            >
+              <SelectionConnectHandle onPointerDown={e => startMultiConnect(e, selectedMap?.nodes)} />
+            </NodeToolbar>
+            <CanvasOperation instance={reactFlowInstance} readOnly={ownedReadOnly} collaboration={collaboration}></CanvasOperation>
+          </ReactFlow>
+        </CollaborationResizeContext.Provider>
+      </SharedEdgeGraph.Provider>
       <MultiConnectionPreview active={multiConnectActive} anchors={multiConnectAnchors} toX={multiConnectToX} toY={multiConnectToY} />
       {!embeddedPreview && (!ownedReadOnly || graphSurface.canInteract || graphSurface.gesturePending) && (
         <SideOperations

@@ -120,6 +120,26 @@ it('stops writes and presents a close action if the baseline editor fails to loa
 })
 
 
+it('opens the saved timeline directly after an identical closing capture', async () => {
+  const content = { document: { schemaVersion: 1, metadata: { name: '已保存' },
+    settings: { fps: 30, canvasWidth: 1920, canvasHeight: 1080 }, currentSceneId: 'scene', clips: [],
+    scenes: [{ id: 'scene', name: '主场景', tracks: { main: { id: 'main', elements: [] }, overlay: [], audio: [] } }] }, mediaRefs: [] }
+  const project = { canvasId: '1', nodeId: 'editor', createdAt: '1', updatedAt: '2', ...content }
+  const save = vi.spyOn(session, 'saveProject').mockResolvedValueOnce(project)
+  const get = vi.spyOn(session, 'getProject').mockResolvedValueOnce(null).mockResolvedValue(project)
+  try {
+    await openEditor()
+    await act(async () => {
+      await modal!.bridge.saveProject({ canvasId: '1', nodeId: 'editor', ...content })
+      capture!(content)
+      modal!.onClose()
+    })
+    await openEditor()
+    expect(document.body.querySelector('[aria-label=恢复剪辑草稿]')).toBeNull()
+    expect(container.querySelector('[role=dialog]')?.textContent).toBe('剪辑编辑器')
+  } finally { save.mockRestore(); get.mockRestore() }
+})
+
 it('retains a complete local draft and allows closing after a cloud save fails', async () => {
   const projectDocument = { schemaVersion: 1, metadata: { name: '未保存工程' },
     settings: { fps: 30, canvasWidth: 1920, canvasHeight: 1080 }, currentSceneId: 'scene', clips: [],

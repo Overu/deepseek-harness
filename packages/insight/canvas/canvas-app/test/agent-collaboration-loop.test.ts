@@ -7,6 +7,8 @@ import { getDefaultParamsForModel } from '../src/collaboration/videoProcess/vide
 import { nodeOperationsFor } from '@/store/nodeOperations'
 import { NativeCollaborationControls } from '../src/collaboration/NativeCollaborationControls'
 import { CanvasCopies } from '../src/collaboration/copies'
+import { createVideoEditorBridge } from '../src/collaboration/videoEditor/bridge'
+import { createVideoDraft } from '../src/collaboration/videoEditor/draft'
 import { addSharedNode } from '../src/collaboration/addSharedNode'
 import * as binding from '../src/canvas-service-binding'
 import { toast } from 'sonner'
@@ -2797,6 +2799,46 @@ describe('shared groups, selections and tool nodes', () => {
     return { first, peer, server, one: first.collaboration!.view, two: peer.collaboration!.view,
       dispose() { first.dispose(); peer.dispose() } }
   }
+  it('syncs a collaborator cutting an owner connection, undoing it and observing the owner cut it again', async () => {
+    const f = await pair()
+    try {
+      const owner = f.one.graph!
+      const peer = f.two.graph!
+      await owner.apply({ type: 'connect', source: nodeId, target: 'other' })
+      const edge = f.server.snapshot('1').graph.edges[0]
+      const check = (expected: string[]) => {
+        for (const client of [f.first, f.peer]) {
+          expect(client.store.getState().edges.map(item => item.id)).toEqual([...expected, 'virtual-edge-1'])
+          expect(client.store.getState().nodes.map(item => item.id)).toEqual([nodeId, 'other', 'virtual-1'])
+        }
+        expect(owner.version()).toBe(peer.version())
+      }
+      check([edge.id])
+      const cut = { type: 'delete' as const, ids: [], edgeIds: [edge.id] }
+      await peer.apply(cut, peer.version())
+      check([])
+      await f.two.history!.apply('undo')
+      check([edge.id])
+      await owner.apply(cut, owner.version())
+      await f.peer.collaboration!.refresh()
+      check([])
+    } finally { f.dispose() }
+  })
+
+  it.each(['imageLayoutTool', 'videoEditorTool', 'directorDeskTool'] as const)(
+    'keeps empty %s nodes on both peers after refresh', async (nodeType) => {
+      legacy.tools.mockResolvedValue({ code: 'SUCCESS', data: [{ tool_key: nodeType, visible: 1, enabled: 1 }] })
+      const f = await pair()
+      try {
+        const [id] = await f.two.graph!.apply({ type: 'createTool', nodeType, position: { x: 400, y: 200 } })
+        await f.first.collaboration!.refresh()
+        const node = f.peer.store.getState().nodes.find(item => item.id === id)
+        expect(node?.type).toBe(nodeType)
+        expect(node?.data.value).toBeFalsy()
+        expect(f.first.store.getState().nodes.find(item => item.id === id)).toEqual(node)
+      } finally { f.dispose() }
+    })
+
   it('shares native tool edits and creates missing input nodes with their edges under the same grant', async () => {
     legacy.tools.mockResolvedValue({ code: 'SUCCESS', data: [{ tool_key: 'highDefinitionTool', visible: 1, enabled: 1 }] })
     const f = await pair()
@@ -2997,6 +3039,42 @@ describe('shared groups, selections and tool nodes', () => {
       }
     } finally { frame.remove(); f.dispose() }
   })
+  it('hands a saved timeline to the other editor and reopens without a duplicate local draft', async () => {
+    legacy.tools.mockResolvedValue({ code: 'SUCCESS', data: [{ tool_key: 'videoEditorTool', visible: 1, enabled: 1 }] })
+    const f = await pair()
+    try {
+      const [id] = await f.one.graph!.apply({ type: 'createTool', nodeType: 'videoEditorTool', position: { x: 400, y: 200 } })
+      const scope = { canvasId, nodeId: id }
+      let cloud: object | null = null
+      f.server.editorProject.mockImplementation(async (node, input) => {
+        expect(node).toBe(id)
+        if (input && 'document' in input && 'mediaRefs' in input) {
+          cloud = copy({ ...scope, createdAt: '1', updatedAt: '2', document: input.document, mediaRefs: input.mediaRefs })
+        }
+        return copy(cloud)
+      })
+      const editor = await f.two.editors!.videoEditor(id)
+      const drafts = createVideoDraft(editor, localStorage)
+      const bridge = createVideoEditorBridge(editor, () => true, drafts)
+      expect(drafts.prepare(await bridge.getProject(scope))).toEqual([])
+      const content = { document: { schemaVersion: 1, metadata: { name: '协作者剪辑' }, currentSceneId: 'main', clips: [],
+        settings: { fps: 30, canvasWidth: 1920, canvasHeight: 1080 }, scenes: [{ id: 'main', name: '主场景',
+          tracks: { main: { id: 'track', elements: [] }, overlay: [], audio: [] } }] }, mediaRefs: [] }
+      drafts.write(content)
+      await bridge.saveProject({ ...scope, ...content })
+      drafts.write(content)
+      expect(drafts.hasPending()).toBe(false)
+      await f.two.release(id)
+      const owner = await f.one.editors!.videoEditor(id)
+      expect(await owner.getProject()).toMatchObject(content)
+      await f.one.release(id)
+      const reopened = await f.two.editors!.videoEditor(id)
+      const project = await createVideoEditorBridge(reopened, () => true).getProject(scope)
+      expect(project).toMatchObject(content)
+      expect(createVideoDraft(reopened, localStorage).prepare(project)).toEqual([])
+    } finally { f.dispose() }
+  })
+
   it('keeps a timeline editable after a peer moves its input and fences stale exports and disconnected saves', async () => {
     legacy.tools.mockResolvedValue({ code: 'SUCCESS', data: [{ tool_key: 'videoEditorTool', visible: 1, enabled: 1 }] })
     const f = await pair()

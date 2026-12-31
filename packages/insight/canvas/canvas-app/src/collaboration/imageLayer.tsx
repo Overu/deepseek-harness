@@ -1,3 +1,4 @@
+import toolStyles from '@/components/canvasFlow/customNode/tool/index.module.less'
 import { type RefObject, useEffect, useMemo, useRef, useState } from 'react'
 import { NodeToolbar, Position, type Node } from '@xyflow/react'
 import { useFlowStore } from '@/store/flowStore'
@@ -135,8 +136,9 @@ export function CollaborativeImageLayer({ node, editable, change, onTryConnect, 
     })
     return () => controller.abort()
   }, [enabled, preparationKey, view])
+  const background = !url ? toolStyles.tool : 'bg-[#262626]'
   return <>
-    <div className='relative h-full w-full overflow-hidden rounded-2xl border border-white/25 bg-[#262626]'>
+    <div className={`relative h-full w-full overflow-hidden rounded-2xl border border-white/25 ${background}`}>
       {url && <img src={image} alt='' draggable={false} className='h-full w-full rounded-2xl object-contain' />}
       {!url && <ToolContent type='imageLayoutTool' sourceNodeIds={[]} onTryConnect={() => { if (editable) onTryConnect() }} />}
       {valid && current && (selecting || region) && <LayerRegionPicker dimensions={{ width, height }} regions={regions}

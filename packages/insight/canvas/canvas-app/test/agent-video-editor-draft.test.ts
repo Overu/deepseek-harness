@@ -64,10 +64,63 @@ it('keeps a newer draft when an older asynchronous serialization starts its host
   const first = createVideoDraft(session(), localStorage)
   first.prepare(project('云端'))
   first.write(content('用户的新修改'))
-  const generation = first.generation()
+  const generation = first.saving(content('旧序列化'))
   first.saved(project('旧序列化', '2'), generation)
   expect(createVideoDraft(session(), localStorage).prepare(project('旧序列化', '2')))
     .toMatchObject([{ matches: true, draft: { document: { metadata: { name: '用户的新修改' } } } }])
+})
+
+it('ignores repeated observations of a saved timeline during and after a save', () => {
+  const first = createVideoDraft(session(), localStorage)
+  first.prepare(project('云端'))
+  const sent = first.saving(content('剪辑'))
+  const seen = content('剪辑')
+  Object.assign(seen.document.metadata, { durationMs: 2000 })
+  Object.assign(seen.document.scenes[0], { updatedAt: '2' })
+  first.write(seen)
+  expect(first.generation()).toBe(sent)
+  first.saved(project('剪辑', '2'), sent)
+  first.write(seen)
+  expect(first.hasPending()).toBe(false)
+  expect(localStorage.length).toBe(0)
+})
+
+it('ignores the per-open project ID but keeps a changed timeline track ID', () => {
+  const timeline = (id: string) => {
+    const value = content('剪辑')
+    const opencutSerialized = { metadata: { id }, scenes: value.document.scenes }
+    return { ...value, document: { ...value.document, opencutSerialized } }
+  }
+  const cloud = { ...project('剪辑'), ...timeline('previous-window') }
+  const first = createVideoDraft(session(), localStorage)
+  first.prepare(cloud)
+  const current = timeline('new-window')
+  first.write(current)
+  expect(first.hasPending()).toBe(false)
+  current.document.scenes[0].tracks.main.id = 'another-track'
+  first.write(current)
+  expect(createVideoDraft(session(), localStorage).prepare(cloud)).toHaveLength(1)
+})
+
+it('hides matching legacy drafts without removing another window’s record or hiding changed media', () => {
+  const other = createVideoDraft(session(), localStorage)
+  other.prepare(null)
+  other.write(content('剪辑'))
+  const first = createVideoDraft(session(), localStorage)
+  expect(first.prepare(project('剪辑'))).toEqual([])
+  expect(other.hasPending()).toBe(true)
+  other.write({ ...content('剪辑'), mediaRefs: [{ id: 'image', mediaType: 'image', url: 'https://example.test/image' }] })
+  expect(first.prepare(project('剪辑'))).toHaveLength(1)
+})
+
+it('retains a revert to the original cloud timeline while a different edit is saving', () => {
+  const first = createVideoDraft(session(), localStorage)
+  first.prepare(project('原版'))
+  const sent = first.saving(content('改版'))
+  first.write(content('原版'))
+  first.saved(project('改版', '2'), sent)
+  expect(createVideoDraft(session(), localStorage).prepare(project('改版', '2')))
+    .toMatchObject([{ matches: true, draft: { document: { metadata: { name: '原版' } } } }])
 })
 
 it('keeps simultaneous windows in separate records when one is confirmed or discarded', () => {

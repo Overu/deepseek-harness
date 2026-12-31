@@ -8,8 +8,8 @@ const canonical = (value: unknown): string => JSON.stringify(value, (_key, item:
   item && typeof item === 'object' && !Array.isArray(item)
     ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b))) : item)
 const fingerprint = (project: VideoEditorProject | null) => canonical(project)
-function contentFingerprint(content: Content) {
-  const value: unknown = JSON.parse(JSON.stringify(content))
+function contentFingerprint({ document: timeline, mediaRefs }: Content) {
+  const value: unknown = JSON.parse(JSON.stringify({ document: timeline, mediaRefs }))
   if (!value || typeof value !== 'object' || !('document' in value) || !value.document || typeof value.document !== 'object')
     return canonical(value)
   const document = value.document
@@ -22,6 +22,8 @@ function contentFingerprint(content: Content) {
   if ('opencutSerialized' in document && document.opencutSerialized && typeof document.opencutSerialized === 'object') {
     const serialized = document.opencutSerialized
     if ('metadata' in serialized && serialized.metadata && typeof serialized.metadata === 'object') {
+      // The editor assigns a fresh local project ID each time it opens the same cloud timeline.
+      if ('id' in serialized.metadata) delete serialized.metadata.id
       if ('updatedAt' in serialized.metadata) delete serialized.metadata.updatedAt
       if ('duration' in serialized.metadata) delete serialized.metadata.duration
     }
@@ -37,6 +39,8 @@ export function createVideoDraft(session: VideoEditorSession, storage: Storage) 
   ]) + ':'
   const owner = crypto.randomUUID()
   let base = ''
+  let cloudContent: string | undefined
+  let localContent: string | undefined
   let generation = 0
   let currentKey: string | undefined
   let selected: VideoDraftEntry | undefined
@@ -58,7 +62,7 @@ export function createVideoDraft(session: VideoEditorSession, storage: Storage) 
     const existing = read(entry.key)
     if (existing && canonical(existing) === canonical(entry.draft)) storage.removeItem(entry.key)
   }
-  const write = (content: Content) => {
+  const persist = (content: Content, signature: string) => {
     if (!base || !isDocument(content.document) || !content.mediaRefs.every(isMedia))
       throw new Error('剪辑草稿无法安全保存')
     const next = generation + 1
@@ -67,11 +71,21 @@ export function createVideoDraft(session: VideoEditorSession, storage: Storage) 
     const previous = currentKey
     generation = next
     currentKey = nextKey
+    localContent = signature
     if (previous) storage.removeItem(previous)
+  }
+  const write = (content: Content) => {
+    const signature = contentFingerprint(content)
+    // Reverting to the old cloud state while a different edit is saving is itself an edit.
+    if (currentKey && storage.getItem(currentKey) !== null) {
+      if (signature === localContent) return
+    } else if (!selected && signature === cloudContent) return
+    persist(content, signature)
   }
   return {
     prepare(project: VideoEditorProject | null) {
       base = fingerprint(project)
+      cloudContent = project ? contentFingerprint(project) : undefined
       const latest = new Map<string, VideoDraftEntry>()
       for (let index = 0; index < storage.length; index++) {
         const key = storage.key(index)
@@ -82,7 +96,8 @@ export function createVideoDraft(session: VideoEditorSession, storage: Storage) 
         if (!previous || draft.generation > previous.draft.generation)
           latest.set(draft.owner, { key, draft, matches: draft.base === base })
       }
-      return [...latest.values()]
+      // Another window may still own a matching record. Leave its generation intact.
+      return [...latest.values()].filter(entry => contentFingerprint(entry.draft) !== cloudContent)
     },
     select(entry: VideoDraftEntry) {
       const current = read(entry.key)
@@ -90,21 +105,29 @@ export function createVideoDraft(session: VideoEditorSession, storage: Storage) 
       selected = entry
     },
     write,
+    saving(content: Content) {
+      // The editor serializes asynchronously. Its payload may predate the latest observed timeline.
+      if (!currentKey || storage.getItem(currentKey) === null) write(content)
+      return generation
+    },
     generation: () => generation,
     saved(project: VideoEditorProject, before: number | undefined) {
       const next = fingerprint(project)
       const own = currentKey ? read(currentKey) : null
       const draft = own ?? selected?.draft
-      const confirmed = !!draft && before === generation &&
-        contentFingerprint({ document: draft.document, mediaRefs: draft.mediaRefs }) ===
-          contentFingerprint({ document: project.document, mediaRefs: project.mediaRefs })
+      cloudContent = contentFingerprint(project)
+      const observed = draft && contentFingerprint(draft)
+      const confirmed = before !== undefined && observed === cloudContent
       base = next
       if (confirmed) {
         if (currentKey && own) remove({ key: currentKey, draft: own, matches: true })
         currentKey = undefined
+        localContent = undefined
         if (selected) remove(selected)
         selected = undefined
-      } else if (own) write({ document: own.document, mediaRefs: own.mediaRefs })
+      } else if (own && observed) {
+        persist({ document: own.document, mediaRefs: own.mediaRefs }, observed)
+      }
     },
     discard(entry: VideoDraftEntry) { remove(entry) },
     hasPending() {

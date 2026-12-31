@@ -1,3 +1,4 @@
+import toolStyles from './index.module.less'
 import { memo, useMemo, useState } from 'react'
 import { NodeToolbar, Position, type NodeProps } from '@xyflow/react'
 import type { MediaRef } from '@insight/video-editor'
@@ -240,9 +241,10 @@ function PersonalLocalEditor(props: NodeProps) {
   const trigger = (start: () => void, busy: boolean) => <ToolCornerActionButton toolType={type} active={!busy && !locked && !readOnly}
     label={busy ? '正在打开…' : '点击进入编辑器'} onClick={(event) => { event.stopPropagation(); start() }} />
   const value = typeof data.value === 'string' ? data.value : ''
+  const background = !value ? toolStyles.tool : 'bg-[#262626]'
   return <div className={`relative rounded-2xl hover:ring-2 ring-white/65 ${selected ? 'ring-2' : ''}`} style={{ width: width || 400, height: height || 400 }}>
     {(setting.handlersMap[type as keyof typeof setting.handlersMap] ?? []).map(port => <LimitHandler key={port.id} {...port} />)}
-    <div className='relative flex h-full w-full items-center justify-center rounded-2xl border border-white/20 bg-[#262626]'>
+    <div className={`relative flex h-full w-full items-center justify-center rounded-2xl border border-white/20 ${background}`}>
       {value && (type === 'videoEditorTool' || (object(data.params) && data.params.lastExportMediaType === 'video') ? <video className='h-full w-full rounded-2xl object-cover' src={value} muted playsInline /> : <img className='h-full w-full rounded-2xl object-contain' src={value} alt='' />)}
       <div className='absolute bottom-3 right-3'>
         {type === 'videoEditorTool' ? <VideoEditorControl trigger={trigger} disabled={locked || readOnly} load={loadVideoEditor} open={() => personalVideoSession(id, initialMedia)} />

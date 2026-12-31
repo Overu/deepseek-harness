@@ -86,7 +86,7 @@ export function VideoEditorControl({ trigger, open, load, theme = 'dark', disabl
           try { return !cacheUnsafe && !drafts.hasPending() }
           catch { return false }
         },
-        saving: (content) => { drafts.write(content); return drafts.generation() },
+        saving: drafts.saving,
         failed: (failure) => {
           if (mounted.current) { setError(collaborationMessage(failure)); setSaveFailure(true) }
         },

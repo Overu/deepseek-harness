@@ -6,6 +6,7 @@ export const canvasPointsCopy = {
 
 /** Chinese copy for collaborative text editing. */
 export const canvasCollaborationCopy = {
+  cutEdge: '剪断连线',
   canvasName: '画布名称', share: '分享', sharing: '分享中…', untitled: '未命名画布',
   shareFailed: '分享结果未确认，请核对原操作', renameFailed: '画布名称未确认，请刷新核对',
   draft: '本地文本草稿',

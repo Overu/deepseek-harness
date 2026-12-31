@@ -1,3 +1,4 @@
+import toolStyles from '@/components/canvasFlow/customNode/tool/index.module.less'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { NodeToolbar, Position, type Node } from '@xyflow/react'
 import { toast } from 'sonner'
@@ -124,9 +125,10 @@ export function NativeMediaTools({ node, editable, change, view, onTryConnect }:
     label={running ? '处理中…' : '点击进入编辑器'} active={!disabled && canChange} stopPropagation
     icon={<div className="iconfont text-3xl icon-import" />} onClick={start} />
   const characterInfo = savedCharacters(node.data.characterInfo, imageUrl)
+  const background = specialist && !display ? toolStyles.tool : 'bg-[#1f1f1f]'
   return <>
     {exportRecovery && <LocalExportRecoveryNotice recovery={exportRecovery} onClear={() => setExportRecovery(undefined)} />}
-    <div className='relative h-full min-h-64 w-full overflow-hidden rounded-2xl border border-white/25 bg-[#1f1f1f]'>
+    <div className={`relative h-full min-h-64 w-full overflow-hidden rounded-2xl border border-white/25 ${background}`}>
       {display && type === 'directorDeskTool' && params.lastExportMediaType !== 'video' ? <img src={display} alt="" className="h-full w-full object-contain" />
         : display ? type !== 'audioClipTool' && !(type === 'videoEditorTool' && params.lastExportMediaType === 'audio') ? <VideoPlayer url={display} pauseWhileRunning={running} onPreview={() => setPreview(true)} /> : <AudioPlayer url={display} height={250} />
           : !specialist && <ToolContent type={type} sourceNodeIds={sourceIds} onTryConnect={onTryConnect} />}

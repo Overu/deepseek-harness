@@ -51,6 +51,7 @@ vi.mock('../src/collaboration/directorDesk/DirectorDeskControl', () => ({ Direct
 vi.mock('../src/collaboration/videoEditor/load', () => ({ loadVideoEditor: vi.fn() }))
 vi.mock('../src/collaboration/directorDesk/load', () => ({ loadDirectorDesk: vi.fn() }))
 vi.mock('sonner', () => ({ toast: { error: vi.fn() } }))
+import toolStyles from '@/components/canvasFlow/customNode/tool/index.module.less'
 import { NativeMediaTools } from '../src/collaboration/NativeMediaTools'
 
 const view = {
@@ -60,8 +61,8 @@ const view = {
 } as CollaborationView
 let host: HTMLDivElement
 let root: ReturnType<typeof createRoot>
-const render = async (type: string, editable = true) => {
-  const node = { id: 'node', type, position: { x: 0, y: 0 }, selected: true, data: { params: {}, taskInfo: {} } } satisfies Node
+const render = async (type: string, editable = true, value = '') => {
+  const node = { id: 'node', type, position: { x: 0, y: 0 }, selected: true, data: { value, params: {}, taskInfo: {} } } satisfies Node
   await act(async () => root.render(createElement(NativeMediaTools, { node, editable, change: f.change, view, onTryConnect: f.source })))
 }
 beforeEach(() => {
@@ -157,4 +158,11 @@ it('requires an explicit action to clear the selected people before recognition'
   const clear = [...host.querySelectorAll('button')].find(button => button.textContent === '清空已选人物')!
   await act(async () => clear.click())
   expect(f.change).toHaveBeenCalledWith({ selectedCharacterIndexes: [] })
+})
+
+it.each(['videoEditorTool', 'directorDeskTool'])('uses the tool background only while %s has no output', async (type) => {
+  await render(type)
+  expect(host.firstElementChild?.classList.contains(toolStyles.tool)).toBe(true)
+  await render(type, true, 'https://example.test/output')
+  expect(host.firstElementChild?.classList.contains(toolStyles.tool)).toBe(false)
 })
